@@ -1,0 +1,666 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  font-family: 'JetBrains Mono', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace;
+  background-color: #020408;
+  background-image: 
+    radial-gradient(circle at 50% 50%, rgba(0, 240, 255, 0.03) 0%, transparent 60%),
+    radial-gradient(circle at 80% 20%, rgba(14, 165, 233, 0.04) 0%, transparent 40%),
+    linear-gradient(rgba(2, 6, 17, 0.94), rgba(2, 6, 17, 0.94));
+  overflow: hidden;
+}
+
+/* Custom Cyan/Teal Sliders */
+input[type="range"].cyan-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  background: rgba(0, 240, 255, 0.15);
+  border-radius: 9999px;
+  outline: none;
+  transition: all 0.2s ease;
+  border: 1px solid rgba(0, 240, 255, 0.25);
+}
+
+input[type="range"].cyan-slider:hover {
+  background: rgba(0, 240, 255, 0.25);
+  box-shadow: 0 0 10px rgba(0, 240, 255, 0.2);
+}
+
+input[type="range"].cyan-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #00f0ff;
+  border: 2px solid #ffffff;
+  cursor: pointer;
+  box-shadow: 0 0 12px #00f0ff, 0 0 20px rgba(0, 240, 255, 0.6);
+  transition: all 0.15s ease;
+}
+
+input[type="range"].cyan-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.2);
+  background: #00e5bc;
+  box-shadow: 0 0 16px #00e5bc, 0 0 24px rgba(0, 229, 188, 0.8);
+}
+
+input[type="range"].cyan-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #00f0ff;
+  border: 2px solid #ffffff;
+  cursor: pointer;
+  box-shadow: 0 0 12px #00f0ff, 0 0 20px rgba(0, 240, 255, 0.6);
+  transition: all 0.15s ease;
+}
+
+input[type="range"].cyan-slider::-moz-range-track {
+  background: rgba(0, 240, 255, 0.2);
+  height: 6px;
+  border-radius: 9999px;
+}
+
+/* Glassmorphism panel styles */
+.glass-panel {
+  background: rgba(10, 15, 29, 0.78);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(0, 240, 255, 0.22);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7), inset 0 0 25px rgba(0, 240, 255, 0.04);
+}
+
+.glass-obsidian {
+  background: rgba(10, 15, 29, 0.85);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(0, 240, 255, 0.25);
+  box-shadow: 0 0 35px rgba(0, 240, 255, 0.1), inset 0 0 20px rgba(0, 240, 255, 0.03);
+}
+
+.glass-panel-subtle {
+  background: rgba(8, 16, 28, 0.65);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(0, 240, 255, 0.14);
+}
+
+.glow-border-cyan {
+  border-color: rgba(0, 240, 255, 0.5) !important;
+  box-shadow: 0 0 15px rgba(0, 240, 255, 0.35), inset 0 0 15px rgba(0, 240, 255, 0.1) !important;
+}
+
+.glow-border-green {
+  border-color: rgba(0, 255, 136, 0.6) !important;
+  box-shadow: 0 0 15px rgba(0, 255, 136, 0.35), inset 0 0 15px rgba(0, 255, 136, 0.1) !important;
+}
+
+.glow-border-amber {
+  border-color: rgba(255, 170, 0, 0.6) !important;
+  box-shadow: 0 0 15px rgba(255, 170, 0, 0.35), inset 0 0 15px rgba(255, 170, 0, 0.1) !important;
+}
+
+/* Animations for Cybernetic Orb & Arc Reactor */
+@keyframes pulse-respiration {
+  0%, 100% {
+    transform: scale(0.98);
+    opacity: 0.82;
+    filter: drop-shadow(0 0 25px rgba(0, 240, 255, 0.45));
+  }
+  50% {
+    transform: scale(1.04);
+    opacity: 1;
+    filter: drop-shadow(0 0 45px rgba(0, 240, 255, 0.85));
+  }
+}
+
+@keyframes puff-ripple {
+  0% {
+    transform: scale(0.85);
+    opacity: 1;
+    border-width: 3px;
+  }
+  50% {
+    opacity: 0.8;
+  }
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+    border-width: 1px;
+  }
+}
+
+@keyframes spin-slow {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes spin-reverse {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes spin-fast {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes spin-layer-1 {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes spin-layer-2 {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes spin-layer-3 {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.animate-pulse-respiration {
+  animation: pulse-respiration 1.5s ease-in-out infinite;
+}
+
+.animate-puff-ripple {
+  animation: puff-ripple 0.85s cubic-bezier(0.1, 0.8, 0.2, 1) forwards;
+}
+
+.animate-spin-layer-1 {
+  animation: spin-layer-1 14s linear infinite;
+}
+
+.animate-spin-layer-1-fast {
+  animation: spin-layer-1 3.5s linear infinite;
+}
+
+.animate-spin-layer-2 {
+  animation: spin-layer-2 22s linear infinite;
+}
+
+.animate-spin-layer-2-fast {
+  animation: spin-layer-2 4.5s linear infinite;
+}
+
+.animate-spin-layer-3 {
+  animation: spin-layer-3 36s linear infinite;
+}
+
+.animate-spin-layer-3-fast {
+  animation: spin-layer-3 8s linear infinite;
+}
+
+@keyframes pulse-core {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.85;
+    filter: drop-shadow(0 0 20px rgba(0, 240, 255, 0.6));
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+    filter: drop-shadow(0 0 35px rgba(0, 240, 255, 0.95));
+  }
+}
+
+@keyframes pulse-listening {
+  0%, 100% {
+    transform: scale(1);
+    filter: drop-shadow(0 0 25px rgba(0, 255, 136, 0.7));
+  }
+  50% {
+    transform: scale(1.12);
+    filter: drop-shadow(0 0 45px rgba(0, 255, 136, 1));
+  }
+}
+
+@keyframes pulse-thinking {
+  0%, 100% {
+    transform: scale(1);
+    filter: drop-shadow(0 0 25px rgba(255, 170, 0, 0.7));
+  }
+  50% {
+    transform: scale(1.1);
+    filter: drop-shadow(0 0 45px rgba(255, 170, 0, 1));
+  }
+}
+
+@keyframes ripple-wave {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+
+.animate-spin-slow {
+  animation: spin-slow 24s linear infinite;
+}
+
+.animate-spin-reverse {
+  animation: spin-reverse 18s linear infinite;
+}
+
+.animate-spin-fast {
+  animation: spin-fast 6s linear infinite;
+}
+
+.animate-pulse-core {
+  animation: pulse-core 3s ease-in-out infinite;
+}
+
+.animate-pulse-listening {
+  animation: pulse-listening 1.5s ease-in-out infinite;
+}
+
+.animate-pulse-thinking {
+  animation: pulse-thinking 1s ease-in-out infinite;
+}
+
+.animate-ripple-wave {
+  animation: ripple-wave 2.2s cubic-bezier(0, 0.2, 0.8, 1) infinite;
+}
+
+/* Custom Scrollbars */
+::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.3);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(0, 240, 255, 0.3);
+  border-radius: 2px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 240, 255, 0.6);
+}
+
+/* Sci-fi Scanline Effect */
+.scanline {
+  position: absolute;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background: linear-gradient(
+    rgba(18, 16, 16, 0) 50%, 
+    rgba(0, 240, 255, 0.02) 50%
+  );
+  background-size: 100% 4px;
+  pointer-events: none;
+  z-index: 5;
+}
+
+/* Tick marks for HUD */
+.hud-tick {
+  position: absolute;
+  width: 2px;
+  height: 8px;
+  background: rgba(0, 240, 255, 0.6);
+  transform-origin: 50% 100px;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   NEXUS OS — Light Workspace (Primary Workspace Dashboard) animations
+   Scoped to the light-canvas workspace surface; the tactical HUD is untouched.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.nxs-workspace {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+.nxs-mono {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.nxs-scroll {
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+/* Keyboard users get a consistent, visible focus ring across chat surfaces. */
+button:focus-visible,
+a:focus-visible,
+select:focus-visible {
+  outline: 2px solid rgba(139, 124, 246, 0.85);
+  outline-offset: 2px;
+}
+
+/* Light, subdued scrollbar for the workspace canvas */
+.nxs-workspace::-webkit-scrollbar,
+.nxs-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+.nxs-workspace::-webkit-scrollbar-track,
+.nxs-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.nxs-workspace::-webkit-scrollbar-thumb,
+.nxs-scroll::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.28);
+  border-radius: 8px;
+}
+.nxs-workspace::-webkit-scrollbar-thumb:hover,
+.nxs-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.5);
+}
+
+/* Gentle hover float for the onboarding hero bubble */
+@keyframes nxs-float {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-12px); }
+}
+
+@keyframes nxs-float-accent {
+  0%, 100% { transform: translateY(0px) scale(1); opacity: 0.7; }
+  50% { transform: translateY(-18px) scale(1.15); opacity: 1; }
+}
+
+/* Dual-layer cyan / violet pulse aura — live THINKING & STREAMING states */
+@keyframes nxs-aura-cyan {
+  0%, 100% { opacity: 0.35; transform: scale(0.97); }
+  50% { opacity: 0.9; transform: scale(1.04); }
+}
+
+@keyframes nxs-aura-violet {
+  0%, 100% { opacity: 0.25; transform: scale(1.03); }
+  50% { opacity: 0.8; transform: scale(0.96); }
+}
+
+@keyframes nxs-aura-fast {
+  0%, 100% { opacity: 0.45; transform: scale(0.98); }
+  50% { opacity: 1; transform: scale(1.05); }
+}
+
+/* Progress shimmer sweeping across the cockpit while the server streams */
+@keyframes nxs-shimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(320%); }
+}
+
+/* Status orb — slow idle breath vs. fast live spin */
+@keyframes nxs-orb-idle {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(148, 163, 184, 0.45); }
+  50% { box-shadow: 0 0 0 6px rgba(148, 163, 184, 0); }
+}
+
+@keyframes nxs-orb-live {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.55), 0 0 14px 2px rgba(34, 211, 238, 0.45); }
+  50% { box-shadow: 0 0 0 7px rgba(34, 211, 238, 0), 0 0 22px 5px rgba(139, 92, 246, 0.5); }
+}
+
+/* Result card entrance */
+@keyframes nxs-rise {
+  from { opacity: 0; transform: translateY(14px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Card lift on hover */
+.nxs-card {
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease;
+}
+.nxs-card:hover {
+  transform: translateY(-4px);
+}
+
+/* Chip active glow inside the graphite cockpit */
+.nxs-chip {
+  transition: all 0.18s ease;
+}
+.nxs-chip:active {
+  transform: scale(0.96);
+}
+
+/* Typing caret blink for streamed answers */
+@keyframes nxs-caret {
+  0%, 45% { opacity: 1; }
+  50%, 95% { opacity: 0; }
+}
+
+/* ── Light workspace suite: graph, workflow, analytics, agents ───────────── */
+
+/* Animated dashes on highlighted knowledge-graph links */
+@keyframes nxs-dash-flow {
+  to { stroke-dashoffset: -24; }
+}
+.nxs-link-active {
+  stroke-dasharray: 5 5;
+  animation: nxs-dash-flow 1.2s linear infinite;
+}
+
+/* Chart bars grow in from the left */
+@keyframes nxs-bar-grow {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+.nxs-bar {
+  transform-origin: left center;
+  animation: nxs-bar-grow 0.8s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Workflow connector pulse while running */
+@keyframes nxs-flow-pulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+.nxs-flow {
+  animation: nxs-flow-pulse 1.1s ease-in-out infinite;
+}
+
+/* Agent bus messages sliding through */
+@keyframes nxs-bus-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.nxs-bus-msg {
+  animation: nxs-bus-in 0.4s ease-out both;
+}
+
+/* Soft breathing ring for hub nodes */
+@keyframes nxs-node-breathe {
+  0%, 100% { opacity: 0.25; transform: scale(1); }
+  50% { opacity: 0.6; transform: scale(1.35); }
+}
+.nxs-node-ring {
+  animation: nxs-node-breathe 3.2s ease-in-out infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+
+@keyframes nxs-fade-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ── Hybrid chat: Claude warmth + Gemini aurora + ChatGPT clarity ─────────── */
+
+.nexus-hybrid-chat {
+  color-scheme: light;
+  isolation: isolate;
+}
+
+.nexus-aurora {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 18% -10%, rgba(255, 203, 164, 0.34), transparent 34rem),
+    radial-gradient(circle at 88% 6%, rgba(167, 187, 255, 0.28), transparent 32rem),
+    radial-gradient(circle at 58% 108%, rgba(168, 238, 219, 0.22), transparent 34rem),
+    linear-gradient(145deg, #fbf8f2 0%, #f7f4ed 48%, #f4f7fb 100%);
+}
+
+.nexus-aurora-blob {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(54px);
+  mix-blend-mode: multiply;
+  opacity: 0.52;
+  will-change: transform, opacity;
+}
+
+.nexus-aurora-blob-warm {
+  width: 34rem;
+  height: 34rem;
+  left: -10rem;
+  top: -13rem;
+  background: radial-gradient(circle, rgba(234, 143, 94, 0.46), rgba(244, 184, 126, 0.18) 58%, transparent 72%);
+  animation: nexus-aurora-drift-a 18s ease-in-out infinite alternate;
+}
+
+.nexus-aurora-blob-violet {
+  width: 38rem;
+  height: 38rem;
+  right: -13rem;
+  top: -10rem;
+  background: radial-gradient(circle, rgba(139, 124, 246, 0.38), rgba(169, 187, 255, 0.16) 58%, transparent 72%);
+  animation: nexus-aurora-drift-b 22s ease-in-out infinite alternate;
+}
+
+.nexus-aurora-blob-teal {
+  width: 30rem;
+  height: 30rem;
+  right: 16%;
+  bottom: -17rem;
+  background: radial-gradient(circle, rgba(47, 158, 143, 0.30), rgba(142, 220, 202, 0.13) 58%, transparent 72%);
+  animation: nexus-aurora-drift-c 20s ease-in-out infinite alternate;
+}
+
+.nexus-aurora-active .nexus-aurora-blob {
+  opacity: 0.68;
+}
+
+.nexus-aurora-grid {
+  position: absolute;
+  inset: 0;
+  opacity: 0.36;
+  background-image:
+    radial-gradient(rgba(94, 86, 70, 0.13) 0.65px, transparent 0.65px),
+    linear-gradient(rgba(255, 255, 255, 0.18) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.16) 1px, transparent 1px);
+  background-size: 26px 26px, 92px 92px, 92px 92px;
+  mask-image: radial-gradient(circle at 50% 28%, black 0%, rgba(0, 0, 0, 0.52) 48%, transparent 86%);
+}
+
+.nexus-aurora-canvas {
+  position: absolute;
+  inset: 0;
+}
+
+.nexus-aurora-vignette {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.18), transparent 18%, transparent 78%, rgba(247, 245, 239, 0.58)),
+    radial-gradient(circle at center, transparent 48%, rgba(121, 105, 80, 0.055) 100%);
+}
+
+@keyframes nexus-aurora-drift-a {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(6rem, 3.5rem, 0) scale(1.13); }
+}
+
+@keyframes nexus-aurora-drift-b {
+  from { transform: translate3d(0, 0, 0) scale(1.04); }
+  to { transform: translate3d(-5rem, 5rem, 0) scale(0.94); }
+}
+
+@keyframes nexus-aurora-drift-c {
+  from { transform: translate3d(0, 0, 0) rotate(0deg) scale(0.96); }
+  to { transform: translate3d(-4rem, -3rem, 0) rotate(16deg) scale(1.08); }
+}
+
+.nexus-gradient-text {
+  background: linear-gradient(92deg, #c65b35 0%, #7c6cf0 48%, #239184 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.nexus-gradient-orb {
+  background: linear-gradient(135deg, #d97757 0%, #8b7cf6 55%, #2f9e8f 100%);
+}
+
+.nexus-glass-light {
+  background: rgba(255, 255, 255, 0.76);
+  border: 1px solid rgba(224, 219, 206, 0.86);
+  box-shadow: 0 18px 50px rgba(73, 63, 45, 0.09);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.nexus-composer-glow {
+  position: relative;
+}
+
+.nexus-composer-glow::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  border-radius: inherit;
+  background: linear-gradient(105deg, rgba(217, 119, 87, 0.52), rgba(139, 124, 246, 0.42), rgba(47, 158, 143, 0.44));
+  opacity: 0;
+  filter: blur(10px);
+  transition: opacity 0.25s ease;
+}
+
+.nexus-composer-glow:focus-within::before {
+  opacity: 0.72;
+}
+
+.nexus-suggestion-card {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s ease, box-shadow 0.22s ease, background 0.22s ease;
+}
+
+.nexus-suggestion-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 18px 38px rgba(73, 63, 45, 0.11);
+}
+
+@keyframes nexus-popover-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.nexus-popover-in {
+  transform-origin: bottom right;
+  animation: nexus-popover-in 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes nexus-sparkle-float {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-5px) rotate(8deg); }
+}
+
+.nexus-sparkle-float {
+  animation: nexus-sparkle-float 4.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nexus-aurora-blob,
+  .nexus-popover-in,
+  .nexus-sparkle-float {
+    animation: none !important;
+  }
+
+  .nexus-suggestion-card,
+  .nexus-composer-glow::before {
+    transition: none !important;
+  }
+}

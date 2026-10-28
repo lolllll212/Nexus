@@ -1,0 +1,86 @@
+version: "3.9"
+
+services:
+  bridge:
+    profiles: ["loop"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    working_dir: /workspace
+    command: python scripts/ide_bridge.py --host 0.0.0.0 --port 8765
+    environment:
+      NEXUS_BRIDGE_TOKEN: ${NEXUS_BRIDGE_TOKEN:-change-me}
+      NEXUS_BRIDGE_ALLOWLIST: ${NEXUS_BRIDGE_ALLOWLIST:-ping,open}
+      NEXUS_BRIDGE_RATE_LIMIT: ${NEXUS_BRIDGE_RATE_LIMIT:-10}
+      NEXUS_BRIDGE_RATE_WINDOW_SECONDS: ${NEXUS_BRIDGE_RATE_WINDOW_SECONDS:-60}
+      NEXUS_INFRA_BACKEND: ${NEXUS_INFRA_BACKEND:-memory}
+    ports:
+      - "8765:8765"
+    volumes:
+      - .:/workspace
+      - agent_memory:/workspace/memory
+
+  heal:
+    profiles: ["loop"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    working_dir: /workspace
+    command: python scripts/heal_loop.py --dry-run
+    environment:
+      NEXUS_INFRA_BACKEND: ${NEXUS_INFRA_BACKEND:-memory}
+      NEXUS_DAILY_TOKEN_BUDGET: ${NEXUS_DAILY_TOKEN_BUDGET:-500000}
+      NEXUS_LLM_BASE_URL: ${NEXUS_LLM_BASE_URL:-http://127.0.0.1:1234/v1}
+      NEXUS_MODEL_ROUTING: ${NEXUS_MODEL_ROUTING:-1}
+    volumes:
+      - .:/workspace
+      - agent_memory:/workspace/memory
+
+  ceo:
+    profiles: ["loop"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    working_dir: /workspace
+    command: python scripts/ceo_loop.py --once
+    environment:
+      NEXUS_INFRA_BACKEND: ${NEXUS_INFRA_BACKEND:-memory}
+      NEXUS_DAILY_TOKEN_BUDGET: ${NEXUS_DAILY_TOKEN_BUDGET:-500000}
+      NEXUS_LLM_BASE_URL: ${NEXUS_LLM_BASE_URL:-http://127.0.0.1:1234/v1}
+      NEXUS_MODEL_ROUTING: ${NEXUS_MODEL_ROUTING:-1}
+    volumes:
+      - .:/workspace
+      - agent_memory:/workspace/memory
+
+  cortex:
+    profiles: ["loop", "docker-sandbox"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    working_dir: /workspace
+    command: uvicorn nexus.infrastructure.api.main:app --host 0.0.0.0 --port 8000
+    environment:
+      NEXUS_INFRA_BACKEND: ${NEXUS_INFRA_BACKEND:-memory}
+      NEXUS_SANDBOX_BACKEND: ${NEXUS_SANDBOX_BACKEND:-docker}
+    ports:
+      - "8000:8000"
+    volumes:
+      - .:/workspace
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  worker:
+    profiles: ["loop", "docker-sandbox"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    working_dir: /workspace
+    command: celery -A nexus.infrastructure.workers.celery_app:celery_app worker -Q nexus --loglevel=info
+    environment:
+      NEXUS_INFRA_BACKEND: ${NEXUS_INFRA_BACKEND:-memory}
+      NEXUS_SANDBOX_BACKEND: ${NEXUS_SANDBOX_BACKEND:-docker}
+    volumes:
+      - .:/workspace
+      - /var/run/docker.sock:/var/run/docker.sock
+
+volumes:
+  agent_memory:

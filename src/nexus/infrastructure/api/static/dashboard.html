@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NEXUS Dashboard</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'SF Mono', 'Fira Code', monospace; background: #0a0a0a; color: #e0e0e0; }
+        .header { padding: 20px; border-bottom: 1px solid #222; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+        .header h1 { font-size: 18px; color: #00ff88; }
+        .header .status { font-size: 12px; color: #666; }
+        .auth { display: flex; align-items: center; gap: 8px; font-size: 11px; color: #666; }
+        .auth input { background: #151515; border: 1px solid #2a2a2a; color: #00ff88; padding: 6px 10px; border-radius: 4px; font-family: inherit; width: 240px; }
+        .grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; padding: 20px; }
+        .card { background: #111; border: 1px solid #222; border-radius: 8px; padding: 16px; }
+        .card h3 { font-size: 12px; text-transform: uppercase; color: #666; margin-bottom: 12px; }
+        .card .value { font-size: 32px; font-weight: bold; color: #00ff88; }
+        .card .detail { font-size: 11px; color: #444; margin-top: 4px; }
+        .full-width { grid-column: span 3; }
+        .two-col { grid-column: span 2; }
+        .graph { width: 100%; height: 320px; background: #0d0d0d; border: 1px solid #1a1a1a; border-radius: 4px; }
+        .list { max-height: 220px; overflow-y: auto; font-size: 11px; }
+        .list-item { padding: 6px 0; border-bottom: 1px solid #1a1a1a; }
+        .list-item .tag { display: inline-block; padding: 2px 6px; border-radius: 3px; font-size: 10px; margin-right: 4px; }
+        .tag-tool { background: #1a2a1a; color: #00ff88; }
+        .tag-dream { background: #1a1a2a; color: #8888ff; }
+        .tag-swarm { background: #2a1a1a; color: #ffaa44; }
+        .tag-error { background: #2a1a1a; color: #ff4444; }
+        .tag-synapse { background: #2a2a1a; color: #ffff00; }
+        .muted { color: #444; }
+        .nav { display: flex; gap: 8px; flex-wrap: wrap; font-size: 11px; }
+        .nav a { color: #8affc7; text-decoration: none; border: 1px solid #24402f; border-radius: 999px; padding: 6px 10px; background: #101a13; }
+        .nav a:hover { border-color: #00ff88; color: #eafff2; }
+        .toolbar { display: grid; grid-template-columns: minmax(0, 1fr) 150px auto; gap: 8px; margin-bottom: 10px; }
+        .toolbar input, .toolbar select, .toolbar button {
+            min-width: 0; background: #151515; border: 1px solid #2a2a2a; color: #d8ffe8;
+            padding: 7px 9px; border-radius: 5px; font-family: inherit; font-size: 11px;
+        }
+        .toolbar button { cursor: pointer; color: #00ff88; }
+        .summary { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; font-size: 10px; color: #8a9a90; }
+        .summary span { border: 1px solid #263329; border-radius: 999px; padding: 4px 7px; background: #101510; }
+        .space-note { color: #9db3a5; margin-top: 3px; line-height: 1.45; }
+        .evidence { color: #5f7666; margin-top: 3px; overflow-wrap: anywhere; }
+        button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #00ff88; outline-offset: 2px; }
+        @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } .full-width, .two-col { grid-column: span 1; } .toolbar { grid-template-columns: 1fr; } }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>NEXUS Brain Dashboard</h1>
+        <nav class="nav" aria-label="Nexus surfaces">
+            <a href="/docs">API docs</a>
+            <a href="/api/system/upgrade-spaces">Spaces JSON</a>
+            <a href="/metrics">Metrics</a>
+        </nav>
+        <div class="auth">
+            <label for="apiKey">API key</label>
+            <input type="password" id="apiKey" placeholder="sk-test-1 ...">
+        </div>
+        <div class="status" id="status">Loading...</div>
+    </div>
+    <div class="grid">
+        <div class="card">
+            <h3>Messages Processed</h3>
+            <div class="value" id="messages">-</div>
+            <div class="detail">Total chat messages</div>
+        </div>
+        <div class="card">
+            <h3>Dream Cycles</h3>
+            <div class="value" id="dreams">-</div>
+            <div class="detail">Nightly consolidations</div>
+        </div>
+        <div class="card">
+            <h3>HTTP Requests</h3>
+            <div class="value" id="requests">-</div>
+            <div class="detail">All API traffic</div>
+        </div>
+        <div class="card two-col">
+            <h3>Synaptic Graph</h3>
+            <svg class="graph" id="synapse-graph" viewBox="0 0 600 320" preserveAspectRatio="xMidYMid meet"></svg>
+        </div>
+        <div class="card">
+            <h3>Recent Activity</h3>
+            <div class="list" id="activity"><div class="list-item muted">Waiting for data...</div></div>
+        </div>
+        <div class="card full-width">
+            <h3>Tool Registry</h3>
+            <div class="list" id="tools-list"></div>
+        </div>
+        <div class="card full-width">
+            <h3>Upgrade Spaces</h3>
+            <div class="summary" id="spaces-summary"><span>Waiting for secured data…</span></div>
+            <div class="toolbar">
+                <input id="spaces-search" type="search" placeholder="Search spaces, runtime notes, evidence…" aria-label="Search Upgrade Spaces">
+                <select id="spaces-priority" aria-label="Filter Upgrade Spaces by priority">
+                    <option value="">All priorities</option>
+                </select>
+                <button id="spaces-refresh" type="button">Refresh</button>
+            </div>
+            <div class="list" id="spaces-list" style="max-height: 420px;"><div class="list-item muted">Enter an API key to load the catalog.</div></div>
+        </div>
+        <div class="card two-col">
+            <h3>Recent Dreams</h3>
+            <div class="list" id="dream-log"></div>
+        </div>
+        <div class="card">
+            <h3>Swarm Runs</h3>
+            <div class="list" id="swarm-log"></div>
+        </div>
+    </div>
+
+    <script>
+        try { localStorage.removeItem('nexus_api_key'); } catch (e) {}
+        const SDK = {
+            key: sessionStorage.getItem('nexus_api_key') || '',
+            req: async function(path, opts) {
+                const headers = Object.assign({}, opts && opts.headers);
+                if (this.key) headers['Authorization'] = 'Bearer ' + this.key;
+                const resp = await fetch(path, Object.assign({}, opts, { headers }));
+                if (resp.status === 401) { this.status('Auth required — enter API key'); return null; }
+                if (!resp.ok) { this.status('Request failed: ' + path + ' (' + resp.status + ')'); return null; }
+                return resp;
+            },
+            status: function(msg) { document.getElementById('status').textContent = msg; }
+        };
+
+        function escapeHtml(value) {
+            return String(value ?? '').replace(/[&<>"']/g, ch => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[ch]));
+        }
+
+        function makeElement(tag, className, text) {
+            const node = document.createElement(tag);
+            if (className) node.className = className;
+            if (text !== undefined) node.textContent = String(text ?? '');
+            return node;
+        }
+
+        function renderList(container, nodes, emptyText) {
+            container.replaceChildren(...(nodes.length ? nodes : [makeElement('div', 'muted', emptyText)]));
+        }
+
+        function listItem(tagClass, tagText, mainText, detailText) {
+            const item = makeElement('div', 'list-item');
+            item.appendChild(makeElement('span', 'tag ' + tagClass, tagText));
+            item.appendChild(document.createTextNode(' ' + String(mainText ?? '')));
+            if (detailText) {
+                item.appendChild(document.createTextNode(' '));
+                item.appendChild(makeElement('span', 'muted', detailText));
+            }
+            return item;
+        }
+
+        function istTime(date = new Date()) {
+            return date.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'medium' });
+        }
+
+        function currentKey() {
+            const input = document.getElementById('apiKey');
+            return input.value.trim();
+        }
+
+        async function fetchMetrics() {
+            try {
+                const resp = await fetch('/metrics');
+                const text = await resp.text();
+                const lines = text.split('\n');
+                const metrics = {};
+                for (const line of lines) {
+                    if (line.startsWith('#') || !line.trim()) continue;
+                    const match = line.match(/^(\S+?)(?:\{[^}]*\})?\s+([\d.e+-]+)/);
+                    if (match) {
+                        const key = match[1].replace(/_total$/, '');
+                        metrics[key] = (metrics[key] || 0) + parseFloat(match[2]);
+                    }
+                }
+                document.getElementById('messages').textContent = metrics['chat_messages_total'] || '0';
+                document.getElementById('dreams').textContent = metrics['dream_sessions_total'] || '0';
+                document.getElementById('requests').textContent = metrics['http_requests'] || '0';
+                SDK.status('Last updated: ' + istTime() + ' IST');
+            } catch (e) {
+                SDK.status('Error fetching metrics');
+            }
+        }
+
+        function setApiKey() {
+            const value = currentKey();
+            sessionStorage.setItem('nexus_api_key', value);
+            SDK.key = value;
+            loadSecured();
+        }
+
+        let securedLoading = false;
+        async function loadSecured() {
+            if (securedLoading) return;
+            SDK.key = currentKey();
+            if (!SDK.key) { SDK.status('Enter an API key above'); return; }
+            securedLoading = true;
+            try {
+                await Promise.all([fetchTools(), fetchGraph(), fetchDreams(), fetchSwarmRuns(), fetchSpaces()]);
+            } finally {
+                securedLoading = false;
+            }
+        }
+
+        async function fetchTools() {
+            const resp = await SDK.req('/v1/tools');
+            if (!resp) return;
+            try {
+                const payload = await resp.json();
+                const tools = Array.isArray(payload) ? payload : (payload.tools || []);
+                const list = document.getElementById('tools-list');
+                renderList(list, tools.map(t => listItem(
+                    'tag-tool',
+                    t.name || 'tool',
+                    t.description || '',
+                    '(' + (t.status || 'ready') + ', used ' + Number(t.use_count || 0) + 'x)'
+                )), 'No tools registered');
+            } catch (e) {
+                SDK.status('Tool registry could not be parsed');
+            }
+        }
+
+        async function fetchGraph() {
+            const resp = await SDK.req('/v1/memory/graph?limit=60&min_weight=0.0');
+            if (!resp) return;
+            try {
+                const data = await resp.json();
+                renderGraph(data.nodes || [], data.edges || []);
+            } catch (e) {
+                SDK.status('Synaptic graph could not be parsed');
+            }
+        }
+
+        // Simple force-directed graph renderer (no external deps, offline-safe).
+        function renderGraph(nodes, edges) {
+            const svg = document.getElementById('synapse-graph');
+            svg.innerHTML = '';
+            if (!nodes.length) {
+                svg.innerHTML = '<text x="300" y="160" fill="#333" font-size="12" text-anchor="middle">No concepts yet — talk to NEXUS or trigger a dream</text>';
+                return;
+            }
+            const W = 600, H = 320;
+            const pos = new Map(nodes.map((n, i) => [n.id, {
+                x: W / 2 + Math.cos(2 * Math.PI * i / nodes.length) * (Math.min(W, H) / 2 - 40),
+                y: H / 2 + Math.sin(2 * Math.PI * i / nodes.length) * (Math.min(W, H) / 2 - 40)
+            }]));
+            const byId = new Map(nodes.map(n => [n.id, n]));
+
+            for (let iter = 0; iter < 80; iter++) {
+                // repulsion
+                for (let i = 0; i < nodes.length; i++) {
+                    for (let j = i + 1; j < nodes.length; j++) {
+                        const a = pos.get(nodes[i].id), b = pos.get(nodes[j].id);
+                        const dx = a.x - b.x, dy = a.y - b.y;
+                        const d2 = Math.max(dx * dx + dy * dy, 1e-4);
+                        const d = Math.sqrt(d2);
+                        const force = 400 / d2;
+                        const fx = (dx / d) * force, fy = (dy / d) * force;
+                        a.x += fx; a.y += fy; b.x -= fx; b.y -= fy;
+                    }
+                }
+                // attraction along edges
+                for (const e of edges) {
+                    const a = pos.get(e.source), b = pos.get(e.target);
+                    if (!a || !b) continue;
+                    const dx = b.x - a.x, dy = b.y - a.y;
+                    const d = Math.max(Math.sqrt(dx * dx + dy * dy), 1e-4);
+                    const force = Math.min(Math.pow(d / 60, 2), 1) ;
+                    a.x += (dx / d) * force; a.y += (dy / d) * force;
+                    b.x -= (dx / d) * force; b.y -= (dy / d) * force;
+                }
+            }
+
+            const defs = '<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10" fill="none" stroke="#2a5a2a" stroke-width="1"/></marker></defs>';
+            let out = defs;
+            for (const e of edges) {
+                const a = pos.get(e.source), b = pos.get(e.target);
+                if (!a || !b) continue;
+                const weight = Number.isFinite(Number(e.weight)) ? Number(e.weight) : 0;
+                const alpha = Math.min(0.9, 0.15 + weight * 0.2);
+                out += `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="#22aa55" stroke-opacity="${alpha}" stroke-width="${Math.min(3, 0.5 + weight)}"/>`;
+            }
+            for (const n of nodes) {
+                const p = pos.get(n.id);
+                const strength = Number.isFinite(Number(n.strength)) ? Number(n.strength) : 0;
+                const r = Math.max(6, Math.min(16, 4 + strength * 2));
+                const hue = n.concept_type === 'skill' ? 60 : n.concept_type === 'emotion' ? 350 : 150;
+                const rawLabel = String(n.label || n.id || 'node');
+                const label = escapeHtml(rawLabel.length > 14 ? rawLabel.slice(0, 13) + '…' : rawLabel);
+                out += `<circle cx="${p.x}" cy="${p.y}" r="${r}" fill="hsl(${hue}, 70%, 12%)" stroke="#00ff88" stroke-opacity="0.7"/>`;
+                out += `<text x="${p.x}" y="${p.y + 3.5}" fill="#00ff88" font-size="9" text-anchor="middle">${label}</text>`;
+            }
+            svg.innerHTML = out;
+        }
+
+        async function fetchDreams() {
+            const resp = await SDK.req('/v1/system/dreams?limit=12');
+            if (!resp) return;
+            try {
+                const payload = await resp.json();
+                const dreams = Array.isArray(payload) ? payload : (payload.dreams || []);
+                const duration = d => {
+                    const value = Number(d.duration_seconds || 0);
+                    return (Number.isFinite(value) ? value : 0).toFixed(1) + 's';
+                };
+                renderList(
+                    document.getElementById('dream-log'),
+                    dreams.map(d => listItem('tag-dream', 'dream', d.session_id || 'session', duration(d))),
+                    'No dream cycles yet'
+                );
+                const entries = dreams.slice(0, 5);
+                if (entries.length) {
+                    renderList(
+                        document.getElementById('activity'),
+                        entries.map(d => listItem('tag-dream', 'dream', (d.session_id || 'session') + ' completed', duration(d))),
+                        'Waiting for data...'
+                    );
+                }
+            } catch (e) {
+                SDK.status('Dream log could not be parsed');
+            }
+        }
+
+        async function fetchSwarmRuns() {
+            const resp = await SDK.req('/v1/swarms/runs?limit=12');
+            if (!resp) return;
+            try {
+                const payload = await resp.json();
+                const runs = Array.isArray(payload) ? payload : (payload.runs || []);
+                renderList(
+                    document.getElementById('swarm-log'),
+                    runs.map(r => {
+                        const task = String(r.task || '');
+                        return listItem(
+                            'tag-swarm', 'swarm', r.swarm_name || 'swarm',
+                            Number(r.worker_count || 0) + ' workers — ' + (task.length > 60 ? task.slice(0, 59) + '…' : task)
+                        );
+                    }),
+                    'No swarm runs yet'
+                );
+            } catch (e) {
+                SDK.status('Swarm runs could not be parsed');
+            }
+        }
+
+        let allSpaces = [];
+        function renderSpaces() {
+            const query = document.getElementById('spaces-search').value.trim().toLowerCase();
+            const priority = document.getElementById('spaces-priority').value;
+            const filtered = allSpaces.filter(space => {
+                if (priority && space.priority !== priority) return false;
+                if (!query) return true;
+                return [space.id, space.name, space.priority, space.owner, space.summary, space.status, space.runtime_note,
+                    ...(space.evidence || [])].join(' ').toLowerCase().includes(query);
+            });
+            renderList(document.getElementById('spaces-list'), filtered.map(space => {
+                const item = listItem(
+                    'tag-synapse', '#' + String(space.id ?? '?').padStart(2, '0') + ' ' + (space.priority || ''),
+                    space.name || 'Untitled space', space.status || 'unknown'
+                );
+                item.appendChild(makeElement('div', 'space-note', space.summary || ''));
+                if (space.runtime_note) item.appendChild(makeElement('div', 'space-note', space.runtime_note));
+                if (space.evidence?.length) item.appendChild(makeElement('div', 'evidence', space.evidence.join(' · ')));
+                return item;
+            }), 'No Upgrade Spaces match this search.');
+        }
+
+        async function fetchSpaces() {
+            const resp = await SDK.req('/api/system/upgrade-spaces');
+            if (!resp) return;
+            try {
+                const payload = await resp.json();
+                allSpaces = Array.isArray(payload.spaces) ? payload.spaces : [];
+                const summary = payload.summary || {};
+                const priorities = [...new Set(allSpaces.map(space => space.priority).filter(Boolean))].sort();
+                const select = document.getElementById('spaces-priority');
+                const current = select.value;
+                const options = [makeElement('option', '', 'All priorities')];
+                options[0].value = '';
+                priorities.forEach(priority => {
+                    const option = makeElement('option', '', priority);
+                    option.value = priority;
+                    options.push(option);
+                });
+                select.replaceChildren(...options);
+                select.value = priorities.includes(current) ? current : '';
+                const generated = payload.generated_at ? new Date(payload.generated_at) : null;
+                const generatedText = generated && Number.isFinite(generated.getTime()) ? istTime(generated) + ' IST' : 'time unavailable';
+                document.getElementById('spaces-summary').replaceChildren(
+                    makeElement('span', '', (summary.landed ?? 0) + '/' + (summary.total ?? allSpaces.length) + ' landed'),
+                    makeElement('span', '', Number(payload.tools_count || 0) + ' live tools'),
+                    makeElement('span', '', 'Telemetry ' + (payload.telemetry?.enabled ? 'enabled' : 'available when enabled')),
+                    makeElement('span', '', generatedText)
+                );
+                renderSpaces();
+            } catch (e) {
+                SDK.status('Upgrade Spaces could not be parsed');
+            }
+        }
+
+        document.getElementById('apiKey').addEventListener('change', setApiKey);
+        document.getElementById('apiKey').addEventListener('input', () => {
+            SDK.key = currentKey();
+        });
+        document.getElementById('apiKey').value = SDK.key;
+        document.getElementById('spaces-search').addEventListener('input', renderSpaces);
+        document.getElementById('spaces-priority').addEventListener('change', renderSpaces);
+        document.getElementById('spaces-refresh').addEventListener('click', loadSecured);
+
+        fetchMetrics();
+        setInterval(fetchMetrics, 10000);
+        loadSecured();
+        setInterval(loadSecured, 30000);
+    </script>
+</body>
+</html>
