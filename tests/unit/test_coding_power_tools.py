@@ -86,8 +86,7 @@ requires = ["setuptools>=68"]
 name = "sample-project"
 version = "0.1.0"
 dependencies = ["fastapi>=0.110"]
-""".strip()
-        + "\n",
+""".strip() + "\n",
         encoding="utf-8",
     )
     (root / "src" / "app.py").write_text(
@@ -424,7 +423,7 @@ async def test_polyglot_diagnostics_cover_frontend_xml_and_native_code(tmp_path:
         "#include <memory>\nstruct Widget { int value() const { return 42; } };\n",
         encoding="utf-8",
     )
-    (root / "src" / "main.rs").write_text("fn main() { println!(\"ok\"); }\n", encoding="utf-8")
+    (root / "src" / "main.rs").write_text('fn main() { println!("ok"); }\n', encoding="utf-8")
     (root / "src" / "index.php").write_text("<?php declare(strict_types=1); echo 'ok';\n", encoding="utf-8")
     (root / "src" / "tool.rb").write_text("# frozen_string_literal: true\nputs 'ok'\n", encoding="utf-8")
     (root / "web" / "index.html").write_text(
@@ -439,7 +438,9 @@ async def test_polyglot_diagnostics_cover_frontend_xml_and_native_code(tmp_path:
         "@media (max-width: 40rem) { main { padding: var(--space); } }\n",
         encoding="utf-8",
     )
-    (root / "data.xml").write_text('<?xml version="1.0"?><catalog><book id="1"/></catalog>\n', encoding="utf-8")
+    (root / "data.xml").write_text(
+        '<?xml version="1.0"?><catalog><book id="1"/></catalog>\n', encoding="utf-8"
+    )
 
     result = await EXTENDED_HANDLERS["code_diagnostics"]({"path": str(root)})
 
@@ -473,7 +474,7 @@ async def test_polyglot_project_checks_and_scan(tmp_path: Path) -> None:
     (root / "src" / "math.c").write_text("int add(int a, int b) { return a + b; }\n", encoding="utf-8")
     (root / "src" / "math.cpp").write_text("int add_cpp(int a, int b) { return a + b; }\n", encoding="utf-8")
     (root / "tests" / "test_math.c").write_text(
-        '#include <assert.h>\nint add(int, int);\nint main(void) { assert(add(2, 3) == 5); return 0; }\n',
+        "#include <assert.h>\nint add(int, int);\nint main(void) { assert(add(2, 3) == 5); return 0; }\n",
         encoding="utf-8",
     )
     (root / "Makefile").write_text(
@@ -498,7 +499,9 @@ async def test_polyglot_project_checks_and_scan(tmp_path: Path) -> None:
 
     scan = await EXTENDED_HANDLERS["project_scan"]({"path": str(root)})
     assert {"Cargo", "Composer", "Bundler"} <= set(scan["frameworks"])
-    assert {"c_syntax", "cargo_test", "php_lint", "ruby_syntax", "xml_validate"} <= set(scan["recommended_checks"])
+    assert {"c_syntax", "cargo_test", "php_lint", "ruby_syntax", "xml_validate"} <= set(
+        scan["recommended_checks"]
+    )
     cargo_manifest = next(item for item in scan["manifests"] if item["kind"] == "Cargo.toml")
     assert cargo_manifest["dependencies"] == ["serde"]
 
@@ -534,12 +537,12 @@ async def test_polyglot_and_frontend_file_outlines(tmp_path: Path) -> None:
     root = tmp_path / "outlines"
     root.mkdir()
     files = {
-        "main.cpp": '#include <string>\nclass Greeter { public: std::string label() const; };\nint add(int a, int b) { return a + b; }\n',
+        "main.cpp": "#include <string>\nclass Greeter { public: std::string label() const; };\nint add(int a, int b) { return a + b; }\n",
         "index.php": "<?php\ndeclare(strict_types=1);\nnamespace Demo;\nuse Demo\\Support\\Helper;\nfinal class Page\n{\n    public function render(): string\n    {\n        return 'ok';\n    }\n}\n",
         "tool.rb": "# frozen_string_literal: true\nrequire_relative 'helper'\nmodule Demo\n  class Tool\n    def run; end\n  end\nend\n",
         "lib.rs": "use std::fmt;\npub struct Item;\npub fn build_item() -> Item { Item }\n",
         "index.html": '<!doctype html><html lang="en"><head><title>Demo</title><link rel="stylesheet" href="styles.css"></head><body><main id="app"><h1>Demo</h1><label for="name">Name</label><input id="name"></main></body></html>\n',
-        "data.xml": '<catalog><book><title>Demo</title></book></catalog>\n',
+        "data.xml": "<catalog><book><title>Demo</title></book></catalog>\n",
         "styles.css": ":root { --brand: #336699; }\n.card { padding: 1rem; }\n@media (max-width: 40rem) { .card { padding: .5rem; } }\n",
     }
     for name, content in files.items():
@@ -589,7 +592,12 @@ async def test_frontend_and_polyglot_repository_templates_are_clean(tmp_path: Pa
         "rust-cli": {"Cargo.toml", "src/lib.rs", "src/main.rs", "tests/cli.rs"},
         "php-web": {"composer.json", "public/index.php", "src/Greeting.php", "tests/run.php"},
         "ruby-cli": {"Gemfile", "Rakefile", "lib/demo_tool.rb", "test/test_demo_tool.rb"},
-        "xml-toolkit": {"data/catalog.xml", "schema/catalog.xsd", "src/xml_toolkit.py", "tests/test_xml_toolkit.py"},
+        "xml-toolkit": {
+            "data/catalog.xml",
+            "schema/catalog.xsd",
+            "src/xml_toolkit.py",
+            "tests/test_xml_toolkit.py",
+        },
     }
     generated_roots: dict[str, Path] = {}
     for template, expected in expected_files.items():

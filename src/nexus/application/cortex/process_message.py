@@ -837,9 +837,7 @@ class ProcessMessageUseCase:
             if "FINAL ANSWER:" in casual_reasoning:
                 casual_reasoning = casual_reasoning.split("FINAL ANSWER:", 1)[-1].strip()
             casual_display_reasoning = self._guardrails.evaluate_output(casual_reasoning).text
-            thoughts.append(
-                Thought(content=casual_display_reasoning, thought_type=ThoughtType.REASONING)
-            )
+            thoughts.append(Thought(content=casual_display_reasoning, thought_type=ThoughtType.REASONING))
             if on_event is not None:
                 await on_event({"type": "thought", "content": casual_display_reasoning})
             return casual_reasoning, self._assess_candidate(
@@ -861,13 +859,9 @@ class ProcessMessageUseCase:
         tool_catalog: list[str] = []
         for tool_entity in tool_entities:
             schema = (
-                tool_entity.input_schema.properties
-                if hasattr(tool_entity.input_schema, "properties")
-                else {}
+                tool_entity.input_schema.properties if hasattr(tool_entity.input_schema, "properties") else {}
             )
-            tool_catalog.append(
-                f"- {tool_entity.id}: {tool_entity.description} (params: {schema})"
-            )
+            tool_catalog.append(f"- {tool_entity.id}: {tool_entity.description} (params: {schema})")
         catalog_msg = (
             {"role": "system", "content": "Available tools:\n" + "\n".join(tool_catalog)}
             if tool_catalog
@@ -888,9 +882,7 @@ class ProcessMessageUseCase:
                 total_tokens = self._estimate_tokens(context)
                 # Hard budget: if compaction still can't fit, stop exploring.
                 if total_tokens > self.MAX_CONTEXT_TOKENS:
-                    fallback = self._synthesize_from_observations(
-                        context, "context budget exhausted"
-                    )
+                    fallback = self._synthesize_from_observations(context, "context budget exhausted")
                     return fallback, self._assess_candidate(
                         profile,
                         fallback,
@@ -1245,9 +1237,7 @@ class ProcessMessageUseCase:
             )
 
         if execution_profile is not None:
-            sys_msgs.append(
-                {"role": "system", "content": build_execution_contract(execution_profile)}
-            )
+            sys_msgs.append({"role": "system", "content": build_execution_contract(execution_profile)})
 
         # 5. ReAct framework prompt — reasoning rules, goes last among system msgs
         sys_msgs.append({"role": "system", "content": REACT_SYSTEM_PROMPT})

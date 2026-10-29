@@ -204,9 +204,7 @@ class ChatHistoryStore:
             owned.sort(key=lambda s: s.get("updated_at", ""), reverse=True)
             return [self._summary(s) for s in owned[: max(1, min(limit, 200))]]
 
-    def get_session(
-        self, session_id: str, user_id: str, tenant_id: str = "default"
-    ) -> dict[str, Any] | None:
+    def get_session(self, session_id: str, user_id: str, tenant_id: str = "default") -> dict[str, Any] | None:
         with self._lock:
             self._ensure_loaded()
             session = self._get_owned_locked(session_id, user_id, tenant_id)

@@ -22,7 +22,10 @@ from nexus.domain.value_objects.execution_quality import (
 @pytest.mark.parametrize(
     ("message", "expected"),
     [
-        ("Make Nexus good at C.C++.Rust,Python,PHP,html5,XML and ruby", ("c", "cpp", "rust", "python", "php", "html5", "xml", "ruby")),
+        (
+            "Make Nexus good at C.C++.Rust,Python,PHP,html5,XML and ruby",
+            ("c", "cpp", "rust", "python", "php", "html5", "xml", "ruby"),
+        ),
         ("Write a memory-safe parser in C17", ("c",)),
         ("Refactor this C++20 service", ("cpp",)),
         ("Build a Rust CLI with Cargo", ("rust",)),
@@ -110,11 +113,11 @@ def test_code_assessment_rejects_unsafe_language_patterns():
     cases = {
         "c": "```c\n#include <string.h>\nvoid f(char *d, char *s){ strcpy(d, s); }\n```",
         "cpp": "```cpp\nstruct Node {};\nNode* node = new Node();\n```",
-        "rust": "```rust\npub fn read() -> String { std::fs::read_to_string(\"x\").unwrap() }\n```",
+        "rust": '```rust\npub fn read() -> String { std::fs::read_to_string("x").unwrap() }\n```',
         "python": "```python\nvalue = eval(user_input)\n```",
         "php": "```php\n<?php echo $_GET['name'];\n```",
         "ruby": "```ruby\neval(user_input)\n```",
-        "xml": "```xml\n<?xml version=\"1.0\"?><!DOCTYPE x [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]><x>&xxe;</x>\n```",
+        "xml": '```xml\n<?xml version="1.0"?><!DOCTYPE x [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><x>&xxe;</x>\n```',
     }
 
     for language, answer in cases.items():
@@ -158,7 +161,7 @@ def test_code_assessment_flags_inaccessible_html_and_malformed_xml():
     frontend = analyze_coding_request("Create an HTML5 page", focus="frontend")
     findings, _ = assess_coding_answer(
         frontend,
-        "```html\n<html><body><div onclick=\"go()\">Go</div><img src=\"x.png\"><input placeholder=\"Email\"></body></html>\n```",
+        '```html\n<html><body><div onclick="go()">Go</div><img src="x.png"><input placeholder="Email"></body></html>\n```',
     )
     codes = {finding.code for finding in findings}
     assert "frontend_document_structure" in codes
@@ -178,7 +181,7 @@ def test_execution_quality_gate_repairs_wrong_language_and_unsafe_code():
     profile = build_execution_profile("Write Rust code to read a file safely")
     report = assess_response_quality(
         profile,
-        "Here is Rust code:\n\n```rust\npub fn read() -> String { std::fs::read_to_string(\"x\").unwrap() }\n```",
+        'Here is Rust code:\n\n```rust\npub fn read() -> String { std::fs::read_to_string("x").unwrap() }\n```',
     )
 
     assert not report.passed

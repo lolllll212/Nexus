@@ -395,8 +395,10 @@ def _analyze_primary_solution_request(message: str) -> SolutionBrief:
     needs_current = bool(_CURRENT_RE.search(cleaned))
     life_domain = _life_domain(cleaned)
 
-    if urgent or sensitive == "safety" and any(
-        token in lower for token in ("chest pain", "bleeding", "gas leak", "fire", "poison")
+    if (
+        urgent
+        or sensitive == "safety"
+        and any(token in lower for token in ("chest pain", "bleeding", "gas leak", "fire", "poison"))
     ):
         return SolutionBrief(
             intent="urgent_safety",
@@ -900,11 +902,17 @@ def _detect_workstreams(
         )
         and (
             bool(paths)
-            or re.search(r"\b(code|codebase|repo|repository|project|files?|directory|folder|workspace)\b", cleaned, re.I)
+            or re.search(
+                r"\b(code|codebase|repo|repository|project|files?|directory|folder|workspace)\b",
+                cleaned,
+                re.I,
+            )
         )
     ) or re.search(r"\bwhat files?\b", cleaned, re.I):
         found.add("workspace_inspection")
-    if re.search(r"\b(git (?:status|branch|log|diff|history)|current branch|recent commits?)\b", cleaned, re.I):
+    if re.search(
+        r"\b(git (?:status|branch|log|diff|history)|current branch|recent commits?)\b", cleaned, re.I
+    ):
         found.add("git_inspection")
     if has_data_path or re.search(
         r"\b(analy[sz]e|summarize|compare|clean|query|aggregate|chart|graph)\b.{0,48}"
@@ -929,8 +937,7 @@ def _detect_workstreams(
     ):
         found.add("code_change")
     if re.search(r"\b(create|write|edit|update|delete|remove|move|rename|make)\b", cleaned, re.I) and (
-        has_file_path
-        or re.search(r"\b(file|folder|directory|readme|docs?|documentation)\b", cleaned, re.I)
+        has_file_path or re.search(r"\b(file|folder|directory|readme|docs?|documentation)\b", cleaned, re.I)
     ):
         found.add("file_change")
     if re.search(
@@ -942,13 +949,19 @@ def _detect_workstreams(
     if (
         _WRITING_RE.search(cleaned)
         or base.intent == "writing"
-        or re.search(r"\b(summarize|summary|write[-\s]?up|prepare (?:a )?report|document the results?)\b", cleaned, re.I)
+        or re.search(
+            r"\b(summarize|summary|write[-\s]?up|prepare (?:a )?report|document the results?)\b",
+            cleaned,
+            re.I,
+        )
     ):
         found.add("writing_deliverable")
     if _LEARNING_RE.search(cleaned) or base.intent == "learning":
         found.add("learning")
-    if base.intent.startswith("real_world_") or _life_domain(cleaned) or re.search(
-        r"\b(plan|roadmap|checklist|schedule|routine|strategy|itinerary)\b", cleaned, re.I
+    if (
+        base.intent.startswith("real_world_")
+        or _life_domain(cleaned)
+        or re.search(r"\b(plan|roadmap|checklist|schedule|routine|strategy|itinerary)\b", cleaned, re.I)
     ):
         found.add("practical_planning")
 
@@ -1221,7 +1234,9 @@ def _derive_readiness(
         re.I,
     )
     generic_help = len(words) <= 3 and bool(
-        re.search(r"^\s*(?:help(?: me)?|which is best|best option|fix it|improve this)\s*[.!?]*$", cleaned, re.I)
+        re.search(
+            r"^\s*(?:help(?: me)?|which is best|best option|fix it|improve this)\s*[.!?]*$", cleaned, re.I
+        )
     )
     if generic_build:
         return (
@@ -1253,13 +1268,18 @@ def _derive_readiness(
 
     if base.sensitive_domain in {"medical", "legal", "financial", "safety"}:
         return "proceed_with_caution", ()
-    if base.missing_context and base.intent in {
-        "create_repository",
-        "build_software",
-        "decision",
-        "writing",
-        "learning",
-    } or base.intent.startswith("real_world_"):
+    if (
+        base.missing_context
+        and base.intent
+        in {
+            "create_repository",
+            "build_software",
+            "decision",
+            "writing",
+            "learning",
+        }
+        or base.intent.startswith("real_world_")
+    ):
         return "proceed_with_assumptions", ()
     _ = workstreams
     return "ready", ()
@@ -1318,9 +1338,7 @@ def _enrich_solution_brief(
     )
     deliverables = _detect_deliverables(cleaned, ordered_workstreams)
     phases = tuple(_PHASE_TEXT[name] for name in ordered_workstreams if name in _PHASE_TEXT)
-    acceptance = tuple(
-        _ACCEPTANCE_TEXT[name] for name in ordered_workstreams if name in _ACCEPTANCE_TEXT
-    )
+    acceptance = tuple(_ACCEPTANCE_TEXT[name] for name in ordered_workstreams if name in _ACCEPTANCE_TEXT)
     readiness, questions = _derive_readiness(
         cleaned,
         base,
@@ -1338,9 +1356,7 @@ def _enrich_solution_brief(
     if "location" in constraint_keys or "route" in constraint_keys:
         satisfied_terms.extend(["location", "city", "starting city"])
     missing_context = tuple(
-        item
-        for item in base.missing_context
-        if not any(term in item.lower() for term in satisfied_terms)
+        item for item in base.missing_context if not any(term in item.lower() for term in satisfied_terms)
     )
 
     sections = list(base.answer_sections)
@@ -1541,18 +1557,14 @@ def _extract_calculation(message: str) -> str | None:
 
 def _directory_from_paths(paths: Sequence[str]) -> str | None:
     for path in paths:
-        if _is_safe_workspace_path(path) and not re.search(
-            rf"\.(?:{_PATH_EXTENSIONS})$", path, re.I
-        ):
+        if _is_safe_workspace_path(path) and not re.search(rf"\.(?:{_PATH_EXTENSIONS})$", path, re.I):
             return path
     return None
 
 
 def _file_from_paths(paths: Sequence[str]) -> str | None:
     for path in paths:
-        if _is_safe_workspace_path(path) and re.search(
-            rf"\.(?:{_PATH_EXTENSIONS})$", path, re.I
-        ):
+        if _is_safe_workspace_path(path) and re.search(rf"\.(?:{_PATH_EXTENSIONS})$", path, re.I):
             return path
     return None
 
@@ -1583,7 +1595,9 @@ def detect_read_only_tool_call(
             reason="explicit arithmetic request",
         )
 
-    if re.search(r"\b(what(?:'s| is) (?:the )?(?:current )?(?:date|time)|current date and time)\b", cleaned, re.I):
+    if re.search(
+        r"\b(what(?:'s| is) (?:the )?(?:current )?(?:date|time)|current date and time)\b", cleaned, re.I
+    ):
         return DeterministicToolCall(
             tool_id="current_datetime",
             reason="explicit current date/time request",
@@ -1607,8 +1621,7 @@ def detect_read_only_tool_call(
     safe_files = [
         path
         for path in paths
-        if _is_safe_workspace_path(path)
-        and re.search(rf"\.(?:{_PATH_EXTENSIONS})$", path, re.I)
+        if _is_safe_workspace_path(path) and re.search(rf"\.(?:{_PATH_EXTENSIONS})$", path, re.I)
     ]
 
     def explicit_directory(default: str = ".") -> str:
@@ -1640,7 +1653,15 @@ def detect_read_only_tool_call(
         from_match = re.search(r"\b(?:since|from)\s+`?([A-Za-z0-9._/@{}~^:-]+)`?", cleaned, re.I)
         if from_match:
             candidate = from_match.group(1).strip("`.,)")
-            if candidate.lower() not in {"last", "latest", "previous", "recent", "tag", "release", "the"} and (
+            if candidate.lower() not in {
+                "last",
+                "latest",
+                "previous",
+                "recent",
+                "tag",
+                "release",
+                "the",
+            } and (
                 any(char.isdigit() or char in "._-/" for char in candidate) or candidate.startswith("HEAD")
             ):
                 parameters += (("from_ref", candidate),)
@@ -1685,7 +1706,9 @@ def detect_read_only_tool_call(
                 ("path", explicit_directory(".")),
                 (
                     "include_tests",
-                    not bool(re.search(r"\b(exclude|ignore|skip) tests?\b|\bwithout tests?\b", cleaned, re.I)),
+                    not bool(
+                        re.search(r"\b(exclude|ignore|skip) tests?\b|\bwithout tests?\b", cleaned, re.I)
+                    ),
                 ),
             ),
             reason="explicit secret-scan request",
@@ -1761,7 +1784,9 @@ def detect_read_only_tool_call(
             reason="explicit Git diff request",
         )
 
-    if re.search(r"\b(git (?:status|branch|log|diff|history)|current branch|recent commits?)\b", cleaned, re.I):
+    if re.search(
+        r"\b(git (?:status|branch|log|diff|history)|current branch|recent commits?)\b", cleaned, re.I
+    ):
         repo_path = directory or "."
         return DeterministicToolCall(
             tool_id="git_info",
@@ -1900,7 +1925,9 @@ def detect_read_only_tool_call(
         pattern_match = quoted or defined or plain
         pattern = pattern_match.group(1) if pattern_match else None
         if pattern and not _extract_referenced_paths(pattern):
-            search_root = directory or ("src" if re.search(r"\b(code|codebase|python)\b", cleaned, re.I) else ".")
+            search_root = directory or (
+                "src" if re.search(r"\b(code|codebase|python)\b", cleaned, re.I) else "."
+            )
             if search_root.startswith("docs"):
                 include = "*.md"
             elif search_root.startswith("web"):
@@ -2000,9 +2027,7 @@ def render_solution_brief(brief: SolutionBrief) -> str:
 
     if brief.execution_phases:
         lines.append("- Ordered execution phases:")
-        lines.extend(
-            f"  {index}. {phase}" for index, phase in enumerate(brief.execution_phases, start=1)
-        )
+        lines.extend(f"  {index}. {phase}" for index, phase in enumerate(brief.execution_phases, start=1))
     if brief.acceptance_criteria:
         lines.append("- Done means:")
         lines.extend(f"  * {criterion}" for criterion in brief.acceptance_criteria)
@@ -2069,7 +2094,10 @@ def _specific_troubleshooting_steps(lower: str) -> tuple[str, ...] | None:
             "Call a licensed electrician rather than repeatedly resetting the breaker; repeated trips usually mean a fault, not a nuisance.",
             "Resume use only after the faulty circuit/appliance is tested and the original symptom no longer occurs.",
         )
-    if any(token in lower for token in ("pipe leak", "water leak", "tap leaking", "plumbing", "drain blocked", "blocked drain")):
+    if any(
+        token in lower
+        for token in ("pipe leak", "water leak", "tap leaking", "plumbing", "drain blocked", "blocked drain")
+    ):
         return (
             "For an active leak, close the nearest water valve (or main supply), keep electrical items away from the water, and contain it with a bucket/towels.",
             "Dry the area and identify whether water comes from a supply pipe, tap joint, appliance hose, trap, or drain; take a clear photo/video before dismantling anything.",
@@ -2093,7 +2121,9 @@ def _specific_troubleshooting_steps(lower: str) -> tuple[str, ...] | None:
             "Run a short rinse/drain test with a small balanced load and watch where the symptom returns; do not keep forcing a burning smell, sparking, or major leak.",
             "Call a technician for motor, drum, pressure-switch, control-board, or internal hose faults, and share the model/error code and stage where it fails.",
         )
-    if any(token in lower for token in ("air conditioner", " ac ", "split ac", "window ac")) or lower.startswith("ac "):
+    if any(
+        token in lower for token in ("air conditioner", " ac ", "split ac", "window ac")
+    ) or lower.startswith("ac "):
         return (
             "Confirm mode is Cool (not Fan/Dry), set temperature a few degrees below room temperature, and check remote batteries and the indoor filter.",
             "Clean a washable indoor filter as the manual allows, keep doors/windows closed, and ensure the outdoor unit is not blocked.",
@@ -2101,7 +2131,16 @@ def _specific_troubleshooting_steps(lower: str) -> tuple[str, ...] | None:
             "Do not open refrigerant lines or electrical panels. If ice forms, switch cooling off and let it thaw rather than scraping it.",
             "Book an AC technician if cooling does not return after filter/mode checks; share model, error code, airflow, icing, and outdoor-unit behaviour.",
         )
-    if any(token in lower for token in ("car won't start", "car not starting", "bike won't start", "vehicle won't start", "engine won't start")):
+    if any(
+        token in lower
+        for token in (
+            "car won't start",
+            "car not starting",
+            "bike won't start",
+            "vehicle won't start",
+            "engine won't start",
+        )
+    ):
         return (
             "Put the vehicle in Park/Neutral with the parking brake on. Note whether dashboard lights come on, you hear a click/crank, or the engine turns but does not fire.",
             "Check fuel level, obvious loose/corroded battery terminals, and whether lights dim sharply during cranking; do not keep cranking for long stretches.",
@@ -2117,7 +2156,10 @@ def _specific_troubleshooting_steps(lower: str) -> tuple[str, ...] | None:
             "Check for a provider outage/account issue through the official app/helpline; avoid factory reset until you have saved broadband/PPPoE details.",
             "If wired internet also fails after the ordered restart, contact the provider with light status, outage start time, and tests already done.",
         )
-    if any(token in lower for token in ("laptop", "computer", "phone", "mobile", "printer", "pc ", "screen", "app crash")):
+    if any(
+        token in lower
+        for token in ("laptop", "computer", "phone", "mobile", "printer", "pc ", "screen", "app crash")
+    ):
         return (
             "Capture the exact error, what you were doing, and whether it began after an update, drop, spill, new accessory, or storage filling up.",
             "Restart once, remove non-essential accessories, and test with a known-good charger/cable/account or document where relevant.",
@@ -2131,7 +2173,19 @@ def _specific_troubleshooting_steps(lower: str) -> tuple[str, ...] | None:
 def _food_business_steps(lower: str) -> tuple[str, ...]:
     india_context = any(
         token in lower
-        for token in ("india", "patna", "bihar", "delhi", "mumbai", "kolkata", "chennai", "bengaluru", "bangalore", "hyderabad", "pune")
+        for token in (
+            "india",
+            "patna",
+            "bihar",
+            "delhi",
+            "mumbai",
+            "kolkata",
+            "chennai",
+            "bengaluru",
+            "bangalore",
+            "hyderabad",
+            "pune",
+        )
     )
     license_step = (
         "Before signing a lease or buying major equipment, verify the exact current permissions from official sources: in India check FSSAI registration/licence category plus local trade, fire, water, pollution, and premises requirements for the specific address."
@@ -2198,7 +2252,15 @@ def _fallback_steps(brief: SolutionBrief, message: str = "") -> tuple[str, ...]:
     if intent == "real_world_business":
         if any(
             token in message.lower()
-            for token in ("cloud kitchen", "restaurant", "cafe", "bakery", "tiffin", "food business", "food startup")
+            for token in (
+                "cloud kitchen",
+                "restaurant",
+                "cafe",
+                "bakery",
+                "tiffin",
+                "food business",
+                "food startup",
+            )
         ):
             return _food_business_steps(message.lower())
         return (
@@ -2259,8 +2321,7 @@ def build_practical_fallback(
 
     if brief.readiness == "clarify_first" and brief.intent != "urgent_safety":
         questions = "\n".join(
-            f"{index}. {question}"
-            for index, question in enumerate(brief.clarifying_questions, start=1)
+            f"{index}. {question}" for index, question in enumerate(brief.clarifying_questions, start=1)
         )
         return (
             "## Quick clarification needed\n"

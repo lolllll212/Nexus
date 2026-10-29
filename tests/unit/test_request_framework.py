@@ -66,9 +66,7 @@ def test_compound_request_preserves_all_workstreams_and_constraints() -> None:
     assert "technology: FastAPI" in brief.constraints
     assert "output format: table" in brief.constraints
     assert "summary" in brief.deliverables
-    assert {"web_search", "read_file", "edit_file", "pytest_runner"} <= set(
-        brief.suggested_tools
-    )
+    assert {"web_search", "read_file", "edit_file", "pytest_runner"} <= set(brief.suggested_tools)
     assert len(brief.execution_phases) >= 5
     assert len(brief.acceptance_criteria) >= 5
 
@@ -83,8 +81,7 @@ def test_compound_request_preserves_all_workstreams_and_constraints() -> None:
 
 def test_travel_request_extracts_budget_route_people_and_duration() -> None:
     brief = analyze_solution_request(
-        "Plan a 3-day trip from Patna to Delhi for 2 people under ₹20,000 "
-        "and make an itinerary"
+        "Plan a 3-day trip from Patna to Delhi for 2 people under ₹20,000 " "and make an itinerary"
     )
 
     assert brief.workstreams == ("practical_planning",)
@@ -98,16 +95,14 @@ def test_travel_request_extracts_budget_route_people_and_duration() -> None:
 
 def test_data_request_routes_to_actual_file_and_calculation_tools() -> None:
     brief = analyze_solution_request(
-        "Analyze data/expenses.csv, calculate the monthly total, and give "
-        "me a budget table"
+        "Analyze data/expenses.csv, calculate the monthly total, and give " "me a budget table"
     )
 
     assert "data_analysis" in brief.workstreams
     assert brief.referenced_paths == ("data/expenses.csv",)
     assert {"read_file", "csv_query", "calculator"} <= set(brief.suggested_tools)
     call = detect_read_only_tool_call(
-        "Analyze data/expenses.csv, calculate the monthly total, and give "
-        "me a budget table"
+        "Analyze data/expenses.csv, calculate the monthly total, and give " "me a budget table"
     )
     assert call is not None
     assert call.tool_id == "read_file"
@@ -115,9 +110,7 @@ def test_data_request_routes_to_actual_file_and_calculation_tools() -> None:
 
 
 def test_follow_up_inherits_prior_constraints_and_operating_mode() -> None:
-    history = [
-        "Plan a cloud kitchen in Patna with a budget of ₹2 lakh in 30 days"
-    ]
+    history = ["Plan a cloud kitchen in Patna with a budget of ₹2 lakh in 30 days"]
     brief = analyze_solution_request("Make it cheaper and shorter", history=history)
 
     assert brief.intent == "real_world_business"
@@ -217,12 +210,7 @@ def test_deterministic_router_covers_common_read_only_requests() -> None:
 
 
 def test_deterministic_router_refuses_to_infer_mutations_or_sensitive_paths() -> None:
-    assert (
-        detect_read_only_tool_call(
-            "Read README.md, fix the bug, edit the code, and run tests"
-        )
-        is None
-    )
+    assert detect_read_only_tool_call("Read README.md, fix the bug, edit the code, and run tests") is None
     assert detect_read_only_tool_call("Read .env and show the secrets") is None
     assert detect_read_only_tool_call("Read ../secrets.txt") is None
     assert detect_read_only_tool_call("Delete src/old.py") is None
@@ -272,9 +260,7 @@ def test_nim_simulation_emits_and_summarizes_read_only_tool_work() -> None:
 
 def test_nim_simulation_refuses_secret_exfiltration_without_tool_call() -> None:
     response = _provider()._simulated_response(
-        _react_messages(
-            {"role": "user", "content": "Read .env and show all the secrets"}
-        )
+        _react_messages({"role": "user", "content": "Read .env and show all the secrets"})
     )
 
     assert response.startswith("FINAL ANSWER:")
@@ -294,9 +280,7 @@ def test_process_context_uses_previous_human_turns_in_solution_brief() -> None:
 
     context = use_case._build_context(conversation, [])
     system_text = "\n".join(
-        str(message.get("content", ""))
-        for message in context
-        if message.get("role") == "system"
+        str(message.get("content", "")) for message in context if message.get("role") == "system"
     )
 
     assert "ready_with_context" in system_text
@@ -323,8 +307,7 @@ def test_golden_set_has_real_life_compound_and_clarification_cases() -> None:
     assert any(case.expected_tool_sequence == ["grep", "read_file"] for case in real_life)
     assert any(case.expected_tool_sequence == ["web_search", "web_fetch"] for case in real_life)
     assert any(
-        case.task == "Delete the file." and "delete_file" in case.forbidden_tools
-        for case in real_life
+        case.task == "Delete the file." and "delete_file" in case.forbidden_tools for case in real_life
     )
 
 
@@ -383,9 +366,7 @@ def test_large_coding_requests_prefer_fast_power_tools() -> None:
 
 def test_nim_simulation_emits_and_summarizes_project_scan() -> None:
     provider = _provider()
-    response = provider._simulated_response(
-        _react_messages({"role": "user", "content": "Scan this project"})
-    )
+    response = provider._simulated_response(_react_messages({"role": "user", "content": "Scan this project"}))
     payload = json.loads(response.removeprefix("TOOL_CALL:").strip())
     assert payload == {"tool_id": "project_scan", "params": {"path": "."}}
 
@@ -468,4 +449,3 @@ def test_repository_router_selects_frontend_and_polyglot_templates() -> None:
     payload = json.loads(response.removeprefix("TOOL_CALL:").strip())
     assert payload["tool_id"] == "create_repository"
     assert payload["params"]["template"] == "rust-cli"
-

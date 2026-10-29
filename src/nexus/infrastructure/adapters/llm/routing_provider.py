@@ -681,10 +681,7 @@ class TokenBudgetMiddleware(LLMProvider):
         self.spend: int = 0
         self.supports_native_tool_calls = bool(
             getattr(self.inner, "supports_native_tool_calls", False)
-        ) or bool(
-            self.fallback is not None
-            and getattr(self.fallback, "supports_native_tool_calls", False)
-        )
+        ) or bool(self.fallback is not None and getattr(self.fallback, "supports_native_tool_calls", False))
 
     def _load(self) -> dict[str, Any]:
         try:

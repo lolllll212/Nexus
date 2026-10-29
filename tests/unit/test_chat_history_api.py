@@ -127,12 +127,15 @@ def test_history_append_auto_creates_first_turn(client_and_fake):
 def test_history_rename_delete_and_clear(client_and_fake):
     client, _fake = client_and_fake
     assert _create_session(client).status_code == 201
-    assert _create_session(
-        client,
-        session_id="session-2",
-        title="Second conversation",
-        messages=[{"id": "x1", "role": "user", "content": "Another topic"}],
-    ).status_code == 201
+    assert (
+        _create_session(
+            client,
+            session_id="session-2",
+            title="Second conversation",
+            messages=[{"id": "x1", "role": "user", "content": "Another topic"}],
+        ).status_code
+        == 201
+    )
 
     renamed = client.patch(
         "/api/history/sessions/session-1",
@@ -159,17 +162,23 @@ def test_history_is_owner_scoped(client_and_fake):
 
     assert client.get("/api/history/sessions", headers=AUTH_2).json()["count"] == 0
     assert client.get("/api/history/sessions/session-1", headers=AUTH_2).status_code == 404
-    assert client.patch(
-        "/api/history/sessions/session-1",
-        headers=AUTH_2,
-        json={"title": "Hijacked"},
-    ).status_code == 404
+    assert (
+        client.patch(
+            "/api/history/sessions/session-1",
+            headers=AUTH_2,
+            json={"title": "Hijacked"},
+        ).status_code
+        == 404
+    )
     assert client.delete("/api/history/sessions/session-1", headers=AUTH_2).status_code == 404
-    assert client.post(
-        "/api/history/sessions/session-1/messages",
-        headers=AUTH_2,
-        json={"messages": [{"id": "evil", "role": "user", "content": "Nope"}]},
-    ).status_code == 404
+    assert (
+        client.post(
+            "/api/history/sessions/session-1/messages",
+            headers=AUTH_2,
+            json={"messages": [{"id": "evil", "role": "user", "content": "Nope"}]},
+        ).status_code
+        == 404
+    )
 
     # A colliding client-supplied ID must not overwrite the original owner's
     # conversation; the second owner receives a distinct generated ID.

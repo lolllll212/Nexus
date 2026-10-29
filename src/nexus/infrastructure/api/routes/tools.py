@@ -239,9 +239,7 @@ async def execute_tool(
     enforces per-tool approval, workspace confinement, and sandbox rules.
     """
     role = getattr(identity.role, "value", identity.role)
-    set_execution_context(
-        {"tenant_id": identity.tenant_id, "actor": identity.user_id, "role": str(role)}
-    )
+    set_execution_context({"tenant_id": identity.tenant_id, "actor": identity.user_id, "role": str(role)})
     try:
         result = await container.executor.execute(req.tool_id, req.params)
     except ToolNotFoundError as exc:

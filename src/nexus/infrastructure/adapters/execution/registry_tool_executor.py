@@ -228,7 +228,15 @@ def _normalize_params(tool_id: str, raw_params: dict[str, Any]) -> dict[str, Any
             params["include_ci"] = params.pop("ci")
         if "github_remote" not in params and "remote" in params:
             params["github_remote"] = params.pop("remote")
-        for alias in ("repo_name", "project_name", "repository", "destination", "target_path", "stack", "framework"):
+        for alias in (
+            "repo_name",
+            "project_name",
+            "repository",
+            "destination",
+            "target_path",
+            "stack",
+            "framework",
+        ):
             params.pop(alias, None)
 
     elif tool_id == "diff_text":

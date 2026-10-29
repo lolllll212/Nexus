@@ -198,7 +198,9 @@ class Config:
     swarm_max_workers: int = field(default_factory=lambda: int(os.getenv("NEXUS_SWARM_MAX_WORKERS", "5")))
     # ---- Chat history (history window) ----
     # File-backed JSON store for conversation sessions; empty or "memory" = ephemeral only.
-    history_path: str = field(default_factory=lambda: os.getenv("NEXUS_HISTORY_PATH", "data/chat_history.json"))
+    history_path: str = field(
+        default_factory=lambda: os.getenv("NEXUS_HISTORY_PATH", "data/chat_history.json")
+    )
     # ---- Modern AI platform layer ----
     ai_guardrails_enabled: bool = field(
         default_factory=lambda: os.getenv("NEXUS_AI_GUARDRAILS_ENABLED", "true").lower()
@@ -216,19 +218,13 @@ class Config:
         not in {"0", "false", "no", "off"}
     )
     ai_native_tool_calling_enabled: bool = field(
-        default_factory=lambda: os.getenv(
-            "NEXUS_AI_NATIVE_TOOL_CALLING_ENABLED", "true"
-        ).lower()
+        default_factory=lambda: os.getenv("NEXUS_AI_NATIVE_TOOL_CALLING_ENABLED", "true").lower()
         not in {"0", "false", "no", "off"}
     )
     ai_quality_max_repairs: int = field(
-        default_factory=lambda: max(
-            0, min(5, int(os.getenv("NEXUS_AI_QUALITY_MAX_REPAIRS", "3")))
-        )
+        default_factory=lambda: max(0, min(5, int(os.getenv("NEXUS_AI_QUALITY_MAX_REPAIRS", "3"))))
     )
-    ai_default_effort: str = field(
-        default_factory=lambda: os.getenv("NEXUS_AI_DEFAULT_EFFORT", "auto")
-    )
+    ai_default_effort: str = field(default_factory=lambda: os.getenv("NEXUS_AI_DEFAULT_EFFORT", "auto"))
     # ---- Plugins ----
     plugins_dir: str = field(default_factory=lambda: os.getenv("NEXUS_PLUGINS_DIR", "plugins"))
     # ---- Sandbox (P1 security) ----
@@ -308,9 +304,7 @@ class Container:
             metrics=self.metrics,
             guardrail_policy=self.ai_guardrail_policy,
             quality_gate_enabled=self.ai_execution_config["quality_gate_enabled"],
-            native_tool_calling_enabled=self.ai_execution_config[
-                "native_tool_calling_enabled"
-            ],
+            native_tool_calling_enabled=self.ai_execution_config["native_tool_calling_enabled"],
             quality_max_repairs=self.ai_execution_config["quality_max_repairs"],
         )
         # A second cortex instance bound to the background LLM, so autonomous
@@ -328,9 +322,7 @@ class Container:
             metrics=self.metrics,
             guardrail_policy=self.ai_guardrail_policy,
             quality_gate_enabled=self.ai_execution_config["quality_gate_enabled"],
-            native_tool_calling_enabled=self.ai_execution_config[
-                "native_tool_calling_enabled"
-            ],
+            native_tool_calling_enabled=self.ai_execution_config["native_tool_calling_enabled"],
             quality_max_repairs=self.ai_execution_config["quality_max_repairs"],
         )
         # Subconscious + dreaming loops use the background (local/cheap) LLM.
@@ -732,9 +724,7 @@ class Container:
     def _build_ai_execution_config(self) -> AIExecutionConfig:
         return {
             "quality_gate_enabled": bool(self.config.ai_quality_gate_enabled),
-            "native_tool_calling_enabled": bool(
-                self.config.ai_native_tool_calling_enabled
-            ),
+            "native_tool_calling_enabled": bool(self.config.ai_native_tool_calling_enabled),
             "quality_max_repairs": max(0, min(5, int(self.config.ai_quality_max_repairs))),
             "default_effort": normalize_effort(self.config.ai_default_effort),
         }

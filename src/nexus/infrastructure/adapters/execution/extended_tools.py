@@ -437,7 +437,7 @@ def _relative_workspace_path(path: Path, root: Path | None = None) -> str:
             return path.relative_to(base).as_posix() or "."
         except ValueError:
             continue
-    return str(path)
+    return path.as_posix()
 
 
 def _is_ignored_dir(name: str, *, include_hidden: bool) -> bool:
@@ -488,12 +488,17 @@ def _iter_workspace_entries(
                 if not is_symlink and (max_depth is None or depth < max_depth):
                     directories.append(path)
                 continue
-            if not include_hidden and entry.name.startswith(".") and entry.name not in {
-                ".gitignore",
-                ".dockerignore",
-                ".editorconfig",
-                ".env.example",
-            }:
+            if (
+                not include_hidden
+                and entry.name.startswith(".")
+                and entry.name
+                not in {
+                    ".gitignore",
+                    ".dockerignore",
+                    ".editorconfig",
+                    ".env.example",
+                }
+            ):
                 continue
             if path.suffix.lower() in _IGNORED_FILE_SUFFIXES or is_denylisted_path(path):
                 continue
@@ -686,12 +691,8 @@ async def _communicate_bounded(
         "stderr": {"buffer": bytearray(), "total_bytes": 0, "truncated": False},
     }
     readers = [
-        asyncio.create_task(
-            _read_stream_tail(proc.stdout, max_bytes=max_bytes, state=states["stdout"])
-        ),
-        asyncio.create_task(
-            _read_stream_tail(proc.stderr, max_bytes=max_bytes, state=states["stderr"])
-        ),
+        asyncio.create_task(_read_stream_tail(proc.stdout, max_bytes=max_bytes, state=states["stdout"])),
+        asyncio.create_task(_read_stream_tail(proc.stderr, max_bytes=max_bytes, state=states["stderr"])),
     ]
     timed_out = False
     try:
@@ -1126,7 +1127,11 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "include_hidden": {"type": "boolean"},
             "include_files": {"type": "boolean"},
         },
-        "output": {"tree": {"type": "string"}, "entries": {"type": "integer"}, "truncated": {"type": "boolean"}},
+        "output": {
+            "tree": {"type": "string"},
+            "entries": {"type": "integer"},
+            "truncated": {"type": "boolean"},
+        },
     },
     {
         "id": "read_files",
@@ -1151,7 +1156,11 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "max_symbols": {"type": "integer"},
         },
         "required": ["path"],
-        "output": {"symbols": {"type": "array"}, "imports": {"type": "array"}, "language": {"type": "string"}},
+        "output": {
+            "symbols": {"type": "array"},
+            "imports": {"type": "array"},
+            "language": {"type": "string"},
+        },
     },
     {
         "id": "find_symbol",
@@ -1178,7 +1187,11 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "include_hidden": {"type": "boolean"},
             "include_native": {"type": "boolean"},
         },
-        "output": {"clean": {"type": "boolean"}, "diagnostics": {"type": "array"}, "files_scanned": {"type": "integer"}},
+        "output": {
+            "clean": {"type": "boolean"},
+            "diagnostics": {"type": "array"},
+            "files_scanned": {"type": "integer"},
+        },
     },
     {
         "id": "git_diff",
@@ -1191,7 +1204,11 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "context_lines": {"type": "integer"},
             "max_chars": {"type": "integer"},
         },
-        "output": {"changed_files": {"type": "array"}, "diff": {"type": "string"}, "clean": {"type": "boolean"}},
+        "output": {
+            "changed_files": {"type": "array"},
+            "diff": {"type": "string"},
+            "clean": {"type": "boolean"},
+        },
     },
     {
         "id": "project_checks",
@@ -1273,7 +1290,11 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "dry_run": {"type": "boolean"},
         },
         "required": ["files"],
-        "output": {"written": {"type": "array"}, "files_written": {"type": "integer"}, "dry_run": {"type": "boolean"}},
+        "output": {
+            "written": {"type": "array"},
+            "files_written": {"type": "integer"},
+            "dry_run": {"type": "boolean"},
+        },
     },
     {
         "id": "batch_edit_files",
@@ -1284,7 +1305,11 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "dry_run": {"type": "boolean"},
         },
         "required": ["edits"],
-        "output": {"files": {"type": "array"}, "replacements": {"type": "integer"}, "dry_run": {"type": "boolean"}},
+        "output": {
+            "files": {"type": "array"},
+            "replacements": {"type": "integer"},
+            "dry_run": {"type": "boolean"},
+        },
     },
     {
         "id": "move_path",
@@ -1297,7 +1322,11 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "create_parents": {"type": "boolean"},
         },
         "required": ["source", "destination"],
-        "output": {"moved": {"type": "boolean"}, "source": {"type": "string"}, "destination": {"type": "string"}},
+        "output": {
+            "moved": {"type": "boolean"},
+            "source": {"type": "string"},
+            "destination": {"type": "string"},
+        },
     },
     {
         "id": "copy_path",
@@ -1324,7 +1353,11 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "max_files": {"type": "integer"},
         },
         "required": ["path", "confirm"],
-        "output": {"deleted": {"type": "boolean"}, "files_deleted": {"type": "integer"}, "bytes_deleted": {"type": "integer"}},
+        "output": {
+            "deleted": {"type": "boolean"},
+            "files_deleted": {"type": "integer"},
+            "bytes_deleted": {"type": "integer"},
+        },
     },
     {
         "id": "json_query",
@@ -1693,8 +1726,24 @@ class _ReadableHTMLParser(HTMLParser):
 
     _SKIP_TAGS = {"script", "style", "noscript", "svg", "canvas", "iframe"}
     _BLOCK_TAGS = {
-        "article", "blockquote", "br", "div", "footer", "h1", "h2", "h3", "h4",
-        "h5", "h6", "header", "li", "main", "p", "pre", "section", "tr",
+        "article",
+        "blockquote",
+        "br",
+        "div",
+        "footer",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "header",
+        "li",
+        "main",
+        "p",
+        "pre",
+        "section",
+        "tr",
     }
 
     def __init__(self, base_url: str) -> None:
@@ -1766,7 +1815,9 @@ def _extract_readable_html(raw: str, final_url: str) -> tuple[str, str, list[dic
         parser.feed(raw)
         parser.close()
     except Exception:
-        fallback = re.sub(r"<script[^>]*>.*?</script>|<style[^>]*>.*?</style>", "", raw, flags=re.DOTALL | re.I)
+        fallback = re.sub(
+            r"<script[^>]*>.*?</script>|<style[^>]*>.*?</style>", "", raw, flags=re.DOTALL | re.I
+        )
         fallback = re.sub(r"<[^>]+>", " ", fallback)
         return "", _clean_extracted_text(fallback), []
 
@@ -1871,7 +1922,9 @@ async def _web_fetch(params: dict[str, Any]) -> dict[str, Any]:
     content_type = headers.get("content-type", "")
     raw_body = str(response["body"])
     final_url = str(response["final_url"])
-    looks_html = "html" in content_type.lower() or bool(re.search(r"<(?:html|body|head|div|p)\b", raw_body, re.I))
+    looks_html = "html" in content_type.lower() or bool(
+        re.search(r"<(?:html|body|head|div|p)\b", raw_body, re.I)
+    )
     if looks_html:
         title, text, links = _extract_readable_html(raw_body, final_url)
     else:
@@ -2497,7 +2550,12 @@ async def _project_scan(params: dict[str, Any]) -> dict[str, Any]:
             suggested_commands.append("uvicorn <module>:app --reload")
     if "Cargo.toml" in filenames:
         suggested_commands.extend(
-            ["cargo fmt --all -- --check", "cargo clippy --all-targets -- -D warnings", "cargo test", "cargo run"]
+            [
+                "cargo fmt --all -- --check",
+                "cargo clippy --all-targets -- -D warnings",
+                "cargo test",
+                "cargo run",
+            ]
         )
     if "go.mod" in filenames:
         suggested_commands.extend(["go test ./...", "go run ."])
@@ -2531,12 +2589,17 @@ async def _project_scan(params: dict[str, Any]) -> dict[str, Any]:
                 continue
             if entry.is_dir() and _is_ignored_dir(entry.name, include_hidden=include_hidden):
                 continue
-            if not include_hidden and entry.name.startswith(".") and entry.name not in {
-                ".env.example",
-                ".gitignore",
-                ".dockerignore",
-                ".editorconfig",
-            }:
+            if (
+                not include_hidden
+                and entry.name.startswith(".")
+                and entry.name
+                not in {
+                    ".env.example",
+                    ".gitignore",
+                    ".dockerignore",
+                    ".editorconfig",
+                }
+            ):
                 continue
             top_level.append(
                 {
@@ -2601,7 +2664,9 @@ async def _project_scan(params: dict[str, Any]) -> dict[str, Any]:
         ),
         "html_files": sum(1 for path in files if path.suffix.lower() in {".html", ".htm"}),
         "css_files": sum(1 for path in files if path.suffix.lower() in {".css", ".scss"}),
-        "component_files": sum(1 for path in files if path.suffix.lower() in {".jsx", ".tsx", ".vue", ".svelte"}),
+        "component_files": sum(
+            1 for path in files if path.suffix.lower() in {".jsx", ".tsx", ".vue", ".svelte"}
+        ),
     }
 
     return {
@@ -2626,9 +2691,7 @@ async def _project_scan(params: dict[str, Any]) -> dict[str, Any]:
         "git": git,
         "manifests": manifests,
         "test_file_examples": [_relative_workspace_path(path, resolved) for path in test_files[:20]],
-        "extensions": [
-            {"extension": ext, "files": count} for ext, count in extension_counts.most_common(20)
-        ],
+        "extensions": [{"extension": ext, "files": count} for ext, count in extension_counts.most_common(20)],
         "largest_files": [
             {"path": _relative_workspace_path(path, resolved), "bytes": size}
             for size, path in sorted(largest, reverse=True)[:10]
@@ -2745,12 +2808,17 @@ async def _directory_tree(params: dict[str, Any]) -> dict[str, Any]:
             elif include_files:
                 if is_denylisted_path(path):
                     continue
-                if not include_hidden and entry.name.startswith(".") and entry.name not in {
-                    ".gitignore",
-                    ".dockerignore",
-                    ".editorconfig",
-                    ".env.example",
-                }:
+                if (
+                    not include_hidden
+                    and entry.name.startswith(".")
+                    and entry.name
+                    not in {
+                        ".gitignore",
+                        ".dockerignore",
+                        ".editorconfig",
+                        ".env.example",
+                    }
+                ):
                     continue
                 count += 1
                 lines.append(f"{'  ' * (depth + 1)}{entry.name} ({_safe_file_size(path)} B)")
@@ -2824,7 +2892,9 @@ async def _read_files(params: dict[str, Any]) -> dict[str, Any]:
     return {"files": results, "failed": failed, "read": len(results) - failed}
 
 
-def _python_outline(tree: ast.AST, *, include_private: bool, max_symbols: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def _python_outline(
+    tree: ast.AST, *, include_private: bool, max_symbols: int
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     symbols: list[dict[str, Any]] = []
     imports: list[dict[str, Any]] = []
 
@@ -2873,7 +2943,9 @@ def _python_outline(tree: ast.AST, *, include_private: bool, max_symbols: int) -
             if isinstance(child, ast.ImportFrom):
                 module = child.module or ""
                 for alias in child.names:
-                    imports.append({"name": f"{module}.{alias.name}" if module else alias.name, "line": child.lineno})
+                    imports.append(
+                        {"name": f"{module}.{alias.name}" if module else alias.name, "line": child.lineno}
+                    )
                 continue
             if isinstance(child, ast.ClassDef):
                 qualified = f"{prefix}{child.name}"
@@ -3023,9 +3095,7 @@ async def _file_outline(params: dict[str, Any]) -> dict[str, Any]:
     if suffix == ".py":
         try:
             tree = ast.parse(text)
-            symbols, imports = _python_outline(
-                tree, include_private=include_private, max_symbols=max_symbols
-            )
+            symbols, imports = _python_outline(tree, include_private=include_private, max_symbols=max_symbols)
         except SyntaxError as exc:
             return {
                 "path": _relative_workspace_path(resolved),
@@ -3086,25 +3156,56 @@ async def _file_outline(params: dict[str, Any]) -> dict[str, Any]:
     else:
         patterns: tuple[tuple[re.Pattern[str], str], ...] = (
             (re.compile(r"^\s*import\s+(?:[^'\"\n]+?\s+from\s+)?['\"]([^'\"]+)['\"]"), "import"),
-            (re.compile(r"^\s*export\s+(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)"), "function"),
+            (
+                re.compile(r"^\s*export\s+(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)"),
+                "function",
+            ),
             (re.compile(r"^\s*export\s+(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)"), "class"),
             (re.compile(r"^\s*export\s+(?:interface|type|enum)\s+([A-Za-z_$][\w$]*)"), "type"),
             (re.compile(r"^\s*export\s+(?:const|let|var)\s+([A-Za-z_$][\w$]*)"), "export"),
             (re.compile(r"^\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)"), "function"),
             (re.compile(r"^\s*(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)"), "class"),
-            (re.compile(r"^\s*(?:const|let|var)\s+([A-Z][A-Za-z0-9_$]*)\s*=\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>"), "component"),
+            (
+                re.compile(
+                    r"^\s*(?:const|let|var)\s+([A-Z][A-Za-z0-9_$]*)\s*=\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>"
+                ),
+                "component",
+            ),
             (re.compile(r"^\s*(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)"), "function"),
             (re.compile(r"^\s*func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)"), "function"),
-            (re.compile(r"^\s*(?:public|private|protected)?\s*(?:static\s+)?(?:class|interface|enum|record|struct)\s+([A-Za-z_]\w*)"), "type"),
+            (
+                re.compile(
+                    r"^\s*(?:public|private|protected)?\s*(?:static\s+)?(?:class|interface|enum|record|struct)\s+([A-Za-z_]\w*)"
+                ),
+                "type",
+            ),
         )
         if suffix in {".php", ".phtml"}:
             patterns = (
                 (re.compile(r"^\s*namespace\s+([A-Za-z_][\w\\]*)\s*;"), "namespace"),
                 (re.compile(r"^\s*use\s+([A-Za-z_][\w\\]*)(?:\s+as\s+\w+)?\s*;"), "import"),
-                (re.compile(r"^\s*(?:require|require_once|include|include_once)\s+['\"]([^'\"]+)['\"]"), "import"),
-                (re.compile(r"^\s*(?:final\s+|abstract\s+|readonly\s+)*(?:class|interface|trait|enum)\s+([A-Za-z_]\w*)"), "type"),
-                (re.compile(r"^\s*(?:public|private|protected)?\s*(?:static\s+)?(?:final\s+)?function\s+&?\s*([A-Za-z_]\w*)\s*\("), "function"),
-                (re.compile(r"^\s*(?:public|private|protected)?\s*(?:static\s+)?const\s+([A-Z_][A-Z0-9_]*)"), "constant"),
+                (
+                    re.compile(r"^\s*(?:require|require_once|include|include_once)\s+['\"]([^'\"]+)['\"]"),
+                    "import",
+                ),
+                (
+                    re.compile(
+                        r"^\s*(?:final\s+|abstract\s+|readonly\s+)*(?:class|interface|trait|enum)\s+([A-Za-z_]\w*)"
+                    ),
+                    "type",
+                ),
+                (
+                    re.compile(
+                        r"^\s*(?:public|private|protected)?\s*(?:static\s+)?(?:final\s+)?function\s+&?\s*([A-Za-z_]\w*)\s*\("
+                    ),
+                    "function",
+                ),
+                (
+                    re.compile(
+                        r"^\s*(?:public|private|protected)?\s*(?:static\s+)?const\s+([A-Z_][A-Z0-9_]*)"
+                    ),
+                    "constant",
+                ),
             )
         elif suffix in {".rb", ".rake", ".gemspec"} or resolved.name in {"Gemfile", "Rakefile"}:
             patterns = (
@@ -3121,7 +3222,10 @@ async def _file_outline(params: dict[str, Any]) -> dict[str, Any]:
                 (re.compile(r"^\s*(?:pub\s+)?use\s+([A-Za-z_][\w:]*)(?:::|\s|;)"), "import"),
                 (re.compile(r"^\s*(?:pub\s+)?mod\s+([A-Za-z_]\w*)"), "module"),
                 (re.compile(r"^\s*(?:pub\s+)?(?:struct|enum|trait|union)\s+([A-Za-z_]\w*)"), "type"),
-                (re.compile(r"^\s*impl(?:\s*<[^>]+>)?\s+(?:[A-Za-z_][\w:]*\s+for\s+)?([A-Za-z_][\w:]*)"), "impl"),
+                (
+                    re.compile(r"^\s*impl(?:\s*<[^>]+>)?\s+(?:[A-Za-z_][\w:]*\s+for\s+)?([A-Za-z_][\w:]*)"),
+                    "impl",
+                ),
                 (re.compile(r"^\s*(?:pub\s+)?(?:const\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)"), "function"),
                 (re.compile(r"^\s*(?:pub\s+)?type\s+([A-Za-z_]\w*)"), "type_alias"),
                 (re.compile(r"^\s*(?:pub\s+)?(?:static|const)\s+([A-Za-z_]\w*)\s*:"), "constant"),
@@ -3141,7 +3245,10 @@ async def _file_outline(params: dict[str, Any]) -> dict[str, Any]:
                     ),
                     "function",
                 ),
-                (re.compile(r"^\s*(?:explicit\s+)?([A-Z][A-Za-z0-9_]*)\s*\([^;{}]*\)\s*(?:\{|;)"), "constructor"),
+                (
+                    re.compile(r"^\s*(?:explicit\s+)?([A-Z][A-Za-z0-9_]*)\s*\([^;{}]*\)\s*(?:\{|;)"),
+                    "constructor",
+                ),
             )
         for index, line in enumerate(lines, start=1):
             for pattern, kind in patterns:
@@ -3222,11 +3329,21 @@ async def _find_symbol(params: dict[str, Any]) -> dict[str, Any]:
         ("function", re.compile(rf"^\s*(?:pub\s+)?(?:async\s+)?fn\s+{escaped}\s*\(")),
         ("function", re.compile(rf"^\s*func\s+(?:\([^)]*\)\s*)?{escaped}\s*\(")),
         ("variable", re.compile(rf"^\s*(?:export\s+)?(?:const|let|var)\s+{escaped}\b")),
-        ("function", re.compile(rf"^\s*(?:public|private|protected)?\s*(?:static\s+)?(?:final\s+)?function\s+&?\s*{escaped}\s*\(")),
+        (
+            "function",
+            re.compile(
+                rf"^\s*(?:public|private|protected)?\s*(?:static\s+)?(?:final\s+)?function\s+&?\s*{escaped}\s*\("
+            ),
+        ),
         ("function", re.compile(rf"^\s*def\s+(?:self\.)?{escaped}(?:[!?=])?\b")),
         ("module", re.compile(rf"^\s*(?:module|mod)\s+{escaped}\b")),
         ("type", re.compile(rf"^\s*(?:pub\s+)?(?:struct|enum|trait|union|type)\s+{escaped}\b")),
-        ("function", re.compile(rf"^\s*[\w:<>,~*&]+\s+[*&]*\s*(?:\w+::)?{escaped}\s*\([^;{{}}]*\)\s*(?:const\s*)?(?:noexcept\s*)?(?:\{{|;)")),
+        (
+            "function",
+            re.compile(
+                rf"^\s*[\w:<>,~*&]+\s+[*&]*\s*(?:\w+::)?{escaped}\s*\([^;{{}}]*\)\s*(?:const\s*)?(?:noexcept\s*)?(?:\{{|;)"
+            ),
+        ),
         ("element_id", re.compile(rf"\bid\s*=\s*[\"']{escaped}[\"']")),
         ("xml_element", re.compile(rf"<(?:[A-Za-z_][\w.-]*:)?{escaped}(?:\s|>|/)")),
         ("css_selector", re.compile(rf"(?:^|[\s,>+~])[.#]{escaped}\b|^\s*--{escaped}\s*:")),
@@ -3253,7 +3370,10 @@ async def _find_symbol(params: dict[str, Any]) -> dict[str, Any]:
             try:
                 tree = ast.parse(text)
                 for node in ast.walk(tree):
-                    if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == symbol:
+                    if (
+                        isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+                        and node.name == symbol
+                    ):
                         kind = "class" if isinstance(node, ast.ClassDef) else "function"
                         definitions.append(
                             {"file": rel, "line": node.lineno, "kind": kind, "text": f"{kind} {symbol}"}
@@ -3277,9 +3397,7 @@ async def _find_symbol(params: dict[str, Any]) -> dict[str, Any]:
                         break
             if not is_definition and word_re.search(line):
                 kind = "import" if re.match(r"\s*(import|from)\b", line) else "reference"
-                references.append(
-                    {"file": rel, "line": line_no, "kind": kind, "text": line.strip()[:240]}
-                )
+                references.append({"file": rel, "line": line_no, "kind": kind, "text": line.strip()[:240]})
             if len(definitions) + len(references) >= max_results * 2:
                 break
         if len(definitions) >= max_results and len(references) >= max_results:
@@ -3461,7 +3579,9 @@ class _HTMLStructureParser(HTMLParser):
     def finish(self) -> None:
         for record in self.stack:
             if record["tag"] not in self._OPTIONAL:
-                self.mismatches.append((int(record["line"]), f"<{record['tag']}> opened here is never closed."))
+                self.mismatches.append(
+                    (int(record["line"]), f"<{record['tag']}> opened here is never closed.")
+                )
         self.stack.clear()
 
 
@@ -3510,14 +3630,21 @@ def _html_diagnostics(text: str) -> list[tuple[int, str, str, str]]:
         if not any(
             str((record.get("attrs") or {}).get("name") or "").lower() == "viewport" for record in metas
         ):
-            add(html_line, "warning", "responsive", "HTML document is missing a responsive viewport meta tag.")
+            add(
+                html_line, "warning", "responsive", "HTML document is missing a responsive viewport meta tag."
+            )
         titles = by_tag.get("title", [])
         if not titles or not _record_text(titles[0]):
             add(html_line, "warning", "html5", "HTML document is missing a non-empty <title>.")
         if not by_tag.get("main"):
             add(html_line, "warning", "accessibility", "HTML document has no <main> landmark.")
         elif len(by_tag["main"]) > 1:
-            add(int(by_tag["main"][1]["line"]), "warning", "accessibility", "HTML document has multiple <main> landmarks.")
+            add(
+                int(by_tag["main"][1]["line"]),
+                "warning",
+                "accessibility",
+                "HTML document has multiple <main> landmarks.",
+            )
 
     seen_ids: dict[str, int] = {}
     label_targets: set[str] = set()
@@ -3567,25 +3694,56 @@ def _html_diagnostics(text: str) -> list[tuple[int, str, str, str]]:
         attrs = record.get("attrs") or {}
         line = int(record["line"])
         if tag == "img" and "alt" not in attrs:
-            add(line, "error", "accessibility", "<img> is missing an alt attribute (use alt=\"\" only for decorative images).")
+            add(
+                line,
+                "error",
+                "accessibility",
+                '<img> is missing an alt attribute (use alt="" only for decorative images).',
+            )
         if any(str(name).lower().startswith("on") for name in attrs):
-            add(line, "error", "frontend-security", f"<{tag}> uses an inline event handler; move behaviour to a script/component.")
+            add(
+                line,
+                "error",
+                "frontend-security",
+                f"<{tag}> uses an inline event handler; move behaviour to a script/component.",
+            )
         if tag == "a":
             href = str(attrs.get("href") or "").strip()
             if href.lower().startswith("javascript:"):
-                add(line, "error", "frontend-security", "javascript: link used instead of a real button/link target.")
+                add(
+                    line,
+                    "error",
+                    "frontend-security",
+                    "javascript: link used instead of a real button/link target.",
+                )
             elif href in {"", "#"} and not (_record_text(record) or attrs.get("aria-label")):
                 add(line, "warning", "accessibility", "Link has no useful destination or accessible name.")
-            if str(attrs.get("target") or "").lower() == "_blank" and "noopener" not in str(attrs.get("rel") or "").lower():
-                add(line, "warning", "frontend-security", "target=_blank link should include rel=\"noopener\".")
-            if not (_record_text(record) or attrs.get("aria-label") or attrs.get("aria-labelledby") or attrs.get("title")):
+            if (
+                str(attrs.get("target") or "").lower() == "_blank"
+                and "noopener" not in str(attrs.get("rel") or "").lower()
+            ):
+                add(line, "warning", "frontend-security", 'target=_blank link should include rel="noopener".')
+            if not (
+                _record_text(record)
+                or attrs.get("aria-label")
+                or attrs.get("aria-labelledby")
+                or attrs.get("title")
+            ):
                 add(line, "error", "accessibility", "Link has no accessible name.")
         if tag == "button" and not (
-            _record_text(record) or attrs.get("aria-label") or attrs.get("aria-labelledby") or attrs.get("title")
+            _record_text(record)
+            or attrs.get("aria-label")
+            or attrs.get("aria-labelledby")
+            or attrs.get("title")
         ):
             add(line, "error", "accessibility", "Button has no accessible name.")
         if tag in {"div", "span"} and "onclick" in attrs:
-            add(line, "error", "accessibility", f"<{tag}> is used as a click target; use a real <button> or <a>.")
+            add(
+                line,
+                "error",
+                "accessibility",
+                f"<{tag}> is used as a click target; use a real <button> or <a>.",
+            )
         if re.fullmatch(r"h[1-6]", tag):
             level = int(tag[1])
             h1_count += int(level == 1)
@@ -3666,7 +3824,12 @@ def _css_diagnostics(text: str) -> list[tuple[int, str, str, str]]:
         )
     if stripped.lower().count("!important") > 8:
         diagnostics.append(
-            (1, "warning", "css", "Stylesheet uses !important frequently; prefer cascade layers/specificity discipline.")
+            (
+                1,
+                "warning",
+                "css",
+                "Stylesheet uses !important frequently; prefer cascade layers/specificity discipline.",
+            )
         )
     return diagnostics
 
@@ -3726,7 +3889,9 @@ def _strip_code_for_brace_scan(text: str, *, hash_comments: bool = False) -> str
     return "".join(result)
 
 
-def _brace_diagnostics(text: str, source: str, *, hash_comments: bool = False) -> list[tuple[int, str, str, str]]:
+def _brace_diagnostics(
+    text: str, source: str, *, hash_comments: bool = False
+) -> list[tuple[int, str, str, str]]:
     stripped = _strip_code_for_brace_scan(text, hash_comments=hash_comments)
     stack: list[tuple[str, int]] = []
     pairs = {"}": "{", ")": "(", "]": "["}
@@ -3797,12 +3962,10 @@ def _jsx_diagnostics(text: str) -> list[tuple[int, str, str, str]]:
                     _line_number_at(source, start),
                     "error",
                     "accessibility",
-                    "<img> is missing an alt attribute (use alt=\"\" only for decorative images).",
+                    '<img> is missing an alt attribute (use alt="" only for decorative images).',
                 )
             )
-    label_targets = set(
-        re.findall(r"<label\b[^>]*(?:htmlFor|for)\s*=\s*[\"']([^\"']+)[\"']", source, re.I)
-    )
+    label_targets = set(re.findall(r"<label\b[^>]*(?:htmlFor|for)\s*=\s*[\"']([^\"']+)[\"']", source, re.I))
     for start, _tag, tag_text in _iter_jsx_opening_tags(source, {"input", "select", "textarea"}):
         if re.search(r"type\s*=\s*[\"'](?:hidden|submit|button|reset)[\"']", tag_text, re.I):
             continue
@@ -3942,9 +4105,13 @@ def _collect_text_diagnostics(path: Path, text: str) -> list[tuple[int, str, str
         diagnostics = _language_heuristic_diagnostics(text, suffix)
     elif suffix in {".c", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".hh", ".hxx"}:
         language = _LANGUAGE_BY_EXTENSION.get(suffix, "code")
-        diagnostics = _brace_diagnostics(text, language.lower()) + _language_heuristic_diagnostics(text, suffix)
+        diagnostics = _brace_diagnostics(text, language.lower()) + _language_heuristic_diagnostics(
+            text, suffix
+        )
     elif suffix in {".php", ".phtml"}:
-        diagnostics = _brace_diagnostics(text, "php", hash_comments=True) + _language_heuristic_diagnostics(text, suffix)
+        diagnostics = _brace_diagnostics(text, "php", hash_comments=True) + _language_heuristic_diagnostics(
+            text, suffix
+        )
     elif suffix in {".rb", ".rake", ".gemspec"}:
         diagnostics = _language_heuristic_diagnostics(text, suffix)
     return diagnostics
@@ -4258,8 +4425,7 @@ async def _code_diagnostics(params: dict[str, Any]) -> dict[str, Any]:
         "diagnostics": diagnostics[:1000],
         "files_scanned": files_scanned,
         "languages": [
-            {"language": language, "files": count}
-            for language, count in language_counts.most_common(20)
+            {"language": language, "files": count} for language, count in language_counts.most_common(20)
         ],
         "native_checks": native_checks,
         "native_checks_skipped": native_checks_skipped,
@@ -4360,7 +4526,9 @@ def _python_compile_check(root: Path) -> dict[str, Any]:
         "returncode": 0 if not errors else 1,
         "duration_ms": int((time.perf_counter() - started) * 1000),
         "files_checked": files_checked,
-        "output": "\n".join(errors) if errors else f"Compiled {files_checked} Python files with no syntax errors.",
+        "output": (
+            "\n".join(errors) if errors else f"Compiled {files_checked} Python files with no syntax errors."
+        ),
     }
 
 
@@ -4517,7 +4685,9 @@ async def _native_syntax_project_check(
         timeout=min(timeout, 120),
     )
     if not ran:
-        missing_binary = {"c": "gcc", "cpp": "g++", "php": "php", "ruby": "ruby"}.get(language_key, language_key)
+        missing_binary = {"c": "gcc", "cpp": "g++", "php": "php", "ruby": "ruby"}.get(
+            language_key, language_key
+        )
         result = _missing_tool_check(name, missing_binary, f"{name} on {len(files)} files")
         result.update({"files_checked": len(files), "skipped": skipped})
         return result
@@ -4680,7 +4850,11 @@ async def _composer_project_check(
         return {"name": name, "passed": False, "returncode": -1, "output": "No composer.json found."}
     payload = _parse_package_json(manifest)
     scripts = payload.get("scripts") if isinstance(payload.get("scripts"), dict) else {}
-    if name == "composer_test" and "test" not in scripts and not (manifest.parent / "vendor/bin/phpunit").is_file():
+    if (
+        name == "composer_test"
+        and "test" not in scripts
+        and not (manifest.parent / "vendor/bin/phpunit").is_file()
+    ):
         return {
             "name": name,
             "passed": False,
@@ -4916,9 +5090,7 @@ async def _project_checks(params: dict[str, Any]) -> dict[str, Any]:
             language_files = [path for path in sample_files if path.suffix.lower() in language_suffixes]
             # Special Ruby project files have no conventional suffix.
             if language_key == "ruby":
-                language_files.extend(
-                    path for path in sample_files if path.name in {"Gemfile", "Rakefile"}
-                )
+                language_files.extend(path for path in sample_files if path.name in {"Gemfile", "Rakefile"})
             results.append(
                 await _native_syntax_project_check(
                     check,
@@ -4966,11 +5138,11 @@ async def _project_checks(params: dict[str, Any]) -> dict[str, Any]:
                     {"name": check, "passed": False, "returncode": -1, "output": "Invalid pytest target."}
                 )
                 continue
-            target_path, target_error = resolve_confined_path((resolved / base_target).as_posix(), must_exist=True)
+            target_path, target_error = resolve_confined_path(
+                (resolved / base_target).as_posix(), must_exist=True
+            )
             if not target_path:
-                results.append(
-                    {"name": check, "passed": False, "returncode": -1, "output": target_error}
-                )
+                results.append({"name": check, "passed": False, "returncode": -1, "output": target_error})
                 continue
             result = await _run_confined_command(
                 [sys.executable, "-m", "pytest", target, "-q", "--tb=short"],
@@ -5011,7 +5183,9 @@ async def _project_checks(params: dict[str, Any]) -> dict[str, Any]:
         for package_dir in package_dirs:
             payload = _parse_package_json(package_dir / "package.json")
             scripts = payload.get("scripts") if isinstance(payload.get("scripts"), dict) else {}
-            matched_script = next((candidate for candidate in script_candidates if candidate in scripts), None)
+            matched_script = next(
+                (candidate for candidate in script_candidates if candidate in scripts), None
+            )
             if matched_script:
                 script_name = matched_script
                 selected_dir = package_dir
@@ -5039,7 +5213,9 @@ async def _project_checks(params: dict[str, Any]) -> dict[str, Any]:
         if not shutil.which("npm"):
             results.append(_missing_tool_check(check, "npm", "the npm script"))
             continue
-        command = ["npm", "test", "--silent"] if check == "npm_test" else ["npm", "run", script_name, "--silent"]
+        command = (
+            ["npm", "test", "--silent"] if check == "npm_test" else ["npm", "run", script_name, "--silent"]
+        )
         result = await _run_confined_command(
             command,
             cwd=selected_dir,
@@ -5136,14 +5312,24 @@ async def _secret_scan(params: dict[str, Any]) -> dict[str, Any]:
         scan_truncated = len(candidate_files) > max_files
         candidate_files = candidate_files[:max_files]
     else:
-        return {"clean": False, "findings": [], "files_scanned": 0, "error": "Path is neither a file nor directory."}
+        return {
+            "clean": False,
+            "findings": [],
+            "files_scanned": 0,
+            "error": "Path is neither a file nor directory.",
+        }
 
     token_patterns: list[tuple[str, str, re.Pattern[str], int | None]] = [
         ("private_key", "high", re.compile(r"-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----"), None),
         ("aws_access_key_id", "high", re.compile(r"\bAKIA[0-9A-Z]{16}\b"), None),
         ("github_token", "high", re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{30,}\b"), None),
         ("openai_style_api_key", "high", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b"), None),
-        ("jwt", "medium", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"), None),
+        (
+            "jwt",
+            "medium",
+            re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"),
+            None,
+        ),
         ("bearer_token", "medium", re.compile(r"\bBearer\s+([A-Za-z0-9._~+/=-]{20,})"), 1),
     ]
     assignment_re = re.compile(
@@ -5183,7 +5369,9 @@ async def _secret_scan(params: dict[str, Any]) -> dict[str, Any]:
                 "kind": kind,
                 "severity": severity,
                 "redacted_preview": preview,
-                "advice": advice_by_kind.get(kind, "Review this value and move real credentials out of the repository."),
+                "advice": advice_by_kind.get(
+                    kind, "Review this value and move real credentials out of the repository."
+                ),
             }
         )
 
@@ -5225,7 +5413,11 @@ async def _secret_scan(params: dict[str, Any]) -> dict[str, Any]:
                 value = match.group("value")
                 if _looks_like_placeholder(value):
                     continue
-                severity = "high" if any(token in key_name for token in ("api", "secret", "password", "passwd")) else "medium"
+                severity = (
+                    "high"
+                    if any(token in key_name for token in ("api", "secret", "password", "passwd"))
+                    else "medium"
+                )
                 add_finding(path, line_no, "credential_assignment", severity, value)
                 if len(findings) >= max_findings:
                     break
@@ -5262,13 +5454,22 @@ async def _secret_scan(params: dict[str, Any]) -> dict[str, Any]:
 async def _release_readiness(params: dict[str, Any]) -> dict[str, Any]:
     resolved, err = resolve_confined_path(params.get("path", "."), must_exist=True)
     if not resolved:
-        return {"ready": False, "status": "not_ready", "score": 0, "blockers": [], "warnings": [], "error": err}
+        return {
+            "ready": False,
+            "status": "not_ready",
+            "score": 0,
+            "blockers": [],
+            "warnings": [],
+            "error": err,
+        }
     if not resolved.is_dir():
         return {
             "ready": False,
             "status": "not_ready",
             "score": 0,
-            "blockers": [{"code": "not_a_directory", "message": "Release readiness needs a project directory."}],
+            "blockers": [
+                {"code": "not_a_directory", "message": "Release readiness needs a project directory."}
+            ],
             "warnings": [],
             "error": "path must be a project directory.",
         }
@@ -5282,21 +5483,33 @@ async def _release_readiness(params: dict[str, Any]) -> dict[str, Any]:
     warnings: list[dict[str, Any]] = []
 
     def blocker(code: str, message: str, **detail: Any) -> None:
-        blockers.append({"code": code, "message": message, **{k: v for k, v in detail.items() if v not in (None, "", [], {})}})
+        blockers.append(
+            {
+                "code": code,
+                "message": message,
+                **{k: v for k, v in detail.items() if v not in (None, "", [], {})},
+            }
+        )
 
     def warning(code: str, message: str, **detail: Any) -> None:
-        warnings.append({"code": code, "message": message, **{k: v for k, v in detail.items() if v not in (None, "", [], {})}})
+        warnings.append(
+            {
+                "code": code,
+                "message": message,
+                **{k: v for k, v in detail.items() if v not in (None, "", [], {})},
+            }
+        )
 
-    scan = await _project_scan(
-        {"path": str(resolved), "max_files": max_files, "include_line_counts": False}
-    )
+    scan = await _project_scan({"path": str(resolved), "max_files": max_files, "include_line_counts": False})
     if scan.get("error"):
         blocker("project_scan_failed", "Project scan failed.", detail=str(scan.get("error")))
         scan = {}
 
     diagnostics = await _code_diagnostics({"path": str(resolved), "include_todos": True})
     if diagnostics.get("error"):
-        blocker("diagnostics_failed", "Code diagnostics could not complete.", detail=str(diagnostics.get("error")))
+        blocker(
+            "diagnostics_failed", "Code diagnostics could not complete.", detail=str(diagnostics.get("error"))
+        )
     elif int(diagnostics.get("errors") or 0) > 0:
         blocker(
             "syntax_or_parse_errors",
@@ -5311,7 +5524,11 @@ async def _release_readiness(params: dict[str, Any]) -> dict[str, Any]:
     if secrets.get("error"):
         blocker("secret_scan_failed", "Secret scan could not complete.", detail=str(secrets.get("error")))
     else:
-        severity_counts = secrets.get("findings_by_severity") if isinstance(secrets.get("findings_by_severity"), dict) else {}
+        severity_counts = (
+            secrets.get("findings_by_severity")
+            if isinstance(secrets.get("findings_by_severity"), dict)
+            else {}
+        )
         if int(severity_counts.get("high") or 0) > 0:
             blocker(
                 "likely_secrets",
@@ -5347,7 +5564,10 @@ async def _release_readiness(params: dict[str, Any]) -> dict[str, Any]:
                 warning("uncommitted_changes", message, count=changed_count)
     else:
         git_summary = {"is_git_repository": False, "clean": False, "changed_count": 0}
-        warning("not_a_git_repository", "Project is not inside a Git repository, so the release cannot be tagged or audited from history here.")
+        warning(
+            "not_a_git_repository",
+            "Project is not inside a Git repository, so the release cannot be tagged or audited from history here.",
+        )
 
     top_level_names = {
         str(item.get("name") or "").lower()
@@ -5355,7 +5575,9 @@ async def _release_readiness(params: dict[str, Any]) -> dict[str, Any]:
         if isinstance(item, dict)
     }
     manifests = scan.get("manifests") if isinstance(scan.get("manifests"), list) else []
-    manifest_paths = [str(item.get("path")) for item in manifests if isinstance(item, dict) and item.get("path")]
+    manifest_paths = [
+        str(item.get("path")) for item in manifests if isinstance(item, dict) and item.get("path")
+    ]
     if not any(name.startswith("readme") for name in top_level_names):
         warning("missing_readme", "No top-level README was detected.")
     if not any(name.startswith(("license", "copying")) for name in top_level_names):
@@ -5371,7 +5593,11 @@ async def _release_readiness(params: dict[str, Any]) -> dict[str, Any]:
     if has_python:
         source_candidate = resolved / "src" if (resolved / "src").is_dir() else resolved
         req_candidate = next(
-            (resolved / name for name in ("requirements.in", "requirements.txt") if (resolved / name).is_file()),
+            (
+                resolved / name
+                for name in ("requirements.in", "requirements.txt")
+                if (resolved / name).is_file()
+            ),
             resolved / "requirements.in",
         )
         dependency = await _dependency_audit(
@@ -5382,8 +5608,12 @@ async def _release_readiness(params: dict[str, Any]) -> dict[str, Any]:
             }
         )
         undeclared = dependency.get("undeclared") if isinstance(dependency.get("undeclared"), list) else []
-        parse_errors = dependency.get("parse_errors") if isinstance(dependency.get("parse_errors"), list) else []
-        unused = dependency.get("unused_declared") if isinstance(dependency.get("unused_declared"), list) else []
+        parse_errors = (
+            dependency.get("parse_errors") if isinstance(dependency.get("parse_errors"), list) else []
+        )
+        unused = (
+            dependency.get("unused_declared") if isinstance(dependency.get("unused_declared"), list) else []
+        )
         dependency_summary = {
             "clean": bool(dependency.get("clean")),
             "undeclared": [str(item) for item in undeclared[:30]],
@@ -5399,9 +5629,17 @@ async def _release_readiness(params: dict[str, Any]) -> dict[str, Any]:
                 packages=[str(item) for item in undeclared[:30]],
             )
         if parse_errors and not int(diagnostics.get("errors") or 0):
-            warning("dependency_parse_errors", "Dependency audit reported parse/read issues.", count=len(parse_errors))
+            warning(
+                "dependency_parse_errors",
+                "Dependency audit reported parse/read issues.",
+                count=len(parse_errors),
+            )
         if unused:
-            warning("unused_declared_dependencies", "Some declared Python dependencies were not imported in the scanned tree.", count=len(unused))
+            warning(
+                "unused_declared_dependencies",
+                "Some declared Python dependencies were not imported in the scanned tree.",
+                count=len(unused),
+            )
 
     checks_summary: list[dict[str, Any]] | None = None
     checks_passed: bool | None = None
@@ -5424,7 +5662,11 @@ async def _release_readiness(params: dict[str, Any]) -> dict[str, Any]:
                 }
             )
         if checks_result.get("error"):
-            blocker("project_checks_failed", "Project checks could not complete.", detail=str(checks_result.get("error")))
+            blocker(
+                "project_checks_failed",
+                "Project checks could not complete.",
+                detail=str(checks_result.get("error")),
+            )
         elif not checks_passed:
             blocker("project_checks_failed", "One or more project checks failed.")
 
@@ -5438,13 +5680,17 @@ async def _release_readiness(params: dict[str, Any]) -> dict[str, Any]:
     if "syntax_or_parse_errors" in blocker_codes:
         actions.append("Fix the diagnostics errors first, then rerun code_diagnostics.")
     if "likely_secrets" in blocker_codes or "possible_secrets" in warning_codes:
-        actions.append("Remove likely secrets from source, rotate any real credentials, and rerun secret_scan.")
+        actions.append(
+            "Remove likely secrets from source, rotate any real credentials, and rerun secret_scan."
+        )
     if "uncommitted_changes" in blocker_codes or "uncommitted_changes" in warning_codes:
         actions.append("Review git_diff, then commit or stash the intended release state before tagging.")
     if "undeclared_dependencies" in blocker_codes:
         actions.append("Add the undeclared packages to the correct manifest or remove the imports.")
     if "project_checks_failed" in blocker_codes:
-        actions.append("Open the failing project check output, fix the first failure, and rerun the targeted check.")
+        actions.append(
+            "Open the failing project check output, fix the first failure, and rerun the targeted check."
+        )
     if "no_tests_found" in warning_codes:
         actions.append("Add at least a smoke test for the main user path before a public release.")
     if not include_checks:
@@ -5502,7 +5748,9 @@ async def _release_readiness(params: dict[str, Any]) -> dict[str, Any]:
 def _classify_commit_subject(subject: str) -> tuple[str, str, str, bool, str]:
     text = " ".join(str(subject or "").strip().split())
     lower = text.lower()
-    conventional = re.match(r"^(?P<type>[A-Za-z]+)(?:\((?P<scope>[^)]+)\))?(?P<bang>!)?:\s*(?P<rest>.+)$", text)
+    conventional = re.match(
+        r"^(?P<type>[A-Za-z]+)(?:\((?P<scope>[^)]+)\))?(?P<bang>!)?:\s*(?P<rest>.+)$", text
+    )
     type_map = {
         "feat": "Added",
         "feature": "Added",
@@ -5529,7 +5777,13 @@ def _classify_commit_subject(subject: str) -> tuple[str, str, str, bool, str]:
         scope = str(conventional.group("scope") or "").strip()
         breaking = breaking or bool(conventional.group("bang"))
         if commit_type in type_map:
-            return type_map[commit_type], commit_type, scope, breaking, str(conventional.group("rest") or text).strip()
+            return (
+                type_map[commit_type],
+                commit_type,
+                scope,
+                breaking,
+                str(conventional.group("rest") or text).strip(),
+            )
     if any(token in lower for token in ("security", "vulnerab", "cve-", "secret", "credential")):
         category = "Security"
     elif any(token in lower for token in ("fix", "bug", "error", "crash", "broken", "repair")):
@@ -5542,9 +5796,13 @@ def _classify_commit_subject(subject: str) -> tuple[str, str, str, bool, str]:
         category = "Tests"
     elif any(token in lower for token in ("perf", "performance", "faster", "optimize", "speed")):
         category = "Performance"
-    elif any(token in lower for token in ("refactor", "rename", "move", "update", "change", "improve", "upgrade")):
+    elif any(
+        token in lower for token in ("refactor", "rename", "move", "update", "change", "improve", "upgrade")
+    ):
         category = "Changed"
-    elif any(token in lower for token in ("chore", "ci", "build", "release", "bump", "dependency", "dependencies")):
+    elif any(
+        token in lower for token in ("chore", "ci", "build", "release", "bump", "dependency", "dependencies")
+    ):
         category = "Maintenance"
     else:
         category = "Other"
@@ -5556,15 +5814,32 @@ async def _changelog_draft(params: dict[str, Any]) -> dict[str, Any]:
     if not resolved:
         return {"markdown": "", "commits": [], "commit_count": 0, "files_changed": [], "error": err}
     if not resolved.is_dir():
-        return {"markdown": "", "commits": [], "commit_count": 0, "files_changed": [], "error": "repo_path must be a directory."}
+        return {
+            "markdown": "",
+            "commits": [],
+            "commit_count": 0,
+            "files_changed": [],
+            "error": "repo_path must be a directory.",
+        }
 
     def valid_ref(value: str) -> bool:
-        return bool(value) and not value.startswith("-") and ".." not in value and bool(re.fullmatch(r"[A-Za-z0-9._/@{}~^:-]+", value))
+        return (
+            bool(value)
+            and not value.startswith("-")
+            and ".." not in value
+            and bool(re.fullmatch(r"[A-Za-z0-9._/@{}~^:-]+", value))
+        )
 
     from_ref = str(params.get("from_ref") or "").strip()
     to_ref = str(params.get("to_ref") or "HEAD").strip() or "HEAD"
     if (from_ref and not valid_ref(from_ref)) or not valid_ref(to_ref):
-        return {"markdown": "", "commits": [], "commit_count": 0, "files_changed": [], "error": "Invalid Git ref."}
+        return {
+            "markdown": "",
+            "commits": [],
+            "commit_count": 0,
+            "files_changed": [],
+            "error": "Invalid Git ref.",
+        }
     max_commits = _clamp_int(params.get("max_commits"), 50, 1, 500)
     include_uncommitted = bool(params.get("include_uncommitted", True))
 
@@ -5658,7 +5933,9 @@ async def _changelog_draft(params: dict[str, Any]) -> dict[str, Any]:
             ["git", "diff", "--name-only", range_arg], cwd=resolved, timeout=10, max_chars=60000
         )
         if diff_names.get("passed"):
-            files_changed = [line.strip() for line in str(diff_names.get("stdout") or "").splitlines() if line.strip()]
+            files_changed = [
+                line.strip() for line in str(diff_names.get("stdout") or "").splitlines() if line.strip()
+            ]
     elif commits:
         names_result = await _run_confined_command(
             ["git", "log", "--name-only", "--format=", f"--max-count={max_commits}", to_ref],
@@ -5689,7 +5966,17 @@ async def _changelog_draft(params: dict[str, Any]) -> dict[str, Any]:
                 if path:
                     uncommitted_files.append(path)
 
-    section_order = ["Added", "Fixed", "Changed", "Security", "Performance", "Documentation", "Tests", "Maintenance", "Other"]
+    section_order = [
+        "Added",
+        "Fixed",
+        "Changed",
+        "Security",
+        "Performance",
+        "Documentation",
+        "Tests",
+        "Maintenance",
+        "Other",
+    ]
     range_label = range_arg
     markdown_lines = [
         "# Changelog draft",
@@ -5708,7 +5995,9 @@ async def _changelog_draft(params: dict[str, Any]) -> dict[str, Any]:
         markdown_lines.append("")
         for item in items:
             prefix = "**Breaking:** " if item.get("breaking") else ""
-            markdown_lines.append(f"- {prefix}{item.get('display') or item.get('subject')} (`{item.get('hash')}`)")
+            markdown_lines.append(
+                f"- {prefix}{item.get('display') or item.get('subject')} (`{item.get('hash')}`)"
+            )
         markdown_lines.append("")
     if files_changed:
         markdown_lines.append("## Files changed")
@@ -5723,11 +6012,7 @@ async def _changelog_draft(params: dict[str, Any]) -> dict[str, Any]:
         markdown_lines.extend(f"- `{path}`" for path in uncommitted_files[:100])
         markdown_lines.append("")
 
-    categories = {
-        section: len(grouped[section])
-        for section in section_order
-        if grouped.get(section)
-    }
+    categories = {section: len(grouped[section]) for section in section_order if grouped.get(section)}
     return {
         "repo_path": _relative_workspace_path(resolved),
         "from_ref": effective_from or None,
@@ -5827,11 +6112,23 @@ async def _write_files(params: dict[str, Any]) -> dict[str, Any]:
             return {"written": [], "files_written": 0, "error": f"Duplicate target path: {requested}"}
         seen.add(resolved)
         if resolved.exists() and not resolved.is_file():
-            return {"written": [], "files_written": 0, "error": f"Target exists and is not a file: {requested}"}
+            return {
+                "written": [],
+                "files_written": 0,
+                "error": f"Target exists and is not a file: {requested}",
+            }
         if resolved.is_file() and not overwrite:
-            return {"written": [], "files_written": 0, "error": f"Target exists and overwrite=false: {requested}"}
+            return {
+                "written": [],
+                "files_written": 0,
+                "error": f"Target exists and overwrite=false: {requested}",
+            }
         if not resolved.parent.exists() and not create_parents:
-            return {"written": [], "files_written": 0, "error": f"Parent directory does not exist: {resolved.parent}"}
+            return {
+                "written": [],
+                "files_written": 0,
+                "error": f"Parent directory does not exist: {resolved.parent}",
+            }
 
         encoded_size = len(content.encode("utf-8"))
         total_bytes += encoded_size
@@ -5946,11 +6243,11 @@ async def _batch_edit_files(params: dict[str, Any]) -> dict[str, Any]:
         {
             "path": _relative_workspace_path(path),
             "replacements": replacements_by_path[path],
-            "diff": _unified_diff(
-                _relative_workspace_path(path), original_by_path[path], new_content
-            )
-            if dry_run
-            else "",
+            "diff": (
+                _unified_diff(_relative_workspace_path(path), original_by_path[path], new_content)
+                if dry_run
+                else ""
+            ),
             "bytes_written": len(new_content.encode("utf-8")),
         }
         for path, new_content in prepared
@@ -6153,7 +6450,10 @@ async def _delete_directory(params: dict[str, Any]) -> dict[str, Any]:
     if not resolved:
         return {"deleted": False, "error": err}
     if not resolved.is_dir():
-        return {"deleted": False, "error": "delete_directory only deletes directories; use delete_file for files."}
+        return {
+            "deleted": False,
+            "error": "delete_directory only deletes directories; use delete_file for files.",
+        }
 
     workspace = get_workspace_root()
     temp_root = Path("/tmp").resolve()
@@ -6230,31 +6530,58 @@ _REPOSITORY_TEMPLATE_DETAILS: dict[str, dict[str, Any]] = {
         "label": "React frontend design system",
         "languages": ["typescript", "html5", "css"],
         "recommended_checks": ["frontend_quality", "npm_typecheck", "npm_build"],
-        "highlights": ["design tokens", "accessible components", "dark mode", "responsive app shell", "form/error/empty states"],
+        "highlights": [
+            "design tokens",
+            "accessible components",
+            "dark mode",
+            "responsive app shell",
+            "form/error/empty states",
+        ],
     },
     "html5-clean-ui": {
         "label": "Semantic HTML5 clean UI",
         "languages": ["html5", "css", "javascript"],
         "recommended_checks": ["frontend_quality"],
-        "highlights": ["semantic landmarks", "accessible form", "responsive tokenized CSS", "progressive enhancement", "reduced motion"],
+        "highlights": [
+            "semantic landmarks",
+            "accessible form",
+            "responsive tokenized CSS",
+            "progressive enhancement",
+            "reduced motion",
+        ],
     },
     "c-cmake": {
         "label": "C17 library and CLI with CMake + Make",
         "languages": ["c"],
         "recommended_checks": ["c_syntax", "make_test", "cmake_build", "ctest"],
-        "highlights": ["checked arithmetic", "warning-clean build", "CTest and Make test", "sanitizer option"],
+        "highlights": [
+            "checked arithmetic",
+            "warning-clean build",
+            "CTest and Make test",
+            "sanitizer option",
+        ],
     },
     "cpp-cmake": {
         "label": "C++20 library and CLI with CMake + Make",
         "languages": ["cpp"],
         "recommended_checks": ["cpp_syntax", "make_test", "cmake_build", "ctest"],
-        "highlights": ["RAII/value semantics", "std::optional errors", "warning-clean build", "CTest and Make test"],
+        "highlights": [
+            "RAII/value semantics",
+            "std::optional errors",
+            "warning-clean build",
+            "CTest and Make test",
+        ],
     },
     "rust-cli": {
         "label": "Rust CLI with Cargo",
         "languages": ["rust"],
         "recommended_checks": ["cargo_fmt", "cargo_check", "cargo_clippy", "cargo_test"],
-        "highlights": ["Result-based errors", "no unwrap in library code", "unit and CLI tests", "rustfmt/Clippy CI"],
+        "highlights": [
+            "Result-based errors",
+            "no unwrap in library code",
+            "unit and CLI tests",
+            "rustfmt/Clippy CI",
+        ],
     },
     "python-fastapi": {
         "label": "Python FastAPI service",
@@ -6284,7 +6611,13 @@ _REPOSITORY_TEMPLATE_DETAILS: dict[str, dict[str, Any]] = {
         "label": "Secure PHP 8.2 web starter",
         "languages": ["php", "html5", "css"],
         "recommended_checks": ["php_lint", "composer_validate", "composer_test", "frontend_quality"],
-        "highlights": ["strict types", "CSRF protection", "escaped output", "accessible form", "Composer tests"],
+        "highlights": [
+            "strict types",
+            "CSRF protection",
+            "escaped output",
+            "accessible form",
+            "Composer tests",
+        ],
     },
     "ruby-cli": {
         "label": "Ruby CLI and library",
@@ -6339,7 +6672,12 @@ _REPOSITORY_RUN_COMMANDS: dict[str, list[str]] = {
         "cmake --build build",
         "ctest --test-dir build --output-on-failure",
     ],
-    "rust-cli": ["cargo fmt --all -- --check", "cargo clippy --all-targets -- -D warnings", "cargo test", "cargo run -- 2 3"],
+    "rust-cli": [
+        "cargo fmt --all -- --check",
+        "cargo clippy --all-targets -- -D warnings",
+        "cargo test",
+        "cargo run -- 2 3",
+    ],
     "python-fastapi": [
         "python -m venv .venv",
         "source .venv/bin/activate  # Windows: .venv\\Scripts\\activate",
@@ -6379,7 +6717,14 @@ def _normalize_repository_name(value: Any) -> str:
     raw = str(value or "").strip().lower()
     normalized = re.sub(r"[^a-z0-9._-]+", "-", raw)
     normalized = re.sub(r"-+", "-", normalized).strip("-._")[:100].strip("-._")
-    reserved = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
+    reserved = {
+        "con",
+        "prn",
+        "aux",
+        "nul",
+        *(f"com{i}" for i in range(1, 10)),
+        *(f"lpt{i}" for i in range(1, 10)),
+    }
     if not normalized or normalized in reserved:
         return ""
     return normalized
@@ -7703,7 +8048,9 @@ mod tests {
         );
     }
 }
-""".replace("__NAME__", name),
+""".replace(
+                    "__NAME__", name
+                ),
                 "src/main.rs": f"""use std::process::ExitCode;
 
 use {package}::add_from_args;
@@ -7744,7 +8091,9 @@ fn cli_rejects_missing_arguments() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("usage:"));
 }
-""".replace("__PACKAGE__", package),
+""".replace(
+                    "__PACKAGE__", package
+                ),
             }
         )
     elif template == "php-web":
@@ -7853,7 +8202,11 @@ function e(string $value): string
     </main>
 </body>
 </html>
-""".replace("__SAFE_TITLE__", safe_title).replace("__SAFE_DESCRIPTION__", safe_description),
+""".replace(
+                    "__SAFE_TITLE__", safe_title
+                ).replace(
+                    "__SAFE_DESCRIPTION__", safe_description
+                ),
                 "public/styles.css": """:root {
   color-scheme: light;
   --bg: #f7f4ee;
@@ -8135,7 +8488,7 @@ end
   </xsl:template>
 </xsl:stylesheet>
 """,
-                "src/xml_toolkit.py": '''# Safe, standard-library XML catalog reader.
+                "src/xml_toolkit.py": """# Safe, standard-library XML catalog reader.
 from __future__ import annotations
 
 import argparse
@@ -8230,8 +8583,8 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-''',
-                "tests/test_xml_toolkit.py": '''from __future__ import annotations
+""",
+                "tests/test_xml_toolkit.py": """from __future__ import annotations
 
 import sys
 from pathlib import Path
@@ -8260,7 +8613,7 @@ def test_rejects_dtd(tmp_path: Path) -> None:
     )
     with pytest.raises(XmlToolkitError, match="DTD"):
         parse_catalog(unsafe)
-''',
+""",
                 "pyproject.toml": f"""[build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
@@ -8289,21 +8642,21 @@ testpaths = ["tests"]
             {
                 "pyproject.toml": (
                     "[build-system]\n"
-                    "requires = [\"hatchling\"]\n"
-                    "build-backend = \"hatchling.build\"\n\n"
+                    'requires = ["hatchling"]\n'
+                    'build-backend = "hatchling.build"\n\n'
                     "[project]\n"
                     f"name = {json.dumps(name)}\n"
-                    "version = \"0.1.0\"\n"
+                    'version = "0.1.0"\n'
                     f"description = {json.dumps(description)}\n"
-                    "readme = \"README.md\"\n"
-                    "requires-python = \">=3.11\"\n"
-                    "dependencies = [\"fastapi>=0.115\", \"uvicorn[standard]>=0.30\"]\n\n"
+                    'readme = "README.md"\n'
+                    'requires-python = ">=3.11"\n'
+                    'dependencies = ["fastapi>=0.115", "uvicorn[standard]>=0.30"]\n\n'
                     "[project.optional-dependencies]\n"
-                    "dev = [\"pytest>=8\", \"httpx>=0.27\"]\n\n"
+                    'dev = ["pytest>=8", "httpx>=0.27"]\n\n'
                     "[tool.hatch.build.targets.wheel]\n"
-                    "packages = [\"app\"]\n\n"
+                    'packages = ["app"]\n\n'
                     "[tool.pytest.ini_options]\n"
-                    "testpaths = [\"tests\"]\n"
+                    'testpaths = ["tests"]\n'
                 ),
                 "app/__init__.py": f'"""{title} API package."""\n',
                 "app/main.py": (
@@ -8368,7 +8721,7 @@ testpaths = ["tests"]
                     "COPY app ./app\n"
                     "RUN pip install --no-cache-dir .\n"
                     "EXPOSE 8000\n"
-                    "CMD [\"uvicorn\", \"app.main:app\", \"--host\", \"0.0.0.0\", \"--port\", \"8000\"]\n"
+                    'CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]\n'
                 ),
             }
         )
@@ -8397,13 +8750,13 @@ testpaths = ["tests"]
             {
                 "package.json": json.dumps(package_json, indent=2) + "\n",
                 "index.html": (
-                    "<!doctype html>\n<html lang=\"en\">\n  <head>\n"
-                    "    <meta charset=\"UTF-8\" />\n"
-                    "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n"
-                    f"    <meta name=\"description\" content=\"{safe_description}\" />\n"
+                    '<!doctype html>\n<html lang="en">\n  <head>\n'
+                    '    <meta charset="UTF-8" />\n'
+                    '    <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n'
+                    f'    <meta name="description" content="{safe_description}" />\n'
                     f"    <title>{safe_title}</title>\n  </head>\n  <body>\n"
-                    "    <div id=\"root\"></div>\n"
-                    "    <script type=\"module\" src=\"/src/main.tsx\"></script>\n"
+                    '    <div id="root"></div>\n'
+                    '    <script type="module" src="/src/main.tsx"></script>\n'
                     "  </body>\n</html>\n"
                 ),
                 "vite.config.ts": (
@@ -8463,21 +8816,21 @@ testpaths = ["tests"]
                     "    setDraft('');\n"
                     "  }\n\n"
                     "  return (\n"
-                    "    <main className=\"shell\">\n"
-                    "      <section className=\"hero\">\n"
-                    "        <p className=\"eyebrow\">Nexus starter</p>\n"
+                    '    <main className="shell">\n'
+                    '      <section className="hero">\n'
+                    '        <p className="eyebrow">Nexus starter</p>\n'
                     f"        <h1>{safe_title}</h1>\n"
                     f"        <p>{safe_description}</p>\n"
-                    "        <div className=\"progress\"><span style={{ width: `${tasks.length ? (done / tasks.length) * 100 : 0}%` }} /></div>\n"
-                    "        <p className=\"muted\" aria-live=\"polite\">{done} of {tasks.length} starter tasks complete</p>\n"
+                    '        <div className="progress"><span style={{ width: `${tasks.length ? (done / tasks.length) * 100 : 0}%` }} /></div>\n'
+                    '        <p className="muted" aria-live="polite">{done} of {tasks.length} starter tasks complete</p>\n'
                     "      </section>\n"
-                    "      <section className=\"card\">\n"
-                    "        <form onSubmit={addTask} className=\"task-form\">\n"
-                    "          <label className=\"sr-only\" htmlFor=\"new-starter-task\">New starter task</label>\n"
-                    "          <input id=\"new-starter-task\" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder=\"Add the next build task\" />\n"
-                    "          <button type=\"submit\">Add</button>\n"
+                    '      <section className="card">\n'
+                    '        <form onSubmit={addTask} className="task-form">\n'
+                    '          <label className="sr-only" htmlFor="new-starter-task">New starter task</label>\n'
+                    '          <input id="new-starter-task" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Add the next build task" />\n'
+                    '          <button type="submit">Add</button>\n'
                     "        </form>\n"
-                    "        <ul className=\"tasks\">\n"
+                    '        <ul className="tasks">\n'
                     "          {tasks.map((task) => (\n"
                     "            <li key={task.id}>\n"
                     "              <input id={`starter-task-${task.id}`} type=\"checkbox\" checked={task.done} aria-label={`Mark ${task.title} as ${task.done ? 'open' : 'done'}`} onChange={() => setTasks((current) => current.map((item) => item.id === task.id ? { ...item, done: !item.done } : item))} /> <label htmlFor={`starter-task-${task.id}`} className={task.done ? 'done' : ''}>{task.title}</label>\n"
@@ -8514,7 +8867,11 @@ testpaths = ["tests"]
             "version": "0.1.0",
             "private": True,
             "type": "module",
-            "scripts": {"dev": "node --watch src/index.js", "start": "node src/index.js", "test": "node --test"},
+            "scripts": {
+                "dev": "node --watch src/index.js",
+                "start": "node src/index.js",
+                "test": "node --test",
+            },
         }
         files.update(
             {
@@ -8570,15 +8927,15 @@ testpaths = ["tests"]
         files.update(
             {
                 "pyproject.toml": (
-                    "[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n\n"
+                    '[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n\n'
                     "[project]\n"
-                    f"name = {json.dumps(name)}\nversion = \"0.1.0\"\n"
-                    f"description = {json.dumps(description)}\nreadme = \"README.md\"\nrequires-python = \">=3.11\"\ndependencies = []\n\n"
-                    "[project.optional-dependencies]\ndev = [\"pytest>=8\"]\n\n"
+                    f'name = {json.dumps(name)}\nversion = "0.1.0"\n'
+                    f'description = {json.dumps(description)}\nreadme = "README.md"\nrequires-python = ">=3.11"\ndependencies = []\n\n'
+                    '[project.optional-dependencies]\ndev = ["pytest>=8"]\n\n'
                     "[project.scripts]\n"
-                    f"{name} = \"{package}.cli:main\"\n\n"
+                    f'{name} = "{package}.cli:main"\n\n'
                     "[tool.hatch.build.targets.wheel]\npackages = ['src/" + package + "']\n\n"
-                    "[tool.pytest.ini_options]\ntestpaths = [\"tests\"]\npythonpath = [\"src\"]\n"
+                    '[tool.pytest.ini_options]\ntestpaths = ["tests"]\npythonpath = ["src"]\n'
                 ),
                 f"src/{package}/__init__.py": f'"""{title} command-line package."""\n\n__version__ = "0.1.0"\n',
                 f"src/{package}/cli.py": (
@@ -8609,20 +8966,20 @@ testpaths = ["tests"]
         files.update(
             {
                 "index.html": (
-                    "<!doctype html>\n<html lang=\"en\">\n<head>\n"
-                    "  <meta charset=\"utf-8\" />\n"
-                    "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n"
-                    f"  <meta name=\"description\" content=\"{safe_description}\" />\n"
+                    '<!doctype html>\n<html lang="en">\n<head>\n'
+                    '  <meta charset="utf-8" />\n'
+                    '  <meta name="viewport" content="width=device-width, initial-scale=1" />\n'
+                    f'  <meta name="description" content="{safe_description}" />\n'
                     f"  <title>{safe_title}</title>\n"
-                    "  <link rel=\"stylesheet\" href=\"styles.css\" />\n</head>\n<body>\n"
-                    "  <a class=\"skip-link\" href=\"#main\">Skip to main content</a>\n"
-                    "  <header class=\"site-header\"><nav aria-label=\"Primary\"><a href=\"#main\" aria-current=\"page\">Home</a></nav></header>\n"
-                    "  <main id=\"main\" class=\"shell\">\n"
-                    "    <p class=\"eyebrow\">Nexus starter</p>\n"
-                    f"    <h1>{safe_title}</h1>\n    <p class=\"lede\">{safe_description}</p>\n"
-                    "    <button id=\"action\" type=\"button\">Start building</button>\n"
-                    "    <p id=\"status\" aria-live=\"polite\"></p>\n"
-                    "  </main>\n  <footer class=\"site-footer\"><p>Created with Nexus.</p></footer>\n  <script src=\"script.js\" defer></script>\n</body>\n</html>\n"
+                    '  <link rel="stylesheet" href="styles.css" />\n</head>\n<body>\n'
+                    '  <a class="skip-link" href="#main">Skip to main content</a>\n'
+                    '  <header class="site-header"><nav aria-label="Primary"><a href="#main" aria-current="page">Home</a></nav></header>\n'
+                    '  <main id="main" class="shell">\n'
+                    '    <p class="eyebrow">Nexus starter</p>\n'
+                    f'    <h1>{safe_title}</h1>\n    <p class="lede">{safe_description}</p>\n'
+                    '    <button id="action" type="button">Start building</button>\n'
+                    '    <p id="status" aria-live="polite"></p>\n'
+                    '  </main>\n  <footer class="site-footer"><p>Created with Nexus.</p></footer>\n  <script src="script.js" defer></script>\n</body>\n</html>\n'
                 ),
                 "script.js": (
                     "const button = document.querySelector('#action');\n"
@@ -8639,21 +8996,21 @@ testpaths = ["tests"]
                     "@media (max-width: 560px) { .shell { margin: 20px auto; } button { width: 100%; } }\n"
                     "@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }\n"
                 ),
-                "404.html": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Not found</title></head><body><main><h1>Page not found</h1><p><a href=\"/\">Return home</a></p></main></body></html>\n",
+                "404.html": '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Not found</title></head><body><main><h1>Page not found</h1><p><a href="/">Return home</a></p></main></body></html>\n',
             }
         )
 
     detail = _REPOSITORY_TEMPLATE_DETAILS.get(template, {})
     highlights = detail.get("highlights") if isinstance(detail.get("highlights"), list) else []
-    recommended_checks = detail.get("recommended_checks") if isinstance(detail.get("recommended_checks"), list) else []
+    recommended_checks = (
+        detail.get("recommended_checks") if isinstance(detail.get("recommended_checks"), list) else []
+    )
     if highlights or recommended_checks:
         files["README.md"] += "\n## Template highlights\n\n"
         files["README.md"] += "".join(f"- {item}\n" for item in highlights)
         if recommended_checks:
             files["README.md"] += (
-                "\nRecommended Nexus checks: "
-                + ", ".join(f"`{item}`" for item in recommended_checks)
-                + ".\n"
+                "\nRecommended Nexus checks: " + ", ".join(f"`{item}`" for item in recommended_checks) + ".\n"
             )
 
     if include_ci and template != "empty":
@@ -8814,7 +9171,10 @@ async def _create_repository(params: dict[str, Any]) -> dict[str, Any]:
     if not target:
         return {"created": False, "error": err}
     if target in get_allowed_roots():
-        return {"created": False, "error": "Choose a project subfolder; Nexus will not scaffold into an allowed root."}
+        return {
+            "created": False,
+            "error": "Choose a project subfolder; Nexus will not scaffold into an allowed root.",
+        }
 
     workspace = get_workspace_root()
     try:
@@ -8950,7 +9310,9 @@ async def _create_repository(params: dict[str, Any]) -> dict[str, Any]:
                     add_remote = await _run_repository_git(target, "remote", "add", "origin", github_remote)
                     git_result["remote_configured"] = add_remote["returncode"] == 0
                     if add_remote["returncode"] != 0:
-                        git_result["notes"].append(add_remote["stderr"] or "Could not configure origin remote.")
+                        git_result["notes"].append(
+                            add_remote["stderr"] or "Could not configure origin remote."
+                        )
 
             if initial_commit:
                 add = await _run_repository_git(target, "add", ".")
@@ -8967,7 +9329,9 @@ async def _create_repository(params: dict[str, Any]) -> dict[str, Any]:
                         if commit["returncode"] == 0:
                             git_result["committed"] = True
                         else:
-                            git_result["notes"].append(commit["stderr"] or commit["stdout"] or "Initial commit failed.")
+                            git_result["notes"].append(
+                                commit["stderr"] or commit["stdout"] or "Initial commit failed."
+                            )
                     else:
                         git_result["committed"] = True
                         git_result["notes"].append("No changes needed a new commit.")
@@ -8991,7 +9355,9 @@ async def _create_repository(params: dict[str, Any]) -> dict[str, Any]:
         notes.append("Initial commit was skipped because initialize_git=false.")
 
     if existing_entries and overwrite:
-        notes.append(f"Preserved {preserved_unknown_files} existing non-template file(s); Nexus never deletes unknown files during scaffolding.")
+        notes.append(
+            f"Preserved {preserved_unknown_files} existing non-template file(s); Nexus never deletes unknown files during scaffolding."
+        )
 
     try:
         display_path = target.relative_to(workspace).as_posix()
@@ -9012,7 +9378,9 @@ async def _create_repository(params: dict[str, Any]) -> dict[str, Any]:
         "title": _repository_title(repo_name),
         "template": template,
         "template_detail": _REPOSITORY_TEMPLATE_DETAILS.get(template, {}),
-        "recommended_checks": list(_REPOSITORY_TEMPLATE_DETAILS.get(template, {}).get("recommended_checks", [])),
+        "recommended_checks": list(
+            _REPOSITORY_TEMPLATE_DETAILS.get(template, {}).get("recommended_checks", [])
+        ),
         "description": description,
         "path": str(target),
         "relative_path": display_path,
@@ -9042,9 +9410,7 @@ def _parse_json_path(key_path: str) -> list[str | int]:
     """Parse dot/bracket paths such as ``users[-1]['full.name']``."""
 
     tokens: list[str | int] = []
-    pattern = re.compile(
-        r"(?:^|\.)([^\.\[\]]+)|\[(-?\d+)\]|\[(?:'([^']*)'|\"([^\"]*)\")\]"
-    )
+    pattern = re.compile(r"(?:^|\.)([^\.\[\]]+)|\[(-?\d+)\]|\[(?:'([^']*)'|\"([^\"]*)\")\]")
     position = 0
     for match in pattern.finditer(key_path):
         if match.start() != position:
@@ -9072,9 +9438,17 @@ async def _json_query(params: dict[str, Any]) -> dict[str, Any]:
         try:
             data: Any = json.loads(raw)
         except json.JSONDecodeError as exc:
-            return {"result": None if default is missing else default, "found": False, "error": f"Invalid JSON: {exc}"}
+            return {
+                "result": None if default is missing else default,
+                "found": False,
+                "error": f"Invalid JSON: {exc}",
+            }
     elif raw is None:
-        return {"result": None if default is missing else default, "found": False, "error": "json_str is required"}
+        return {
+            "result": None if default is missing else default,
+            "found": False,
+            "error": "json_str is required",
+        }
     else:
         # Direct tool callers may already have a parsed structure; preserve it
         # instead of forcing a lossy string round-trip.
@@ -9273,32 +9647,38 @@ async def _git_info(params: dict[str, Any]) -> dict[str, Any]:
             "error": str(inside.get("stderr") or inside.get("output") or "Not a Git work tree").strip(),
         }
 
-    branch_result, commit_result, status_result, upstream_result, remotes_result, root_result = await asyncio.gather(
-        _run_confined_command(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=resolved, timeout=10, max_chars=2000),
-        _run_confined_command(
-            ["git", "log", "-1", "--format=%H%x09%s%x09%aI%x09%an"],
-            cwd=resolved,
-            timeout=10,
-            max_chars=4000,
-        ),
-        _run_confined_command(["git", "status", "--porcelain=v1"], cwd=resolved, timeout=10, max_chars=20000),
-        _run_confined_command(
-            ["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
-            cwd=resolved,
-            timeout=10,
-            max_chars=2000,
-        ),
-        _run_confined_command(["git", "remote"], cwd=resolved, timeout=10, max_chars=4000),
-        _run_confined_command(["git", "rev-parse", "--show-toplevel"], cwd=resolved, timeout=10, max_chars=2000),
+    branch_result, commit_result, status_result, upstream_result, remotes_result, root_result = (
+        await asyncio.gather(
+            _run_confined_command(
+                ["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=resolved, timeout=10, max_chars=2000
+            ),
+            _run_confined_command(
+                ["git", "log", "-1", "--format=%H%x09%s%x09%aI%x09%an"],
+                cwd=resolved,
+                timeout=10,
+                max_chars=4000,
+            ),
+            _run_confined_command(
+                ["git", "status", "--porcelain=v1"], cwd=resolved, timeout=10, max_chars=20000
+            ),
+            _run_confined_command(
+                ["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
+                cwd=resolved,
+                timeout=10,
+                max_chars=2000,
+            ),
+            _run_confined_command(["git", "remote"], cwd=resolved, timeout=10, max_chars=4000),
+            _run_confined_command(
+                ["git", "rev-parse", "--show-toplevel"], cwd=resolved, timeout=10, max_chars=2000
+            ),
+        )
     )
 
     status_text = str(status_result.get("stdout") or "")
     status_lines = [line for line in status_text.splitlines() if line]
     staged = sum(1 for line in status_lines if len(line) > 1 and line[0] not in {" ", "?"})
     unstaged = sum(
-        1
-        for line in status_lines
-        if len(line) > 1 and not line.startswith("??") and line[1] != " "
+        1 for line in status_lines if len(line) > 1 and not line.startswith("??") and line[1] != " "
     )
     untracked = sum(1 for line in status_lines if line.startswith("??"))
 
@@ -9326,7 +9706,9 @@ async def _git_info(params: dict[str, Any]) -> dict[str, Any]:
         "unstaged_count": unstaged,
         "untracked_count": untracked,
         "is_clean": len(status_lines) == 0,
-        "remotes": [line.strip() for line in str(remotes_result.get("stdout") or "").splitlines() if line.strip()],
+        "remotes": [
+            line.strip() for line in str(remotes_result.get("stdout") or "").splitlines() if line.strip()
+        ],
         "truncated": bool(status_result.get("truncated")) or len(status_lines) > 200,
     }
 
@@ -9871,9 +10253,7 @@ async def _pytest_runner(params: dict[str, Any]) -> dict[str, Any]:
         # A host subprocess sandbox must use the interpreter that actually has
         # pytest installed; a container sandbox uses its image's ``python``.
         python_command = (
-            shlex.quote(sys.executable)
-            if sandbox.__class__.__name__ == "SubprocessSandbox"
-            else "python"
+            shlex.quote(sys.executable) if sandbox.__class__.__name__ == "SubprocessSandbox" else "python"
         )
         test_command = f"{python_command} -m pytest {target} {options}"
         res = await sandbox.run_project(
@@ -9903,7 +10283,9 @@ async def _pytest_runner(params: dict[str, Any]) -> dict[str, Any]:
                 "skipped": 0,
                 "total_failed": 1,
                 "returncode": -1,
-                "failures": [{"file": target, "name": "invalid_arguments", "node": target, "error": str(exc)}],
+                "failures": [
+                    {"file": target, "name": "invalid_arguments", "node": target, "error": str(exc)}
+                ],
                 "summary": f"Invalid pytest arguments: {exc}",
                 "output": "",
             }
@@ -9969,7 +10351,9 @@ async def _pytest_runner(params: dict[str, Any]) -> dict[str, Any]:
                 "file": target,
                 "name": "pytest_failure",
                 "node": target,
-                "error": (error_match.group(1).strip() if error_match else raw_output[-500:] or "Pytest failed"),
+                "error": (
+                    error_match.group(1).strip() if error_match else raw_output[-500:] or "Pytest failed"
+                ),
             }
         )
 
@@ -10188,8 +10572,21 @@ async def _code_search_semantic(params: dict[str, Any]) -> dict[str, Any]:
     alpha = _clamp_float(params.get("alpha"), 0.7, 0.0, 1.0)
     max_files = _clamp_int(params.get("max_files"), 1000, 1, 5000)
     default_extensions = {
-        ".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".md", ".json",
-        ".txt", ".toml", ".yaml", ".yml", ".html", ".css",
+        ".py",
+        ".js",
+        ".jsx",
+        ".ts",
+        ".tsx",
+        ".mjs",
+        ".cjs",
+        ".md",
+        ".json",
+        ".txt",
+        ".toml",
+        ".yaml",
+        ".yml",
+        ".html",
+        ".css",
     }
     extensions = _normalize_extensions(params.get("extensions")) or default_extensions
 
@@ -10199,7 +10596,12 @@ async def _code_search_semantic(params: dict[str, Any]) -> dict[str, Any]:
 
     q_tokens = _semantic_tokens(query)
     if not q_tokens:
-        return {"results": [], "total_matches": 0, "files_scanned": 0, "error": "query contains no searchable tokens"}
+        return {
+            "results": [],
+            "total_matches": 0,
+            "files_scanned": 0,
+            "error": "query contains no searchable tokens",
+        }
 
     candidates: list[Path] = []
     scan_truncated = False
@@ -10278,11 +10680,7 @@ async def _code_search_semantic(params: dict[str, Any]) -> dict[str, Any]:
 
     q_vec = {t: tf * _idf(t) for t, tf in q_tf.items()}
     q_norm = sum(v * v for v in q_vec.values()) ** 0.5 or 1.0
-    exact_identifiers = {
-        raw.lower()
-        for raw in re.findall(r"[A-Za-z][A-Za-z0-9_]*", query)
-        if len(raw) >= 3
-    }
+    exact_identifiers = {raw.lower() for raw in re.findall(r"[A-Za-z][A-Za-z0-9_]*", query) if len(raw) >= 3}
 
     lexical: list[dict[str, Any]] = []
     for chunk in chunks:
@@ -10290,9 +10688,7 @@ async def _code_search_semantic(params: dict[str, Any]) -> dict[str, Any]:
         chunk_len = len(chunk["tokens"]) or 1
         # Use the full TF-IDF chunk norm. Normalizing only by matched terms
         # makes a chunk containing one common word look artificially perfect.
-        chunk_norm = sum(
-            ((count / chunk_len) * _idf(token)) ** 2 for token, count in counts.items()
-        ) ** 0.5
+        chunk_norm = sum(((count / chunk_len) * _idf(token)) ** 2 for token, count in counts.items()) ** 0.5
         dot = sum(
             q_vec[token] * ((counts[token] / chunk_len) * _idf(token))
             for token in q_vec.keys() & counts.keys()
@@ -10383,9 +10779,7 @@ async def _code_search_semantic(params: dict[str, Any]) -> dict[str, Any]:
     for item in final_items:
         tfidf_score = float(item["tfidf"])
         semantic_score = float(item["semantic"])
-        final_score = (
-            alpha * semantic_score + (1.0 - alpha) * tfidf_score if query_embedding else tfidf_score
-        )
+        final_score = alpha * semantic_score + (1.0 - alpha) * tfidf_score if query_embedding else tfidf_score
         if final_score <= 0.0:
             continue
         chunk = item["chunk"]
@@ -10570,9 +10964,7 @@ async def _dependency_audit(params: dict[str, Any]) -> dict[str, Any]:
         py_files = [src_dir] if src_dir.suffix.lower() == ".py" else []
     else:
         py_files = [
-            path
-            for path in _iter_workspace_files(src_dir, max_files=5000)
-            if path.suffix.lower() == ".py"
+            path for path in _iter_workspace_files(src_dir, max_files=5000) if path.suffix.lower() == ".py"
         ]
 
     local_modules: set[str] = set()

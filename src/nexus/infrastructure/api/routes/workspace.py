@@ -406,17 +406,19 @@ def _render_art_svg(prompt: str, style: str, size: int) -> tuple[str, list[str],
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" '
         f'viewBox="0 0 {size} {size}">'
     )
-    parts.append(f'<defs>'
-                 f'<radialGradient id="bg" cx="30%" cy="25%" r="95%">'
-                 f'<stop offset="0%" stop-color="#141B2E"/><stop offset="100%" stop-color="#0B0F19"/>'
-                 f'</radialGradient>'
-                 f'<filter id="soft" x="-40%" y="-40%" width="180%" height="180%">'
-                 f'<feGaussianBlur stdDeviation="{size * 0.045}"/>'
-                 f'</filter>'
-                 f'<filter id="glow" x="-40%" y="-40%" width="180%" height="180%">'
-                 f'<feGaussianBlur stdDeviation="{size * 0.008}"/>'
-                 f'</filter>'
-                 f'</defs>')
+    parts.append(
+        f"<defs>"
+        f'<radialGradient id="bg" cx="30%" cy="25%" r="95%">'
+        f'<stop offset="0%" stop-color="#141B2E"/><stop offset="100%" stop-color="#0B0F19"/>'
+        f"</radialGradient>"
+        f'<filter id="soft" x="-40%" y="-40%" width="180%" height="180%">'
+        f'<feGaussianBlur stdDeviation="{size * 0.045}"/>'
+        f"</filter>"
+        f'<filter id="glow" x="-40%" y="-40%" width="180%" height="180%">'
+        f'<feGaussianBlur stdDeviation="{size * 0.008}"/>'
+        f"</filter>"
+        f"</defs>"
+    )
     parts.append(f'<rect width="{size}" height="{size}" fill="url(#bg)"/>')
 
     # Layer 1 — flowing aurora ribbons (blurred translucent ellipses)
@@ -440,8 +442,12 @@ def _render_art_svg(prompt: str, style: str, size: int) -> tuple[str, list[str],
         # technical grid + concentric construction circles
         step = size // 14
         for g in range(step, size, step):
-            parts.append(f'<line x1="{g}" y1="0" x2="{g}" y2="{size}" stroke="{c1}" stroke-opacity="0.07" stroke-width="1"/>')
-            parts.append(f'<line x1="0" y1="{g}" x2="{size}" y2="{g}" stroke="{c1}" stroke-opacity="0.07" stroke-width="1"/>')
+            parts.append(
+                f'<line x1="{g}" y1="0" x2="{g}" y2="{size}" stroke="{c1}" stroke-opacity="0.07" stroke-width="1"/>'
+            )
+            parts.append(
+                f'<line x1="0" y1="{g}" x2="{size}" y2="{g}" stroke="{c1}" stroke-opacity="0.07" stroke-width="1"/>'
+            )
         for r in range(2, 9):
             parts.append(
                 f'<circle cx="{cx}" cy="{cy}" r="{size * r / 18:.1f}" fill="none" '
@@ -451,7 +457,9 @@ def _render_art_svg(prompt: str, style: str, size: int) -> tuple[str, list[str],
             ang = math.radians(spoke * 30)
             x2 = cx + math.cos(ang) * size * 0.44
             y2 = cy + math.sin(ang) * size * 0.44
-            parts.append(f'<line x1="{cx}" y1="{cy}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="{c3}" stroke-opacity="0.14"/>')
+            parts.append(
+                f'<line x1="{cx}" y1="{cy}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="{c3}" stroke-opacity="0.14"/>'
+            )
     elif style == "horizon":
         # layered mountain / wave silhouettes
         for layer in range(4):
@@ -468,7 +476,9 @@ def _render_art_svg(prompt: str, style: str, size: int) -> tuple[str, list[str],
             path.append(f"L{size},{size} L0,{size} Z")
             color = palette[min(layer, len(palette) - 1)]
             parts.append(f'<path d="{" ".join(path)}" fill="{color}" opacity="{0.55 - layer * 0.1:.2f}"/>')
-        parts.append(f'<circle cx="{size * rng.uniform(0.2, 0.8):.1f}" cy="{size * 0.3:.1f}" r="{size * 0.07:.1f}" fill="{c4}" opacity="0.9" filter="url(#glow)"/>')
+        parts.append(
+            f'<circle cx="{size * rng.uniform(0.2, 0.8):.1f}" cy="{size * 0.3:.1f}" r="{size * 0.07:.1f}" fill="{c4}" opacity="0.9" filter="url(#glow)"/>'
+        )
     else:
         # aurora — glowing orbital rings + floating nodes
         for ring in range(rng.randint(3, 5)):
@@ -542,7 +552,15 @@ _SCALE_KEYWORDS: list[tuple[tuple[str, ...], str]] = [
     (("dreamy", "floating", "ethereal", "wonder", "magic", "cosmic"), "lydian"),
 ]
 
-_ROOT_NOTES: dict[str, float] = {"C": 261.63, "D": 293.66, "E": 329.63, "F": 349.23, "G": 392.00, "A": 440.00, "B": 493.88}
+_ROOT_NOTES: dict[str, float] = {
+    "C": 261.63,
+    "D": 293.66,
+    "E": 329.63,
+    "F": 349.23,
+    "G": 392.00,
+    "A": 440.00,
+    "B": 493.88,
+}
 
 
 def _pick_scale(prompt: str, rng: random.Random) -> tuple[str, str]:
@@ -570,7 +588,9 @@ def _render_music_wav(prompt: str, tempo: int, duration: float) -> tuple[bytes, 
     bar = beat * 4
     notes_rendered = 0
 
-    def add_tone(freq: float, start_s: float, dur_s: float, gain: float, attack: float, wave_kind: str = "sine") -> None:
+    def add_tone(
+        freq: float, start_s: float, dur_s: float, gain: float, attack: float, wave_kind: str = "sine"
+    ) -> None:
         nonlocal notes_rendered
         start = int(start_s * _SAMPLE_RATE)
         end = min(int((start_s + dur_s) * _SAMPLE_RATE), total_samples)
@@ -645,7 +665,13 @@ def _render_music_wav(prompt: str, tempo: int, duration: float) -> tuple[bytes, 
 
         # Shimmer — occasional high bell
         if rng.random() < 0.5 and bar_remaining > beat:
-            add_tone(_note_freq(root_hz, rng.choice(scale) + 24), t_cursor + beat * rng.uniform(0.5, 3), 0.9, 0.05, 0.01)
+            add_tone(
+                _note_freq(root_hz, rng.choice(scale) + 24),
+                t_cursor + beat * rng.uniform(0.5, 3),
+                0.9,
+                0.05,
+                0.01,
+            )
 
         t_cursor += bar
         bar_index += 1

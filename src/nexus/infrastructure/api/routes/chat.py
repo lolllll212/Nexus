@@ -73,9 +73,7 @@ router = APIRouter(
 def _set_tool_execution_context(identity: Identity) -> None:
     """Bind tool approval checks to the authenticated caller, never the prompt."""
     role = getattr(identity.role, "value", identity.role)
-    set_execution_context(
-        {"tenant_id": identity.tenant_id, "actor": identity.user_id, "role": str(role)}
-    )
+    set_execution_context({"tenant_id": identity.tenant_id, "actor": identity.user_id, "role": str(role)})
 
 
 class ChatRequest(BaseModel):
@@ -285,9 +283,7 @@ def _resolve_request_llm(
 
     if requested in ("", "auto"):
         label = (
-            getattr(getattr(container, "llm", None), "model", None)
-            or getattr(nim, "model", None)
-            or "auto"
+            getattr(getattr(container, "llm", None), "model", None) or getattr(nim, "model", None) or "auto"
         )
         if nim is not None and getattr(container, "llm", None) is nim:
             status = _nim_provider_status(nim)
@@ -478,9 +474,7 @@ async def chat(
     thinking: list[str] = []
     if req.extended_thinking:
         thinking = [
-            cleaned
-            for t in result.thoughts
-            if (cleaned := _clean_thinking(str(getattr(t, "content", t))))
+            cleaned for t in result.thoughts if (cleaned := _clean_thinking(str(getattr(t, "content", t))))
         ]
 
     return ChatResponse(

@@ -197,9 +197,7 @@ def test_tool_failure_or_approval_cannot_be_reported_as_success():
 
 
 def test_explicit_table_json_and_code_formats_are_enforced():
-    table_profile = build_execution_profile(
-        "Plan a 3-day Patna trip under ₹20,000 in a table"
-    )
+    table_profile = build_execution_profile("Plan a 3-day Patna trip under ₹20,000 in a table")
     table = assess_response_quality(
         table_profile,
         """| Day | Patna plan | Cost |
@@ -433,9 +431,7 @@ async def test_quality_gate_repairs_unsupported_current_answer_with_a_tool():
     assert result.quality is not None
     assert result.quality["repair_attempts_used"] == 1
     assert result.quality["status"] == "verified"
-    second_context = "\n".join(
-        str(message.get("content", "")) for message in llm.calls[1]["messages"]
-    )
+    second_context = "\n".join(str(message.get("content", "")) for message in llm.calls[1]["messages"])
     assert "QUALITY REPAIR 1" in second_context
     assert "missing_current_evidence" in second_context
 

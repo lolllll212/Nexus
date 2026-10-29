@@ -57,12 +57,8 @@ def _get_execution_config(container: Container) -> dict[str, Any]:
         return dict(config)
     process_message = getattr(container, "process_message", None)
     return {
-        "quality_gate_enabled": bool(
-            getattr(process_message, "_quality_gate_enabled", True)
-        ),
-        "native_tool_calling_enabled": bool(
-            getattr(process_message, "_native_tool_calling_enabled", True)
-        ),
+        "quality_gate_enabled": bool(getattr(process_message, "_quality_gate_enabled", True)),
+        "native_tool_calling_enabled": bool(getattr(process_message, "_native_tool_calling_enabled", True)),
         "quality_max_repairs": int(getattr(process_message, "_quality_max_repairs", 3)),
         "default_effort": "auto",
     }
@@ -115,9 +111,7 @@ async def ai_capabilities(
                 "default_effort": execution_config.get("default_effort", "auto"),
                 "adaptive_sampling": True,
                 "adaptive_model_routing": adaptive_routing,
-                "native_tool_calling": bool(
-                    execution_config.get("native_tool_calling_enabled", True)
-                ),
+                "native_tool_calling": bool(execution_config.get("native_tool_calling_enabled", True)),
                 "native_tool_calling_fallback": "text_react",
                 "quality_gate": {
                     "bounded_repairs": True,

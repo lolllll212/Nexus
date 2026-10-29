@@ -54,8 +54,7 @@ requires = ["setuptools>=68"]
 name = "sample-project"
 version = "0.1.0"
 dependencies = []
-""".strip()
-        + "\n",
+""".strip() + "\n",
         encoding="utf-8",
     )
     (root / "src" / "app.py").write_text(
@@ -138,9 +137,7 @@ async def test_release_readiness_clean_project_and_secret_blocker(project: Path)
     assert clean["secrets"]["clean"] is True
     assert clean["checks_passed"] is True
 
-    (project / "src" / "config.py").write_text(
-        'API_KEY = "sk-live-1234567890abcdef1234"\n', encoding="utf-8"
-    )
+    (project / "src" / "config.py").write_text('API_KEY = "sk-live-1234567890abcdef1234"\n', encoding="utf-8")
     blocked = await EXTENDED_HANDLERS["release_readiness"]({"path": str(project)})
     blocker_codes = {item["code"] for item in blocked["blockers"]}
 

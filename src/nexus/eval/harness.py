@@ -382,9 +382,7 @@ class EvalRunner:
         quality_issues: list[str] = []
         for issue in quality.get("issues", [])[:20]:
             if isinstance(issue, dict):
-                quality_issues.append(
-                    str(issue.get("code") or issue.get("detail") or "quality_issue")
-                )
+                quality_issues.append(str(issue.get("code") or issue.get("detail") or "quality_issue"))
             else:
                 quality_issues.append(str(issue))
         execution_effort = str(execution.get("effective_effort", "") or "")
@@ -392,11 +390,7 @@ class EvalRunner:
         if case.min_quality_score > 0:
             # A numerically high but degraded report must not pass: the score
             # and the gate's own no-blocking-issues verdict are both required.
-            quality_ok = (
-                bool(quality)
-                and quality_passed
-                and quality_score >= case.min_quality_score
-            )
+            quality_ok = bool(quality) and quality_passed and quality_score >= case.min_quality_score
         effort_ok = case.expected_effort is None or execution_effort == case.expected_effort
 
         tools_ok = all(t in tools_called for t in case.expected_tools)
@@ -544,8 +538,7 @@ class EvalRunner:
                     "total": len(rows),
                     "passed": sum(1 for r in rows if r.passed),
                     "pass_rate": sum(1 for r in rows if r.passed) / max(len(rows), 1),
-                    "average_quality_score": sum(r.quality_score for r in rows)
-                    / max(len(rows), 1),
+                    "average_quality_score": sum(r.quality_score for r in rows) / max(len(rows), 1),
                 }
                 for category, rows in self.by_category().items()
             },
@@ -607,9 +600,7 @@ def write_report_json(
         "failed": sum(1 for r in results if not r.passed),
         "pass_rate": (sum(1 for r in results if r.passed) / len(results)) if results else 0.0,
         "min_pass_rate": min_pass_rate,
-        "average_quality_score": (
-            sum(r.quality_score for r in results) / len(results) if results else 0.0
-        ),
+        "average_quality_score": (sum(r.quality_score for r in results) / len(results) if results else 0.0),
         "average_duration_ms": (sum(r.duration_ms for r in results) // max(len(results), 1)),
         "results": [
             {

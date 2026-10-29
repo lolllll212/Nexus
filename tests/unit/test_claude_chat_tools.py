@@ -122,21 +122,15 @@ async def test_edit_create_directory_and_delete_file_happy_path(tmp_path):
         assert edited["replacements"] == 2
         assert target.read_text(encoding="utf-8") == "namaste namaste\n"
 
-        created = await EXTENDED_HANDLERS["create_directory"](
-            {"path": str(tmp_path / "drafts" / "2026")}
-        )
+        created = await EXTENDED_HANDLERS["create_directory"]({"path": str(tmp_path / "drafts" / "2026")})
         assert created["created"] is True
         assert (tmp_path / "drafts" / "2026").is_dir()
 
-        unconfirmed = await EXTENDED_HANDLERS["delete_file"](
-            {"path": str(target), "confirm": False}
-        )
+        unconfirmed = await EXTENDED_HANDLERS["delete_file"]({"path": str(target), "confirm": False})
         assert unconfirmed["deleted"] is False
         assert target.exists()
 
-        deleted = await EXTENDED_HANDLERS["delete_file"](
-            {"path": str(target), "confirm": True}
-        )
+        deleted = await EXTENDED_HANDLERS["delete_file"]({"path": str(target), "confirm": True})
         assert deleted["deleted"] is True
         assert not target.exists()
     finally:
@@ -159,9 +153,7 @@ async def test_create_repository_builds_git_ready_project_after_approval(tmp_pat
         assert blocked["approval_required"] is True
         assert not target.exists()
 
-        await policy.grant_approval(
-            "tool:create_repository", approver="admin", tenant_id="default"
-        )
+        await policy.grant_approval("tool:create_repository", approver="admin", tenant_id="default")
         created = await EXTENDED_HANDLERS["create_repository"](params)
 
         assert created["created"] is True
@@ -218,9 +210,7 @@ async def test_registry_executor_gates_and_normalizes_repository_aliases(tmp_pat
         assert blocked["approval_required"] is True
         assert not target.exists()
 
-        await policy.grant_approval(
-            "tool:create_repository", approver="admin", tenant_id="default"
-        )
+        await policy.grant_approval("tool:create_repository", approver="admin", tenant_id="default")
         created = await executor.execute("create_repository", params)
         assert created["created"] is True
         assert created["template"] == "node-api"
@@ -241,9 +231,7 @@ async def test_file_tools_reject_paths_outside_workspace_and_denylist(tmp_path):
     assert denied["deleted"] is False
     assert "Access denied" in denied["error"] or "forbidden" in denied["error"]
 
-    directory = await EXTENDED_HANDLERS["delete_file"](
-        {"path": str(tmp_path), "confirm": True}
-    )
+    directory = await EXTENDED_HANDLERS["delete_file"]({"path": str(tmp_path), "confirm": True})
     assert directory["deleted"] is False
     assert "regular files" in directory["error"]
 
@@ -347,9 +335,7 @@ def test_tools_api_exposes_schemas_approvals_and_admin_execution(client_and_fake
     assert approval_map["delete_file"] is True
     assert approval_map["create_repository"] is True
 
-    bad_grant = client.post(
-        "/v1/tools/approvals/grant", headers=ADMIN_AUTH, json={"tool_ids": ["read_file"]}
-    )
+    bad_grant = client.post("/v1/tools/approvals/grant", headers=ADMIN_AUTH, json={"tool_ids": ["read_file"]})
     assert bad_grant.status_code == 400
 
     forbidden_execute = client.post(

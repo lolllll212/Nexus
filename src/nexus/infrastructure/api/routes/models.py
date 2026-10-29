@@ -62,9 +62,7 @@ async def list_models(container: Container = Depends(get_container)) -> dict[str
     has_key = bool(getattr(provider, "has_api_key", False)) if provider is not None else False
     execution_config = getattr(container, "ai_execution_config", None)
     execution_config = dict(execution_config) if isinstance(execution_config, dict) else {}
-    adaptive_routing = bool(
-        provider is not None and getattr(container, "llm", None) is provider
-    )
+    adaptive_routing = bool(provider is not None and getattr(container, "llm", None) is provider)
 
     models: list[dict[str, Any]] = [dict(AUTO_MODEL, is_active=False, source="nexus-default")]
     default_model = active_model
@@ -92,12 +90,8 @@ async def list_models(container: Container = Depends(get_container)) -> dict[str
             "efforts": ["auto", "fast", "balanced", "deep", "max"],
             "default_effort": execution_config.get("default_effort", "auto"),
             "adaptive_model_routing": adaptive_routing,
-            "quality_gate_enabled": bool(
-                execution_config.get("quality_gate_enabled", True)
-            ),
-            "native_tool_calling_enabled": bool(
-                execution_config.get("native_tool_calling_enabled", True)
-            ),
+            "quality_gate_enabled": bool(execution_config.get("quality_gate_enabled", True)),
+            "native_tool_calling_enabled": bool(execution_config.get("native_tool_calling_enabled", True)),
             "quality_max_repairs": int(execution_config.get("quality_max_repairs", 3)),
         },
     }

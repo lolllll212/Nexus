@@ -131,9 +131,7 @@ class TestPlatformSpaces:
 
         by_evidence = client.get("/api/workspace/spaces", params={"q": "agent_telemetry.py"}).json()
         assert by_evidence["filtered_count"] >= 1
-        assert all(
-            "agent_telemetry.py" in " ".join(space["evidence"]) for space in by_evidence["spaces"]
-        )
+        assert all("agent_telemetry.py" in " ".join(space["evidence"]) for space in by_evidence["spaces"])
 
     def test_priority_filter_and_validation(self, client):
         payload = client.get("/api/workspace/spaces", params={"priority": "p0"}).json()

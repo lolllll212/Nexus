@@ -198,9 +198,7 @@ class NvidiaNimProvider(StreamingLLMProvider):
         return ""
 
     @classmethod
-    def _latest_tool_observation(
-        cls, messages: list[dict[str, str]], tool_name: str
-    ) -> str:
+    def _latest_tool_observation(cls, messages: list[dict[str, str]], tool_name: str) -> str:
         for message in reversed(messages):
             text = cls._message_text(message.get("content"))
             if f'<tool_output name="{tool_name}">' in text or (
@@ -227,9 +225,7 @@ class NvidiaNimProvider(StreamingLLMProvider):
         return humans
 
     @classmethod
-    def _latest_any_tool_observation(
-        cls, messages: list[dict[str, str]]
-    ) -> tuple[str, str] | None:
+    def _latest_any_tool_observation(cls, messages: list[dict[str, str]]) -> tuple[str, str] | None:
         for message in reversed(messages):
             text = cls._message_text(message.get("content"))
             named = re.search(r'<tool_output name="([^"]+)">', text)
@@ -241,9 +237,7 @@ class NvidiaNimProvider(StreamingLLMProvider):
         return None
 
     @classmethod
-    def _assistant_tool_call(
-        cls, messages: list[dict[str, str]], tool_id: str | None = None
-    ) -> dict | None:
+    def _assistant_tool_call(cls, messages: list[dict[str, str]], tool_id: str | None = None) -> dict | None:
         for message in reversed(messages):
             if message.get("role") != "assistant":
                 continue
@@ -369,7 +363,9 @@ class NvidiaNimProvider(StreamingLLMProvider):
                 "I have not created any files yet."
             )
         if "'error'" in observation or '"error"' in observation:
-            error = self._observation_field(observation, "error") or "the repository builder returned an error"
+            error = (
+                self._observation_field(observation, "error") or "the repository builder returned an error"
+            )
             return (
                 f"I could not create the repository yet: {error}. "
                 "Check that the target folder is new or empty, then try again; I will not overwrite unknown project files."
@@ -573,7 +569,9 @@ class NvidiaNimProvider(StreamingLLMProvider):
                 else:
                     rendered.append(f"- `{entry}`")
             total = payload.get("total_entries", len(entries))
-            extra = f"\n\nShowing {len(rendered)} of {total} entries." if int(total or 0) > len(rendered) else ""
+            extra = (
+                f"\n\nShowing {len(rendered)} of {total} entries." if int(total or 0) > len(rendered) else ""
+            )
             return f"Contents of `{path}` ({total} entries):\n\n" + "\n".join(rendered) + extra
 
         if tool_id == "read_file":
@@ -629,15 +627,19 @@ class NvidiaNimProvider(StreamingLLMProvider):
             partial = bool(payload.get("_partial_observation"))
             missing = "not visible in the truncated tool excerpt" if partial else "none detected"
             languages = payload.get("languages") if isinstance(payload.get("languages"), list) else []
-            language_text = ", ".join(
-                f"{item.get('language')} ({item.get('files')} files)"
-                for item in languages[:6]
-                if isinstance(item, dict)
-            ) or missing
+            language_text = (
+                ", ".join(
+                    f"{item.get('language')} ({item.get('files')} files)"
+                    for item in languages[:6]
+                    if isinstance(item, dict)
+                )
+                or missing
+            )
             manifests = payload.get("manifests") if isinstance(payload.get("manifests"), list) else []
-            manifest_text = ", ".join(
-                f"`{item.get('path')}`" for item in manifests[:10] if isinstance(item, dict)
-            ) or missing
+            manifest_text = (
+                ", ".join(f"`{item.get('path')}`" for item in manifests[:10] if isinstance(item, dict))
+                or missing
+            )
             frameworks = ", ".join(str(item) for item in payload.get("frameworks", [])[:10]) or (
                 missing if partial else "none confidently detected"
             )
@@ -645,12 +647,18 @@ class NvidiaNimProvider(StreamingLLMProvider):
             entrypoint_text = ", ".join(f"`{item}`" for item in entrypoints[:10]) or (
                 missing if partial else "none obvious"
             )
-            commands = payload.get("suggested_commands") if isinstance(payload.get("suggested_commands"), list) else []
+            commands = (
+                payload.get("suggested_commands")
+                if isinstance(payload.get("suggested_commands"), list)
+                else []
+            )
             command_text = "\n".join(f"- `{command}`" for command in commands[:8]) or (
                 f"- {missing}" if partial else "- No standard command detected"
             )
             recommended_checks = (
-                payload.get("recommended_checks") if isinstance(payload.get("recommended_checks"), list) else []
+                payload.get("recommended_checks")
+                if isinstance(payload.get("recommended_checks"), list)
+                else []
             )
             checks_text = ", ".join(f"`{item}`" for item in recommended_checks[:10]) or missing
             frontend = payload.get("frontend") if isinstance(payload.get("frontend"), dict) else {}
@@ -668,18 +676,14 @@ class NvidiaNimProvider(StreamingLLMProvider):
                 )
                 + ")"
                 if frontend.get("detected")
-                else missing
-                if partial and not frontend
-                else "not detected"
+                else missing if partial and not frontend else "not detected"
             )
             git = payload.get("git") if isinstance(payload.get("git"), dict) else {}
             git_text = (
                 f"branch `{git.get('branch') or 'detached/unknown'}`, "
                 f"{git.get('changed_files', 0)} changed file(s)"
                 if git.get("is_repo")
-                else missing
-                if partial and not git
-                else "not a Git repository at this path"
+                else missing if partial and not git else "not a Git repository at this path"
             )
             return (
                 f"I scanned `{payload.get('path', params.get('path', '.'))}` in {payload.get('duration_ms', '?')} ms.\n\n"
@@ -730,14 +734,18 @@ class NvidiaNimProvider(StreamingLLMProvider):
         if tool_id == "file_outline":
             symbols = payload.get("symbols") if isinstance(payload.get("symbols"), list) else []
             imports = payload.get("imports") if isinstance(payload.get("imports"), list) else []
-            symbol_text = "\n".join(
-                f"- `{item.get('qualified_name') or item.get('name')}` — {item.get('kind')} (line {item.get('line')})"
-                for item in symbols[:60]
-                if isinstance(item, dict)
-            ) or "- No symbols detected"
-            import_text = ", ".join(
-                f"`{item.get('name')}`" for item in imports[:30] if isinstance(item, dict)
-            ) or "none"
+            symbol_text = (
+                "\n".join(
+                    f"- `{item.get('qualified_name') or item.get('name')}` — {item.get('kind')} (line {item.get('line')})"
+                    for item in symbols[:60]
+                    if isinstance(item, dict)
+                )
+                or "- No symbols detected"
+            )
+            import_text = (
+                ", ".join(f"`{item.get('name')}`" for item in imports[:30] if isinstance(item, dict))
+                or "none"
+            )
             return (
                 f"Outline of `{payload.get('path', params.get('path'))}` "
                 f"({payload.get('language')}, {payload.get('lines', '?')} lines):\n\n"
@@ -749,11 +757,14 @@ class NvidiaNimProvider(StreamingLLMProvider):
             references = payload.get("references") if isinstance(payload.get("references"), list) else []
 
             def render(items: list[object]) -> str:
-                return "\n".join(
-                    f"- `{item.get('file')}:{item.get('line')}` — {self._clip_text(item.get('text'), 220)}"
-                    for item in items[:30]
-                    if isinstance(item, dict)
-                ) or "- None found"
+                return (
+                    "\n".join(
+                        f"- `{item.get('file')}:{item.get('line')}` — {self._clip_text(item.get('text'), 220)}"
+                        for item in items[:30]
+                        if isinstance(item, dict)
+                    )
+                    or "- None found"
+                )
 
             return (
                 f"Symbol `{payload.get('symbol', params.get('symbol'))}`:\n\n"
@@ -822,9 +833,7 @@ class NvidiaNimProvider(StreamingLLMProvider):
                 status = (
                     "passed"
                     if item.get("passed")
-                    else "not run (toolchain missing)"
-                    if item.get("tool_available") is False
-                    else "failed"
+                    else "not run (toolchain missing)" if item.get("tool_available") is False else "failed"
                 )
                 output = item.get("output") or "\n".join(
                     part for part in [str(item.get("stdout") or ""), str(item.get("stderr") or "")] if part
@@ -833,7 +842,11 @@ class NvidiaNimProvider(StreamingLLMProvider):
                     f"- **{item.get('name')}**: {status}"
                     + (f"\n  - {self._clip_text(output, 600)}" if output else "")
                 )
-            overall = "All project checks passed." if payload.get("passed") else "One or more project checks failed."
+            overall = (
+                "All project checks passed."
+                if payload.get("passed")
+                else "One or more project checks failed."
+            )
             return f"{overall}\n\n" + "\n".join(lines)
 
         if tool_id == "pytest_runner":
@@ -911,7 +924,9 @@ class NvidiaNimProvider(StreamingLLMProvider):
             target = payload.get("final_url") or payload.get("url") or params.get("url") or ""
             method = payload.get("method") or params.get("method") or "GET"
             if payload.get("error") and int(status or 0) == 0:
-                return f"The {method} request to `{target}` failed: {self._clip_text(payload.get('error'), 400)}"
+                return (
+                    f"The {method} request to `{target}` failed: {self._clip_text(payload.get('error'), 400)}"
+                )
             if "json" in payload:
                 body_text = json.dumps(payload.get("json"), indent=2, default=str)
                 language = "json"
@@ -948,7 +963,9 @@ class NvidiaNimProvider(StreamingLLMProvider):
 
         if tool_id == "dependency_audit":
             undeclared = payload.get("undeclared") if isinstance(payload.get("undeclared"), list) else []
-            unused = payload.get("unused_declared") if isinstance(payload.get("unused_declared"), list) else []
+            unused = (
+                payload.get("unused_declared") if isinstance(payload.get("unused_declared"), list) else []
+            )
             errors = payload.get("parse_errors") if isinstance(payload.get("parse_errors"), list) else []
             lines = [
                 f"I audited {payload.get('files_scanned', 0)} Python file(s): "
@@ -956,13 +973,21 @@ class NvidiaNimProvider(StreamingLLMProvider):
                 f"{len(payload.get('declared') or [])} declared."
             ]
             if undeclared:
-                lines.append("\n**Undeclared imports:** " + ", ".join(f"`{item}`" for item in undeclared[:30]))
+                lines.append(
+                    "\n**Undeclared imports:** " + ", ".join(f"`{item}`" for item in undeclared[:30])
+                )
             else:
                 lines.append("\nNo undeclared external imports were found.")
             if unused:
-                lines.append("**Declared but not imported in the scanned tree:** " + ", ".join(f"`{item}`" for item in unused[:30]))
+                lines.append(
+                    "**Declared but not imported in the scanned tree:** "
+                    + ", ".join(f"`{item}`" for item in unused[:30])
+                )
             if errors:
-                lines.append("\n**Parse/read issues:**\n" + "\n".join(f"- {self._clip_text(item, 260)}" for item in errors[:10]))
+                lines.append(
+                    "\n**Parse/read issues:**\n"
+                    + "\n".join(f"- {self._clip_text(item, 260)}" for item in errors[:10])
+                )
             return "\n".join(lines)
 
         if tool_id == "secret_scan":
@@ -1001,9 +1026,14 @@ class NvidiaNimProvider(StreamingLLMProvider):
             diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
             secrets = payload.get("secrets") if isinstance(payload.get("secrets"), dict) else {}
             git = payload.get("git") if isinstance(payload.get("git"), dict) else {}
-            dependencies = payload.get("dependencies") if isinstance(payload.get("dependencies"), dict) else {}
+            dependencies = (
+                payload.get("dependencies") if isinstance(payload.get("dependencies"), dict) else {}
+            )
             lines = [
-                str(payload.get("summary") or f"Release readiness: {payload.get('status', 'unknown')}; score {payload.get('score', '?')}/100.")
+                str(
+                    payload.get("summary")
+                    or f"Release readiness: {payload.get('status', 'unknown')}; score {payload.get('score', '?')}/100."
+                )
             ]
             if blockers:
                 lines.append("\n**Blockers:**")
@@ -1046,7 +1076,10 @@ class NvidiaNimProvider(StreamingLLMProvider):
             if evidence:
                 lines.append("\n**Evidence:** " + "; ".join(evidence) + ".")
             if actions:
-                lines.append("\n**Next actions:**\n" + "\n".join(f"- {self._clip_text(action, 300)}" for action in actions[:6]))
+                lines.append(
+                    "\n**Next actions:**\n"
+                    + "\n".join(f"- {self._clip_text(action, 300)}" for action in actions[:6])
+                )
             return "\n".join(lines)
 
         if tool_id == "changelog_draft":
@@ -1089,7 +1122,9 @@ class NvidiaNimProvider(StreamingLLMProvider):
                         lines.append(f"- {prefix}{label} (`{item.get('hash')}`)")
                     lines.append("")
                 if payload.get("_partial_observation"):
-                    lines.append("Note: this draft was reconstructed from the bounded tool observation; use the Tools panel for the full Markdown.")
+                    lines.append(
+                        "Note: this draft was reconstructed from the bounded tool observation; use the Tools panel for the full Markdown."
+                    )
                 return self._clip_text("\n".join(lines).strip(), 6500)
             return (
                 f"I drafted a changelog for `{payload.get('range', params.get('repo_path', '.'))}`, "
@@ -1107,12 +1142,16 @@ class NvidiaNimProvider(StreamingLLMProvider):
                     f"{self._clip_text(payload.get('error'), 300)}.{default_note}"
                 )
             result = payload.get("result")
-            rendered = json.dumps(result, indent=2, default=str) if isinstance(result, dict | list) else str(result)
+            rendered = (
+                json.dumps(result, indent=2, default=str) if isinstance(result, dict | list) else str(result)
+            )
             return f"`{key_path}` is:\n\n```json\n{self._clip_text(rendered, 3000)}\n```"
 
-        return "Tool result:\n\n```json\n" + self._clip_text(
-            json.dumps(payload, indent=2, default=str), 3000
-        ) + "\n```"
+        return (
+            "Tool result:\n\n```json\n"
+            + self._clip_text(json.dumps(payload, indent=2, default=str), 3000)
+            + "\n```"
+        )
 
     def _simulated_response(self, messages: list[dict[str, str]]) -> str:
         """Realistic fallback when no NVIDIA API key is configured or offline."""
@@ -1120,17 +1159,13 @@ class NvidiaNimProvider(StreamingLLMProvider):
         last_msg = human_messages[-1] if human_messages else self._last_human_message(messages)
         prior_messages = tuple(human_messages[:-1][-6:])
         lower = last_msg.lower()
-        in_react = any(
-            "FINAL ANSWER" in self._message_text(m.get("content")) for m in messages
-        )
+        in_react = any("FINAL ANSWER" in self._message_text(m.get("content")) for m in messages)
 
         repository = detect_repository_request(last_msg)
         if prior_messages:
             inherited = analyze_solution_request(last_msg, history=prior_messages)
             if inherited.repository is not None and (
-                repository is None
-                or inherited.context_used
-                or inherited.readiness == "ready_with_context"
+                repository is None or inherited.context_used or inherited.readiness == "ready_with_context"
             ):
                 if repository is not None or inherited.readiness == "ready_with_context":
                     repository = inherited.repository
@@ -1138,9 +1173,7 @@ class NvidiaNimProvider(StreamingLLMProvider):
         if in_react and repository is not None:
             observation = self._latest_tool_observation(messages, "create_repository")
             if observation:
-                return "FINAL ANSWER: " + self._repository_result_answer(
-                    observation, repository.name
-                )
+                return "FINAL ANSWER: " + self._repository_result_answer(observation, repository.name)
             if self._assistant_tool_call(messages, "create_repository") is None:
                 payload = {"tool_id": "create_repository", "params": repository.tool_params()}
                 return "TOOL_CALL: " + json.dumps(payload)
@@ -1190,9 +1223,10 @@ class NvidiaNimProvider(StreamingLLMProvider):
                 last_msg,
                 history=prior_messages,
             )
-            if deterministic_call is not None and self._assistant_tool_call(
-                messages, deterministic_call.tool_id
-            ) is None:
+            if (
+                deterministic_call is not None
+                and self._assistant_tool_call(messages, deterministic_call.tool_id) is None
+            ):
                 payload = {
                     "tool_id": deterministic_call.tool_id,
                     "params": deterministic_call.params(),
@@ -1243,8 +1277,7 @@ class NvidiaNimProvider(StreamingLLMProvider):
             re.IGNORECASE,
         )
         identity = any(
-            phrase in lower
-            for phrase in ("who are you", "what model", "which model", "your name")
+            phrase in lower for phrase in ("who are you", "what model", "which model", "your name")
         )
         if identity or (greeting and len(clean.split()) <= 8):
             return (

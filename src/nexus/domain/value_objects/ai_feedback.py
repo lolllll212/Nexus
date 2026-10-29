@@ -139,7 +139,9 @@ def summarize_feedback(records: Iterable[AIFeedback]) -> dict[str, Any]:
         "positive": positive,
         "negative": negative,
         "positive_rate": round(positive / total, 4) if total else 0.0,
-        "average_quality_score": round(sum(item.quality_score for item in items) / total, 4) if total else 0.0,
+        "average_quality_score": (
+            round(sum(item.quality_score for item in items) / total, 4) if total else 0.0
+        ),
         "average_stars": round(sum(starred) / len(starred), 4) if starred else None,
         "categories": dict(sorted(category_counts.items())),
         "by_model": by_model,

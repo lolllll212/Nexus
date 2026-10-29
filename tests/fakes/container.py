@@ -148,9 +148,7 @@ class FakeContainer:
             metrics=self.metrics,
             guardrail_policy=self.ai_guardrail_policy,
             quality_gate_enabled=self.ai_execution_config["quality_gate_enabled"],
-            native_tool_calling_enabled=self.ai_execution_config[
-                "native_tool_calling_enabled"
-            ],
+            native_tool_calling_enabled=self.ai_execution_config["native_tool_calling_enabled"],
             quality_max_repairs=self.ai_execution_config["quality_max_repairs"],
         )
         self.background_process_message = ProcessMessageUseCase(
@@ -166,9 +164,7 @@ class FakeContainer:
             metrics=self.metrics,
             guardrail_policy=self.ai_guardrail_policy,
             quality_gate_enabled=self.ai_execution_config["quality_gate_enabled"],
-            native_tool_calling_enabled=self.ai_execution_config[
-                "native_tool_calling_enabled"
-            ],
+            native_tool_calling_enabled=self.ai_execution_config["native_tool_calling_enabled"],
             quality_max_repairs=self.ai_execution_config["quality_max_repairs"],
         )
         self.entity_synthesis = EntitySynthesisUseCase(

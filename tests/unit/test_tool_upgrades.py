@@ -216,9 +216,7 @@ async def test_read_file_ranges_binary_guard_and_directory_caps(tmp_path: Path) 
     binary_file = tmp_path / "blob.bin"
     binary_file.write_bytes(b"abc\x00def")
 
-    ranged = await _read_file(
-        {"path": str(text_file), "start_line": 2, "end_line": 3, "max_chars": 100}
-    )
+    ranged = await _read_file({"path": str(text_file), "start_line": 2, "end_line": 3, "max_chars": 100})
     assert ranged["content"] == "two\nthree"
     assert ranged["line_range"] == [2, 3]
     assert ranged["total_lines"] == 4
@@ -228,9 +226,7 @@ async def test_read_file_ranges_binary_guard_and_directory_caps(tmp_path: Path) 
 
     (tmp_path / ".hidden").write_text("secret-free", encoding="utf-8")
     (tmp_path / "child").mkdir()
-    listed = await _list_directory(
-        {"path": str(tmp_path), "max_entries": 2, "include_hidden": False}
-    )
+    listed = await _list_directory({"path": str(tmp_path), "max_entries": 2, "include_hidden": False})
     assert listed["total_entries"] == 3
     assert listed["returned_entries"] == 2
     assert listed["truncated"] is True
@@ -338,9 +334,7 @@ async def test_semantic_search_prunes_and_reports_truthful_totals(tmp_path: Path
     )
 
     set_embedder(None)
-    result = await _code_search_semantic(
-        {"query": "CheckoutButton", "path": str(tmp_path), "k": 1}
-    )
+    result = await _code_search_semantic({"query": "CheckoutButton", "path": str(tmp_path), "k": 1})
     assert result["mode"] == "tfidf"
     assert result["files_scanned"] == 2
     assert result["total_matches"] >= 2
@@ -374,8 +368,7 @@ dev = ["pytest"]
 
 [dependency-groups]
 docs = ["sphinx"]
-""".strip()
-        + "\n",
+""".strip() + "\n",
         encoding="utf-8",
     )
 

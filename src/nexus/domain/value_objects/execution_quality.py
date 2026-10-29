@@ -154,8 +154,7 @@ _VERIFIED_CLAIM_RE = re.compile(
     re.I,
 )
 _EXTERNAL_CLAIM_RE = re.compile(
-    r"\b(?:I(?:'ve| have)?\s+)?(?:sent|emailed|deployed|published|pushed|merged|"
-    r"booked|paid|submitted)\b",
+    r"\b(?:I(?:'ve| have)?\s+)?(?:sent|emailed|deployed|published|pushed|merged|" r"booked|paid|submitted)\b",
     re.I,
 )
 _BLOCKER_RE = re.compile(
@@ -257,13 +256,15 @@ def _detect_formats(
         add("one_sentence")
     if "code block" in text or "fenced code" in text:
         add("code")
-    elif brief.operation_level == "answer_only" and re.search(
-        r"\b(?:write|create|implement|code|function|script|program|snippet|markup)\b", text
-    ) and (
-        bool(coding_profile and (coding_profile.languages or coding_profile.is_frontend))
-        or re.search(
-            r"\b(?:python|javascript|typescript|java|c\+\+|rust|php|ruby|html5?|xml|css|go|sql|bash|shell|function|script|program|code)\b",
-            text,
+    elif (
+        brief.operation_level == "answer_only"
+        and re.search(r"\b(?:write|create|implement|code|function|script|program|snippet|markup)\b", text)
+        and (
+            bool(coding_profile and (coding_profile.languages or coding_profile.is_frontend))
+            or re.search(
+                r"\b(?:python|javascript|typescript|java|c\+\+|rust|php|ruby|html5?|xml|css|go|sql|bash|shell|function|script|program|code)\b",
+                text,
+            )
         )
     ):
         # A request to *produce code in chat* should return a reusable fenced
@@ -360,9 +361,7 @@ def build_execution_profile(
         operation_level=solution.operation_level,
         repository_template=solution.repository.template if solution.repository else None,
     )
-    coding_mode = bool(
-        normalized_mode == "coding" or normalized_focus != "auto" or coding_profile.is_coding
-    )
+    coding_mode = bool(normalized_mode == "coding" or normalized_focus != "auto" or coding_profile.is_coding)
 
     reasons: list[str] = []
     complexity = 0.12
@@ -892,10 +891,7 @@ def _format_constraint_satisfied(
     if value_numbers:
         answer_numbers = _numbers_in(candidate, include_words=True)
         if not all(
-            any(
-                abs(expected - actual) <= max(0.01, abs(expected) * 0.001)
-                for actual in answer_numbers
-            )
+            any(abs(expected - actual) <= max(0.01, abs(expected) * 0.001) for actual in answer_numbers)
             for expected in value_numbers
         ):
             return False
@@ -923,8 +919,7 @@ def _format_constraint_satisfied(
         "one_sentence": r"\b(?:one|single)[-\s]+sentence\b",
     }
     return any(
-        required_format in satisfied_formats
-        and re.search(pattern, normalized)
+        required_format in satisfied_formats and re.search(pattern, normalized)
         for required_format, pattern in format_terms.items()
     )
 
@@ -1252,9 +1247,7 @@ def assess_response_quality(
     elif tools:
         passed("tool_outcomes_considered")
 
-    if _EXTERNAL_CLAIM_RE.search(candidate) and not (
-        tool_set & {"http_request", "web_fetch", "web_search"}
-    ):
+    if _EXTERNAL_CLAIM_RE.search(candidate) and not (tool_set & {"http_request", "web_fetch", "web_search"}):
         # Sending/deploying/publishing is not proven by drafting text in chat.
         if re.search(r"\b(?:sent|emailed|deployed|published|pushed|merged|booked|paid|submitted)\b", lower):
             issue(
@@ -1369,8 +1362,7 @@ def assess_response_quality(
         passed("task_relevance")
 
     penalty = sum(
-        35 if item.severity == "critical" else 16 if item.severity == "major" else 6
-        for item in issues
+        35 if item.severity == "critical" else 16 if item.severity == "major" else 6 for item in issues
     )
     score = max(0, min(100, 100 - penalty))
     has_blocking = any(item.severity in {"critical", "major"} for item in issues)
@@ -1402,11 +1394,7 @@ def build_quality_repair_prompt(
     for item in report.blocking_issues[:8]:
         lines.append(f"- {item.code}: {item.repair_instruction}")
     if profile.expected_tools:
-        lines.append(
-            "Relevant tools for this task include: "
-            + ", ".join(profile.expected_tools[:10])
-            + "."
-        )
+        lines.append("Relevant tools for this task include: " + ", ".join(profile.expected_tools[:10]) + ".")
     lines.append(
         "Before the next FINAL ANSWER, silently re-audit every workstream, path, constraint, requested format, and success claim against observations."
     )
