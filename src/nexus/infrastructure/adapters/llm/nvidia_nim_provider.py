@@ -25,6 +25,7 @@ from nexus.domain.value_objects.solution_brief import (
     build_practical_fallback,
     detect_read_only_tool_call,
     detect_repository_request,
+    detect_write_tool_call,
 )
 
 logger = logging.getLogger("nexus.nim")
@@ -415,6 +416,54 @@ class NvidiaNimProvider(StreamingLLMProvider):
             f"{name}.git\ngit push -u origin main\n```\n\n"
             "Tell me the first feature you want, and I can help implement it inside this new repository."
         )
+
+    @staticmethod
+    def _write_files_result_answer(
+        tool_id: str,
+        observation: str,
+        user_message: str,
+        history: Sequence[str] = (),
+    ) -> str:
+        """Render a human-readable answer from a write_files tool observation."""
+        payload = NvidiaNimProvider._parse_observation_payload(observation)
+        if not isinstance(payload, dict):
+            return f"`{tool_id}` returned:\n\n{str(payload)[:3000]}"
+
+        written = payload.get("written") if isinstance(payload.get("written"), list) else []
+        files_written = payload.get("files_written", len(written))
+        error = payload.get("error")
+        dry_run = payload.get("dry_run", False)
+
+        if error:
+            return (
+                f"I tried to write files, but it could not complete: {error}. "
+                "No files were changed. Check the path and try again."
+            )
+
+        if dry_run:
+            lines = [f"Dry run — would write {files_written} file(s):\n"]
+            for item in written[:10]:
+                if isinstance(item, dict):
+                    path = item.get("path", "?")
+                    bytes_ = item.get("bytes", 0)
+                    existed = item.get("existed", False)
+                    lines.append(f"- `{path}` ({bytes_} bytes, {'exists' if existed else 'new'})")
+            if len(written) > 10:
+                lines.append(f"\n…and {len(written) - 10} more file(s).")
+            lines.append("\nThis was a preview only — no files were changed. " "Confirm to apply the write.")
+            return "\n".join(lines)
+
+        lines = [f"Wrote {files_written} file(s):\n"]
+        for item in written[:10]:
+            if isinstance(item, dict):
+                path = item.get("path", "?")
+                bytes_ = item.get("bytes", 0)
+                existed = item.get("existed", False)
+                lines.append(f"- `{path}` ({bytes_} bytes, {'updated' if existed else 'created'})")
+        if len(written) > 10:
+            lines.append(f"\n…and {len(written) - 10} more file(s).")
+        lines.append("\nAll changes are on disk. You can inspect, edit, or run them as needed.")
+        return "\n".join(lines)
 
     @staticmethod
     def _csv_summary(content: str) -> str:
@@ -1177,6 +1226,20 @@ class NvidiaNimProvider(StreamingLLMProvider):
             if self._assistant_tool_call(messages, "create_repository") is None:
                 payload = {"tool_id": "create_repository", "params": repository.tool_params()}
                 return "TOOL_CALL: " + json.dumps(payload)
+
+        # Deterministic write tool execution for clear file-write requests
+        # when no live LLM is available. The tool executor still enforces
+        # approvals, so unsafe targets are rejected at execution time.
+        write_call = detect_write_tool_call(last_msg, history=prior_messages)
+        if write_call is not None and in_react:
+            tool_id = write_call.tool_id
+            observation = self._latest_tool_observation(messages, tool_id)
+            if observation:
+                return "FINAL ANSWER: " + self._write_files_result_answer(
+                    tool_id, observation, last_msg, history=prior_messages
+                )
+            if self._assistant_tool_call(messages, tool_id) is None:
+                return "TOOL_CALL: " + json.dumps({"tool_id": tool_id, "params": write_call.params()})
 
         if in_react:
             latest = self._latest_any_tool_observation(messages)

@@ -817,10 +817,18 @@ class Container:
     def _build_autonomy_policy(self) -> AutonomyPolicy:
         from nexus.infrastructure.adapters.autonomy.policy import DefaultAutonomyPolicy
 
+        allowlist = list(self.config.autonomy_allowlist)
+        # Local/dev mode (no NVIDIA API key): auto-approve safe file writes so
+        # the deterministic simulation can actually execute write tools instead
+        # of returning "conscious engine unavailable". Production deployments
+        # with a live NVIDIA key still require explicit approval via the API.
+        if not self.config.nvidia_api_key:
+            allowlist.extend(["tool:write_files", "tool:write_file"])
+
         policy = DefaultAutonomyPolicy(
             rate_limiter=self.rate_limiter,
             hourly_budget=self.config.autonomy_hourly_budget,
-            allowlist=self.config.autonomy_allowlist,
+            allowlist=allowlist,
         )
         if self.config.infra_backend != "memory":
             from nexus.infrastructure.adapters.persistence.redis_autonomy_policy import RedisAutonomyPolicy
