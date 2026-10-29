@@ -792,6 +792,18 @@ class ProcessMessageUseCase:
             else 0
         )
         total_tokens = self._estimate_tokens(context)
+        # Track consecutive empty LLM responses. When the LLM provider is
+        # unreachable (no server, no API key, all routes dead) it returns ""
+        # instead of raising LLMUnavailableError. We must not nudge forever:
+        # after MAX_CONSECUTIVE_EMPTY_LLM blank turns, degrade gracefully.
+        consecutive_empty_llm = 0
+        MAX_CONSECUTIVE_EMPTY_LLM = 3
+        # Track iterations where the LLM returned a final answer but no tool
+        # call was made and quality still failed. In degraded mode (no live
+        # LLM), the simulation can't use tools, so quality gates keep failing
+        # and the loop would otherwise run to its iteration cap.
+        non_progressive_iters = 0
+        MAX_NON_PROGRESSIVE_ITERS = 3
 
         # Greeting / casual-chat gate: a hello needs conversation, not 37 tool
         # calls. Short pleasantries with no question and no tool verbs skip the
@@ -836,6 +848,11 @@ class ProcessMessageUseCase:
             # with the final-answer marker gets it stripped here too.
             if "FINAL ANSWER:" in casual_reasoning:
                 casual_reasoning = casual_reasoning.split("FINAL ANSWER:", 1)[-1].strip()
+            if not casual_reasoning.strip():
+                # Local models (NIM simulation without an API key, offline LLMs)
+                # can return an empty string for casual greetings. Never surface
+                # a blank assistant bubble — fall back to a warm default.
+                casual_reasoning = "Hello! How can I help you today?"
             casual_display_reasoning = self._guardrails.evaluate_output(casual_reasoning).text
             thoughts.append(Thought(content=casual_display_reasoning, thought_type=ThoughtType.REASONING))
             if on_event is not None:
@@ -915,6 +932,21 @@ class ProcessMessageUseCase:
                         )
                     )
                 reasoning = str(reasoning or "")
+                if not reasoning.strip():
+                    consecutive_empty_llm += 1
+                    if consecutive_empty_llm >= MAX_CONSECUTIVE_EMPTY_LLM:
+                        fallback = await self._build_unavailable_fallback(context, active_tools)
+                        return fallback, self._assess_candidate(
+                            profile,
+                            fallback,
+                            tools_used,
+                            observations_for_quality,
+                            context_pack,
+                            repair_attempts_used=repair_attempts_used,
+                            exhausted=True,
+                        )
+                else:
+                    consecutive_empty_llm = 0
             except LLMUnavailableError:
                 fallback = await self._build_unavailable_fallback(context, active_tools)
                 return fallback, self._assess_candidate(
@@ -976,6 +1008,25 @@ class ProcessMessageUseCase:
                             repair_attempts_used,
                             exhausted=not report.passed,
                         )
+
+                    # No tool was used in this turn and quality still failed —
+                    # in degraded mode the LLM can't execute tools, so the
+                    # loop would otherwise run to its iteration cap. Degrade
+                    # gracefully instead. Check before consuming another
+                    # repair attempt so degraded-mode replies return quickly.
+                    if not tools_used:
+                        non_progressive_iters += 1
+                        if non_progressive_iters >= MAX_NON_PROGRESSIVE_ITERS:
+                            fallback = await self._build_unavailable_fallback(context, active_tools)
+                            return fallback, self._assess_candidate(
+                                profile,
+                                fallback,
+                                tools_used,
+                                observations_for_quality,
+                                context_pack,
+                                repair_attempts_used=repair_attempts_used,
+                                exhausted=True,
+                            )
 
                     repair_attempts_used += 1
                     if on_event is not None:
@@ -1058,6 +1109,7 @@ class ProcessMessageUseCase:
                 continue
 
             tools_used.append(tool.name)
+            non_progressive_iters = 0
             if on_event is not None:
                 await on_event({"type": "tool_call", "tool_id": tool.id, "params": params})
             try:
