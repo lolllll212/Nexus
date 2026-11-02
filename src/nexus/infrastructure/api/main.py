@@ -40,15 +40,19 @@ from nexus.infrastructure.api.routes import (
     chat,
     coding,
     coding_assistant,
+    costs,
     goals,
     graph,
     history,
     integrations,
+    llm,
     mcp,
     memory,
     models,
     multimodal,
     nim,
+    prompts,
+    rea,
     research,
     swarm,
     system,
@@ -162,6 +166,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     app.include_router(analyze.router)
     app.include_router(nim.router)
     app.include_router(integrations.router)
+    app.include_router(llm.router)
     app.include_router(research.router)
     app.include_router(workflows.router)
     app.include_router(audio.router)
@@ -170,6 +175,9 @@ def create_app(config: Config | None = None) -> FastAPI:
     app.include_router(multimodal.router)
     app.include_router(mcp.router)
     app.include_router(workspace.router)
+    app.include_router(rea.router)
+    app.include_router(costs.router)
+    app.include_router(prompts.router)
 
     @app.api_route("/healthz", methods=["GET", "HEAD"], tags=["meta"], include_in_schema=False)
     async def healthz() -> dict:

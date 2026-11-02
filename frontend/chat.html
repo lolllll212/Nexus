@@ -64,6 +64,7 @@
   .hud-link { color: #628793; text-decoration: none; font-size: 9.5px; letter-spacing: .2em;
     padding: 8px 11px; border-radius: 9px; transition: all .2s; }
   .hud-link:hover { color: var(--cyan); background: rgba(0,240,255,.06); }
+  .hud-link.on { color: var(--cyan); background: rgba(0,240,255,.12); border: 1px solid rgba(0,240,255,.3); }
 
   /* NIM key row (shown only when a NIM model is picked without a key) */
   #key-row {
@@ -211,9 +212,173 @@
     outline: 2px solid var(--cyan); outline-offset: 2px;
   }
 
+  /* Accessibility: visually hidden but accessible to screen readers */
+  .visually-hidden {
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px !important;
+    padding: 0 !important;
+    margin: -1px !important;
+    overflow: hidden !important;
+    clip: rect(0, 0, 0, 0) !important;
+    white-space: nowrap !important;
+    border: 0 !important;
+  }
+
   @media (max-width: 640px) {
     header { padding: 14px 16px; } #stream { padding: 20px 14px 8px; }
     .bubble { max-width: 92%; } #composer { padding: 10px 14px 16px; }
+  }
+
+  /* ── Sub-task / Tool Call Visualization (Claude-style) ── */
+  .subtask-block {
+    margin: 8px 0; padding: 10px 12px;
+    background: rgba(0, 240, 255, 0.03); border: 1px solid rgba(0, 240, 255, 0.1);
+    border-radius: 8px; font-size: 11px; line-height: 1.6;
+    animation: slideIn .25s ease both;
+  }
+  @keyframes slideIn { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: none; } }
+  .subtask-header {
+    display: flex; align-items: center; gap: 8px; margin-bottom: 6px;
+    font-size: 10px; letter-spacing: .15em; text-transform: uppercase;
+    color: rgba(125, 255, 217, 0.7);
+  }
+  .subtask-header .dot { width: 6px; height: 6px; border-radius: 50%;
+    background: var(--mint); box-shadow: 0 0 8px var(--mint); animation: pulse 1.6s infinite; }
+  .subtask-header .dur { color: #54707c; letter-spacing: .1em; margin-left: auto; }
+  .subtask-body {
+    font-family: 'JetBrains Mono', monospace; font-size: 10.5px; line-height: 1.7;
+    color: #cfe9e4; white-space: pre-wrap; word-break: break-word;
+    padding-left: 20px; border-left: 2px solid rgba(0, 240, 255, 0.15);
+  }
+  .subtask-tool {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 2px 8px; margin: 2px 0;
+    background: rgba(0, 240, 255, 0.06); border: 1px solid rgba(0, 240, 255, 0.15);
+    border-radius: 6px; font-size: 10px;
+  }
+  .subtask-tool .icon { width: 14px; height: 14px; flex-shrink: 0; }
+  .subtask-tool .name { color: var(--cyan); font-weight: 500; }
+  .subtask-tool .params { color: #7a95a1; font-size: 9.5px; max-width: 400px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .subtask-tool .duration { color: var(--amber); font-size: 9px; margin-left: auto; }
+  .subtask-tool.read { border-color: rgba(0, 240, 255, 0.3); }
+  .subtask-tool.write { border-color: rgba(250, 204, 21, 0.3); }
+  .subtask-tool.edit { border-color: rgba(138, 43, 226, 0.3); }
+  .subtask-tool.shell { border-color: rgba(255, 107, 107, 0.3); }
+  .subtask-tool.search { border-color: rgba(125, 255, 217, 0.3); }
+
+  .tool-result {
+    margin-top: 8px; padding: 8px 10px;
+    background: rgba(0, 0, 0, 0.2); border: 1px solid rgba(125, 255, 217, 0.1);
+    border-radius: 6px; font-size: 10px; line-height: 1.6;
+    color: #9fd8cc; max-height: 200px; overflow-y: auto;
+  }
+  .tool-result.error { border-color: rgba(255, 77, 77, 0.3); color: #ff9a9a; }
+
+  .exploration-badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; margin: 4px 0;
+    background: rgba(125, 255, 217, 0.08); border: 1px solid rgba(125, 255, 217, 0.2);
+    border-radius: 999px; font-size: 10px; letter-spacing: .1em;
+    color: var(--mint); animation: fadeIn .3s ease;
+  }
+  .exploration-badge .count { background: var(--mint); color: #020408; padding: 1px 6px; border-radius: 999px; font-weight: 600; }
+
+  /* Streaming status indicator */
+  .stream-status {
+    position: fixed; right: 24px; bottom: 100px; z-index: 5;
+    padding: 8px 14px; border-radius: 999px;
+    background: rgba(8, 18, 28, 0.9); border: 1px solid var(--line);
+    backdrop-filter: blur(10px); font-size: 10px; letter-spacing: .1em;
+    color: var(--mint); display: none; align-items: center; gap: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  }
+  .stream-status.active { display: flex; }
+  .stream-status .spinner { width: 12px; height: 12px; border: 2px solid transparent; border-top-color: var(--mint); border-radius: 50%; animation: spin 0.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ── Question Modal (Nexus asks user) ── */
+  .question-modal {
+    position: fixed; inset: 0; z-index: 100; display: none;
+    align-items: center; justify-content: center;
+    background: rgba(2, 4, 8, 0.92); backdrop-filter: blur(8px);
+  }
+  .question-modal.active { display: flex; }
+  .question-card {
+    width: 90%; max-width: 640px; background: var(--glass);
+    border: 1px solid var(--line); border-radius: 16px;
+    padding: 24px; box-shadow: 0 24px 48px rgba(0,0,0,.6);
+    animation: slideUp .3s ease both;
+  }
+  @keyframes slideUp { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
+  .question-header {
+    display: flex; align-items: center; gap: 10px; margin-bottom: 16px;
+    font-size: 10px; letter-spacing: .15em; text-transform: uppercase;
+    color: rgba(125, 255, 217, 0.7);
+  }
+  .question-header .dot { width: 8px; height: 8px; border-radius: 50%;
+    background: var(--amber); box-shadow: 0 0 12px var(--amber); animation: pulse 1.6s infinite; }
+  .question-text {
+    font-size: 14px; line-height: 1.7; color: #eafff8; margin-bottom: 20px;
+    white-space: pre-wrap;
+  }
+  .question-options {
+    display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px;
+  }
+  .question-option {
+    flex: 1; min-width: 140px; padding: 12px 16px;
+    background: rgba(8,18,28,.6); border: 1px solid var(--line);
+    border-radius: 10px; color: #eafff8;
+    font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: .05em;
+    cursor: pointer; transition: all .2s;
+  }
+  .question-option:hover { border-color: var(--cyan); background: rgba(0,240,255,.08); transform: translateY(-1px); }
+  .question-option.primary { border-color: var(--cyan); background: rgba(0,240,255,.12); }
+  .question-option.danger { border-color: rgba(255,77,77,.3); background: rgba(255,77,77,.08); }
+  .question-freeform {
+    display: flex; gap: 10px; margin-top: 12px;
+  }
+  .question-freeform input {
+    flex: 1; background: rgba(0,0,0,.4); border: 1px solid var(--line);
+    border-radius: 10px; padding: 12px 16px; color: #eafff8;
+    font-family: 'JetBrains Mono', monospace; font-size: 12px; outline: none;
+  }
+  .question-freeform input:focus { border-color: var(--cyan); box-shadow: 0 0 16px rgba(0,240,255,.15); }
+  .question-freeform button {
+    padding: 12px 24px; background: linear-gradient(90deg, var(--cyan), var(--mint));
+    color: #001318; border: none; border-radius: 10px;
+    font-family: 'Chakra Petch', sans-serif; font-weight: 700; font-size: 11px; letter-spacing: .15em;
+    cursor: pointer; transition: all .2s;
+  }
+  .question-freeform button:hover { filter: brightness(1.1); }
+  .question-dismiss {
+    text-align: right; margin-top: 12px;
+  }
+  .question-dismiss button {
+    padding: 8px 16px; background: transparent; border: 1px solid rgba(125,255,217,.2);
+    color: #7a95a1; border-radius: 8px; font-size: 10px; letter-spacing: .1em;
+    cursor: pointer; transition: all .2s;
+  }
+  .question-dismiss button:hover { color: var(--mint); border-color: var(--mint); }
+
+  #stop { color: #ff9a9a; border-color: rgba(255,107,107,.45); font-size: 11px; }
+  #stop:hover { color: #ffd1d1; border-color: rgba(255,107,107,.75); }
+  #stop[hidden], #jump-latest[hidden] { display: none; }
+  #jump-latest {
+    position: absolute; right: 24px; bottom: 154px; z-index: 6; cursor: pointer;
+    padding: 8px 12px; border-radius: 999px; border: 1px solid rgba(0,240,255,.45);
+    background: rgba(4,18,24,.92); color: #d9fbff; font-family: 'JetBrains Mono', monospace;
+    font-size: 9.5px; letter-spacing: .14em; box-shadow: 0 10px 28px rgba(0,0,0,.45);
+  }
+  button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible {
+    outline: 2px solid var(--cyan); outline-offset: 2px;
+  }
+
+  @media (max-width: 640px) {
+    header { padding: 14px 16px; } #stream { padding: 20px 14px 8px; }
+    .bubble { max-width: 92%; } #composer { padding: 10px 14px 16px; }
+    .question-card { width: 95%; padding: 20px; }
+    .question-option { min-width: 0; flex: 1 1 100%; }
   }
 </style>
 </head>
@@ -222,6 +387,7 @@
 <div id="vignette"></div>
 
 <div class="shell">
+  <main id="main-content" role="main">
   <header>
     <div class="wordmark">NEXUS<small>COGNITIVE OS</small></div>
     <div class="hud-right">
@@ -229,6 +395,7 @@
         <span class="status-dot" id="status-dot"></span>
         <select id="model-pick"></select>
       </label>
+      <button id="think-toggle" class="hud-link" title="Extended thinking — step-by-step reasoning before acting" aria-pressed="false">THINKING: OFF</button>
       <a class="hud-link" href="/workspace">WORKSPACE</a>
       <a class="hud-link" href="/workspace#spaces">SPACES</a>
       <a class="hud-link" href="/">GRAPH</a>
@@ -237,7 +404,7 @@
   </header>
 
   <div id="key-row" hidden>
-    <span>NVIDIA NIM API KEY</span>
+    <label for="nim-key">NVIDIA NIM API KEY</label>
     <input type="password" id="nim-key" placeholder="nvapi-..." autocomplete="off" spellcheck="false" />
     <button id="key-save">SAVE</button>
     <button id="key-cancel" class="ghost">CANCEL</button>
@@ -270,6 +437,31 @@
       <button id="send" type="button">SEND</button>
     </div>
     <div class="hint">ENTER to send &nbsp;·&nbsp; SHIFT+ENTER newline &nbsp;·&nbsp; STOP halts the browser request &nbsp;·&nbsp; <b id="latency">cortex ready</b></div>
+  </div>
+  </main>
+</div>
+
+<div class="stream-status" id="stream-status" aria-live="polite">
+  <div class="spinner"></div>
+  <span id="stream-status-text">Connecting to cortex...</span>
+</div>
+
+<!-- Question Modal - Nexus asks user -->
+<div class="question-modal" id="question-modal" role="dialog" aria-modal="true" aria-labelledby="question-title">
+  <div class="question-card">
+    <div class="question-header">
+      <span class="dot"></span>
+      <span id="question-title">NEXUS needs your input</span>
+    </div>
+    <div class="question-text" id="question-text"></div>
+    <div class="question-options" id="question-options"></div>
+    <div class="question-freeform" id="question-freeform" hidden>
+      <input type="text" id="question-input" placeholder="Type your response..." autocomplete="off" />
+      <button type="button" id="question-submit">Submit</button>
+    </div>
+    <div class="question-dismiss">
+      <button type="button" id="question-cancel">Cancel</button>
+    </div>
   </div>
 </div>
 
@@ -315,10 +507,29 @@ const dot = document.getElementById('status-dot'),
       keyRow = document.getElementById('key-row'),
       nimKey = document.getElementById('nim-key');
 let activeModel = { provider: 'local', model: '' };
+let extendedThinking = false;
+
+const thinkToggle = document.getElementById('think-toggle');
+thinkToggle.addEventListener('click', () => {
+  extendedThinking = !extendedThinking;
+  thinkToggle.classList.toggle('on', extendedThinking);
+  thinkToggle.textContent = 'THINKING: ' + (extendedThinking ? 'ON' : 'OFF');
+  thinkToggle.setAttribute('aria-pressed', extendedThinking);
+});
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, ch => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[ch]));
+}
+
+// Auth helper — all API calls need the bearer token so the backend's
+// require_identity dependency accepts them.
+const NEXUS_API_KEY = 'sk-local-dev';
+function authHeaders(extra) {
+  return Object.assign({
+    'Content-Type': 'application/json',
+    'Authorization': 'Bearer ' + NEXUS_API_KEY,
+  }, extra || {});
 }
 
 function setActiveLabel(reachable) {
@@ -329,7 +540,7 @@ function setActiveLabel(reachable) {
 
 async function loadModels() {
   try {
-    const d = await fetch('/api/llm/models').then(r => r.json());
+    const d = await fetch('/api/llm/models', { headers: authHeaders() }).then(r => r.json());
     activeModel = d.active || activeModel;
     const locals = (d.local && d.local.models) || [];
     const nim = (d.nim && d.nim.models) || [];
@@ -353,7 +564,7 @@ async function switchModel(provider, model) {
   const prev = pick.value;
   try {
     const d = await fetch('/api/llm/model', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: authHeaders(),
       body: JSON.stringify({ provider: provider, model: model })
     }).then(r => r.json());
     if (d.needs_key) {
@@ -383,7 +594,7 @@ document.getElementById('key-save').addEventListener('click', async () => {
   const parts = (pick.value || 'nim|').split('|');
   try {
     const d = await fetch('/api/llm/model', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: authHeaders(),
       body: JSON.stringify({ provider: 'nim', model: parts[1] || '', api_key: key })
     }).then(r => r.json());
     if (d.ok) {
@@ -528,34 +739,336 @@ async function ask(text) {
   const t0 = performance.now();
   const trow = typing();
   document.querySelector('.bar').classList.add('processing');
+  
+  // Show streaming status
+  const streamStatus = document.getElementById('stream-status');
+  const streamStatusText = document.getElementById('stream-status-text');
+  streamStatus.classList.add('active');
+  streamStatusText.textContent = 'Connecting to cortex...';
+  
+  let answerBuffer = '';
+  let thoughtBuffer = '';
+  let currentThoughtRow = null;
+  let subtaskCount = 0;
+  let toolCount = 0;
+  let lastEventTime = performance.now();
+  
   try {
-    const r = await fetch('/chat', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text }),
+    const r = await fetch('/v1/chat/stream', {
+      method: 'POST', headers: authHeaders(),
+      body: JSON.stringify({ message: text, mode: 'coding', stream: true, effort: 'balanced', extended_thinking: extendedThinking, deep_research: false, artifacts: true }),
       signal: activeController.signal
     });
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    const d = await r.json();
-    d.reasoningMs = ((performance.now() - t0) / 1000).toFixed(1) + 's';
+    
+    streamStatusText.textContent = 'Receiving stream...';
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    
+    const processEvent = (eventType, data) => {
+      lastEventTime = performance.now();
+      streamStatusText.textContent = eventType === 'thought' ? 'Reasoning...' : 
+                                    eventType === 'tool_call' ? 'Using tool: ' + data.tool_id :
+                                    eventType === 'observation' ? 'Tool completed' :
+                                    eventType === 'answer' ? 'Finalizing...' : 'Processing...';
+      
+      if (eventType === 'start') {
+        console.log('Stream started:', data.model);
+      } else if (eventType === 'thought') {
+        const content = data.content || '';
+        if (content.trim()) {
+          // Accumulate thought buffer for fallback answer display
+          thoughtBuffer += (thoughtBuffer ? '\n' : '') + content;
+          // If the thought carries a FINAL ANSWER, treat it as the answer
+          const faMatch = content.match(/FINAL ANSWER:\s*([\s\S]*)/i);
+          if (faMatch) {
+            answerBuffer = faMatch[1].trim();
+          }
+          // Show thinking in real-time (only non-final-answer thoughts)
+          if (!faMatch) {
+            if (!currentThoughtRow) {
+              currentThoughtRow = document.createElement('div');
+              currentThoughtRow.className = 'row bot';
+              currentThoughtRow.innerHTML = '<div class="bubble"><div class="meta"><span>NEXUS · J.A.R.V.I.S.</span><span>thinking</span></div>' +
+                '<div class="subtask-block"><div class="subtask-header"><span class="dot"></span><span>Thinking</span><span class="dur"></span></div>' +
+                '<div class="subtask-body"></div></div></div>';
+              box.appendChild(currentThoughtRow);
+              scrollDown();
+            }
+            const body = currentThoughtRow.querySelector('.subtask-body');
+            if (body) body.textContent = content;
+            const dur = currentThoughtRow.querySelector('.dur');
+            if (dur) dur.textContent = ((performance.now() - t0) / 1000).toFixed(1) + 's';
+            scrollDown();
+          }
+        }
+      } else if (eventType === 'quality_repair') {
+        // Quality repair in progress - brief status, no UI change needed
+        streamStatusText.textContent = 'Repairing answer...';
+      } else if (eventType === 'tool_call') {
+        // Remove thinking row if exists
+        if (currentThoughtRow) { currentThoughtRow.remove(); currentThoughtRow = null; }
+        
+        toolCount++;
+        const toolId = data.tool_id || 'unknown';
+        const params = data.params || {};
+        const paramStr = JSON.stringify(params).slice(0, 200);
+        
+        // Determine tool type for styling
+        let toolClass = '';
+        if (toolId.includes('read') || toolId === 'grep' || toolId === 'find_files' || toolId === 'list_directory') toolClass = 'read';
+        else if (toolId.includes('write') || toolId.includes('edit') || toolId === 'create_file') toolClass = 'write';
+        else if (toolId.includes('shell') || toolId === 'run_shell') toolClass = 'shell';
+        else if (toolId.includes('search')) toolClass = 'search';
+        else toolClass = 'edit';
+        
+        // Create tool call card
+        const toolRow = document.createElement('div');
+        toolRow.className = 'row bot';
+        const toolIcon = getToolIcon(toolId);
+        const startTime = performance.now();
+        toolRow.innerHTML = '<div class="bubble"><div class="meta"><span>NEXUS · J.A.R.V.I.S.</span><span>tool</span></div>' +
+          '<div class="subtask-block"><div class="subtask-header"><span class="dot"></span><span>Tool Call</span><span class="dur"></span></div>' +
+          '<div class="subtask-body">' +
+          '  <div class="subtask-tool ' + toolClass + '">' +
+          '    <span class="icon">' + toolIcon + '</span>' +
+          '    <span class="name">' + escapeHtml(toolId) + '</span>' +
+          '    <span class="params">' + escapeHtml(paramStr) + '</span>' +
+          '    <span class="duration">0.0s</span>' +
+          '  </div>' +
+          '  <div class="tool-result"></div>' +
+          '</div></div></div>';
+        box.appendChild(toolRow);
+        scrollDown();
+        
+        // Store start time on element for duration updates
+        toolRow.dataset.toolStart = startTime;
+        toolRow.dataset.toolId = toolId;
+      } else if (eventType === 'observation') {
+        // Find the most recent tool call row and update it
+        const toolRows = box.querySelectorAll('.row.bot .subtask-tool');
+        if (toolRows.length > 0) {
+          const lastTool = toolRows[toolRows.length - 1];
+          const toolRow = lastTool.closest('.row');
+          const startTime = parseFloat(toolRow.dataset.toolStart) || performance.now();
+          const duration = ((performance.now() - startTime) / 1000).toFixed(1);
+          
+          // Update duration
+          const durEl = toolRow.querySelector('.duration');
+          if (durEl) durEl.textContent = duration + 's';
+          
+          // Show result
+          const resultEl = toolRow.querySelector('.tool-result');
+          const content = data.content || '';
+          if (resultEl) {
+            resultEl.textContent = content.slice(0, 2000);
+            resultEl.classList.toggle('error', data.error || false);
+          }
+        }
+      } else if (eventType === 'artifact') {
+        // Interactive artifact panel (code, test results, diagnostics)
+        const art = data.artifact || {};
+        const artRow = document.createElement('div');
+        artRow.className = 'row bot';
+        artRow.innerHTML = '<div class="bubble"><div class="meta"><span>NEXUS · Artifact</span><span>' + escapeHtml(art.kind || 'text') + '</span></div>' +
+          '<div class="thinking-block"><div class="thinking-head" onclick="this.parentElement.classList.toggle(\'open\')">' +
+          '<span class="dot"></span><span>' + escapeHtml(art.title || 'Artifact') + '</span><span class="dur"></span></div>' +
+          '<div class="thinking-body">' +
+          '<pre><code>' + escapeHtml(art.content || '') + '</code></pre>' +
+          '</div></div></div>';
+        box.appendChild(artRow);
+        scrollDown();
+      } else if (eventType === 'answer') {
+        answerBuffer = data.content || '';
+      } else if (eventType === 'subtask' || eventType === 'exploration') {
+        // Handle subtask/exploration events
+        subtaskCount++;
+        const badge = document.createElement('div');
+        badge.className = 'row bot';
+        badge.innerHTML = '<div class="bubble">' +
+          '<div class="exploration-badge">' +
+          '  <span class="count">' + subtaskCount + '</span>' +
+          '  <span>' + escapeHtml(data.description || data.message || 'Sub-task') + '</span>' +
+          '</div></div>';
+        box.appendChild(badge);
+        scrollDown();
+      } else if (eventType === 'question') {
+        // Nexus is asking the user a question - show modal
+        showQuestionModal(data);
+      }
+    };
+    
+    const handleFrame = (frame) => {
+      let event = null;
+      let data = '';
+      frame.split('\n').forEach((line) => {
+        if (line.startsWith('event:')) event = line.slice(6).trim();
+        else if (line.startsWith('data:')) data += line.slice(5).trim();
+      });
+      if (!data) return;
+      try {
+        const parsed = JSON.parse(data);
+        // Prefer the explicit SSE event type, otherwise use the JSON 'type' field
+        const eventType = event || parsed.type || 'message';
+        processEvent(eventType, parsed);
+      } catch (e) {
+        console.warn('Failed to parse SSE frame:', e);
+      }
+    };
+    
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let split = buffer.indexOf('\n\n');
+      while (split >= 0) {
+        const frame = buffer.slice(0, split).trim();
+        buffer = buffer.slice(split + 2);
+        if (frame) handleFrame(frame);
+        split = buffer.indexOf('\n\n');
+      }
+    }
+    if (buffer.trim()) handleFrame(buffer.trim());
+    
+    streamStatus.classList.remove('active');
     trow.remove();
-    const answer = d.answer || d.response || 'The cortex returned no content.';
-    addMsg('bot', answer, d);
-    speak(answer);
+    
+    // If we have an answer, show it
+    if (answerBuffer) {
+      const d = { answer: answerBuffer, reasoning: thoughtBuffer, tools_used: [], memories_recalled: 0 };
+      d.reasoningMs = ((performance.now() - t0) / 1000).toFixed(1) + 's';
+      addMsg('bot', answerBuffer, d);
+      speak(answerBuffer);
+    } else if (thoughtBuffer) {
+      const d = { answer: thoughtBuffer, reasoning: thoughtBuffer, tools_used: [], memories_recalled: 0 };
+      d.reasoningMs = ((performance.now() - t0) / 1000).toFixed(1) + 's';
+      addMsg('bot', thoughtBuffer, d);
+      speak(thoughtBuffer);
+    } else {
+      addMsg('bot', 'The cortex returned no content.');
+    }
     lat.textContent = 'answered in ' + ((performance.now() - t0) / 1000).toFixed(1) + 's';
   } catch (err) {
+    streamStatus.classList.remove('active');
     trow.remove();
     if (err.name === 'AbortError') {
       addMsg('bot', 'Generation stopped. The browser request was cancelled; a non-streaming backend task may still finish server-side.');
       lat.textContent = 'generation stopped';
     } else {
-      addMsg('bot', 'Link to the cortex failed (' + err.message + '). Is the backend running? Try: python backend/main.py');
+      addMsg('bot', 'Link to the cortex failed (' + err.message + '). Is the backend running? Try: python -m uvicorn nexus.infrastructure.api.main:app --host 127.0.0.1 --port 8000');
       lat.textContent = 'link error';
     }
   } finally {
     busy = false; activeController = null;
     sendBtn.disabled = false; stopBtn.hidden = true; input.focus();
     document.querySelector('.bar').classList.remove('processing');
+    streamStatus.classList.remove('active');
   }
+}
+
+// Question modal handler
+let questionResolve = null;
+
+function showQuestionModal(data) {
+  const modal = document.getElementById('question-modal');
+  const titleEl = document.getElementById('question-title');
+  const textEl = document.getElementById('question-text');
+  const optionsEl = document.getElementById('question-options');
+  const freeformEl = document.getElementById('question-freeform');
+  const inputEl = document.getElementById('question-input');
+  const submitBtn = document.getElementById('question-submit');
+  const cancelBtn = document.getElementById('question-cancel');
+
+  titleEl.textContent = data.title || 'NEXUS needs your input';
+  textEl.textContent = data.text || data.message || 'NEXUS needs your input to continue.';
+
+  // Clear previous options
+  optionsEl.innerHTML = '';
+  freeformEl.hidden = true;
+  inputEl.value = '';
+
+  // If options provided, show as buttons
+  if (data.options && Array.isArray(data.options) && data.options.length > 0) {
+    data.options.forEach((opt, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'question-option' + (opt.primary ? ' primary' : '') + (opt.danger ? ' danger' : '');
+      btn.textContent = opt.label || opt.value || 'Option ' + (idx + 1);
+      btn.onclick = () => resolveQuestion(opt.value || opt.label || 'option_' + idx);
+      optionsEl.appendChild(btn);
+    });
+  } else {
+    // Free-form input
+    freeformEl.hidden = false;
+    inputEl.placeholder = data.placeholder || 'Type your response...';
+    inputEl.focus();
+  }
+
+  // Return a promise that resolves when user responds
+  return new Promise((resolve) => {
+    questionResolve = resolve;
+
+    const submitBtn = document.getElementById('question-submit');
+    const cancelBtn = document.getElementById('question-cancel');
+
+    const cleanup = () => {
+      questionResolve = null;
+      modal.classList.remove('active');
+      submitBtn.onclick = null;
+      cancelBtn.onclick = null;
+      document.removeEventListener('keydown', onKeydown);
+    };
+
+    const onKeydown = (e) => {
+      if (e.key === 'Escape') {
+        cleanup();
+        resolve({ cancelled: true });
+      } else if (e.key === 'Enter' && !e.shiftKey) {
+        if (inputEl && !freeformEl.hidden && document.activeElement === inputEl) {
+          e.preventDefault();
+          cleanup();
+          resolve(inputEl.value.trim());
+        }
+      }
+    };
+
+    submitBtn.onclick = () => {
+      cleanup();
+      resolve(inputEl.value.trim());
+    };
+
+    cancelBtn.onclick = () => {
+      cleanup();
+      resolve({ cancelled: true });
+    };
+
+    document.addEventListener('keydown', onKeydown);
+    modal.classList.add('active');
+  });
+}
+
+// Expose for backend to call
+window.resolveQuestion = (value) => {
+  if (questionResolve) {
+    questionResolve(value);
+    questionResolve = null;
+    const modal = document.getElementById('question-modal');
+    modal.classList.remove('active');
+  }
+};
+
+// Helper to get tool icon
+function getToolIcon(toolId) {
+  if (toolId.includes('read') || toolId === 'grep' || toolId === 'find_files' || toolId === 'list_directory') return '📖';
+  if (toolId.includes('write') || toolId === 'create_file') return '✏️';
+  if (toolId.includes('edit')) return '✂️';
+  if (toolId.includes('shell') || toolId === 'run_shell') return '🐚';
+  if (toolId.includes('search') || toolId === 'find_files') return '🔍';
+  if (toolId.includes('git')) return '🌿';
+  if (toolId === 'calculator') return '🧮';
+  if (toolId === 'current_datetime') return '🕐';
+  return '🔧';
 }
 
 sendBtn.addEventListener('click', () => ask(input.value));
