@@ -431,6 +431,7 @@ async def chat_stream(
                 + json.dumps(
                     {
                         "type": "metadata",
+                        **model_meta,
                         "session_id": getattr(result, "session_id", req.session_id),
                         "response_id": getattr(result, "response_id", None),
                         "guardrail": getattr(result, "guardrail", None),
