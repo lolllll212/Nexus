@@ -586,6 +586,7 @@ export const DEFAULT_CAPABILITIES: ChatCapabilities = {
   memory: true,
   effort: 'auto',
   codingFocus: 'auto',
+  toolChoice: 'auto',
 };
 
 function normalizeCapabilities(raw: unknown): ChatCapabilities {
@@ -598,6 +599,9 @@ function normalizeCapabilities(raw: unknown): ChatCapabilities {
     memory: typeof raw.memory === 'boolean' ? raw.memory : DEFAULT_CAPABILITIES.memory,
     effort: normalizeChatEffort(raw.effort),
     codingFocus: normalizeCodingFocus(raw.codingFocus),
+    toolChoice: (raw.toolChoice === 'auto' || raw.toolChoice === 'required' || raw.toolChoice === 'none' || raw.toolChoice === 'any')
+      ? raw.toolChoice
+      : DEFAULT_CAPABILITIES.toolChoice,
   };
 }
 

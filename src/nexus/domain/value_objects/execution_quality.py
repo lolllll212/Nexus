@@ -295,6 +295,7 @@ class ExecutionProfile:
     needs_calculation: bool = False
     needs_verification: bool = False
     needs_memory_citations: bool = False
+    tool_choice: str = "auto"
     required_formats: tuple[str, ...] = ()
     expected_tools: tuple[str, ...] = ()
     reasons: tuple[str, ...] = ()
@@ -324,6 +325,7 @@ class ExecutionProfile:
             "needs_calculation": self.needs_calculation,
             "needs_verification": self.needs_verification,
             "needs_memory_citations": self.needs_memory_citations,
+            "tool_choice": self.tool_choice,
             "required_formats": list(self.required_formats),
             "expected_tools": list(self.expected_tools),
             "reasons": list(self.reasons),
@@ -344,6 +346,7 @@ def build_execution_profile(
     has_images: bool = False,
     brief: SolutionBrief | None = None,
     coding_focus: str | None = None,
+    tool_choice: str = "auto",
 ) -> ExecutionProfile:
     """Build the effort/evidence profile for one user request."""
 
@@ -545,6 +548,7 @@ def build_execution_profile(
         needs_calculation=needs_calculation,
         needs_verification=needs_verification,
         needs_memory_citations=needs_memory,
+        tool_choice=tool_choice,
         required_formats=formats,
         expected_tools=tuple(expected_tools),
         reasons=tuple(dict.fromkeys(reasons)),

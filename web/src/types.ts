@@ -180,9 +180,10 @@ export interface ChatCapabilities {
   memory: boolean;
   effort: ChatEffort;
   codingFocus: CodingFocus;
+  toolChoice: "auto" | "required" | "none" | "any";
 }
 
-export type ChatCapabilityToggleKey = Exclude<keyof ChatCapabilities, 'effort' | 'codingFocus'>;
+export type ChatCapabilityToggleKey = Exclude<keyof ChatCapabilities, 'effort' | 'codingFocus' | 'toolChoice'>;
 
 // ── Tool registry (Claude-style chat workspace Tools/Code panel) ───────────
 export interface NexusToolSchema {

@@ -41,6 +41,7 @@ import { HudTelemetryFlanks } from './components/HudTelemetryFlanks';
 import { MultimodalBridgeModal } from './components/MultimodalBridgeModal';
 import { CanvasBuilderModal } from './components/CanvasBuilderModal';
 import { CodeCompilerModal } from './components/CodeCompilerModal';
+import { ReaWorkbench } from './components/ReaWorkbench';
 import { ConversationalStream } from './components/ConversationalStream';
   import { JarvisModal, type JarvisAction } from './components/JarvisModal';
   import { JarvisHUD } from './components/JarvisHUD';
@@ -152,6 +153,7 @@ export const App: React.FC = () => {
   const [isMultimodalBridgeOpen, setIsMultimodalBridgeOpen] = useState(false);
   const [isCanvasBuilderOpen, setIsCanvasBuilderOpen] = useState(false);
   const [isCodeCompilerOpen, setIsCodeCompilerOpen] = useState(false);
+  const [isReaWorkbenchOpen, setIsReaWorkbenchOpen] = useState(false);
   const [isConversationalStreamOpen, setIsConversationalStreamOpen] = useState(true);
   const [taskDifficulty, setTaskDifficulty] = useState<TaskDifficulty>('low');
   const [puffTrigger, setPuffTrigger] = useState<number>(0);
@@ -426,13 +428,14 @@ export const App: React.FC = () => {
         else if (isMultimodalBridgeOpen) setIsMultimodalBridgeOpen(false);
         else if (isCanvasBuilderOpen) setIsCanvasBuilderOpen(false);
         else if (isCodeCompilerOpen) setIsCodeCompilerOpen(false);
+        else if (isReaWorkbenchOpen) setIsReaWorkbenchOpen(false);
         else if (selectedNode) setSelectedNode(null);
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isClaudeStudioOpen, isAgentsModalOpen, isIntegrationsModalOpen, isMultimodalBridgeOpen, isCanvasBuilderOpen, isCodeCompilerOpen, selectedNode]);
+  }, [isClaudeStudioOpen, isAgentsModalOpen, isIntegrationsModalOpen, isMultimodalBridgeOpen, isCanvasBuilderOpen, isCodeCompilerOpen, isReaWorkbenchOpen, selectedNode]);
 
   // Fullscreen Handler
   const toggleFullscreen = useCallback(() => {
@@ -739,6 +742,7 @@ export const App: React.FC = () => {
             extendedThinking: next.capabilities.extendedThinking,
             deepResearch: next.capabilities.deepResearch,
             artifacts: next.capabilities.artifacts,
+            toolChoice: next.capabilities.toolChoice,
             signal: generationController.signal,
           },
         );
@@ -1164,6 +1168,7 @@ export const App: React.FC = () => {
               }}
               onOpenMultimodalBridge={() => setIsMultimodalBridgeOpen(true)}
               onOpenCodeCompiler={() => setIsCodeCompilerOpen(true)}
+              onOpenReaWorkbench={() => setIsReaWorkbenchOpen(true)}
               onOpenCanvasBuilder={() => setIsCanvasBuilderOpen(true)}
               onOpenVideoStudio={() => setCurrentMode('VIDEO')}
               onOpenGraphMode={() => setCurrentMode('GRAPH')}
@@ -1397,6 +1402,12 @@ export const App: React.FC = () => {
       <CodeCompilerModal
         isOpen={isCodeCompilerOpen}
         onClose={() => setIsCodeCompilerOpen(false)}
+      />
+
+      {/* ── REA Reverse Engineering Workbench Modal ─────────────────────────── */}
+      <ReaWorkbench
+        isOpen={isReaWorkbenchOpen}
+        onClose={() => setIsReaWorkbenchOpen(false)}
       />
 
       {/* ── Spoken Voice Cortex Assistant (Claude chat has native voice controls) ─ */}

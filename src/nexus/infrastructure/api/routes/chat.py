@@ -125,6 +125,8 @@ class ChatRequest(BaseModel):
     # Structured output: single-shot JSON reply (no tools, no ReAct markers).
     response_format: Literal["text", "json_object", "json_schema"] = "text"
     json_schema: dict[str, Any] | None = None
+    # Tool choice control: "auto" (default), "required", "none", or "any".
+    tool_choice: Literal["auto", "required", "none", "any"] = "auto"
 
 
 class QuestionResponseRequest(BaseModel):
@@ -268,6 +270,7 @@ async def chat(
             llm=llm_override,
             effort=request_effort,
             mode=request_mode,
+            tool_choice=req.tool_choice,
         )
     finally:
         set_execution_context(None)

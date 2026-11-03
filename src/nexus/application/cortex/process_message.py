@@ -113,6 +113,171 @@ class MessageResult:
     structured: dict[str, Any] | None = None
 
 
+# --------------------------------------------------------------------------- #
+# Checkpoint + file-write artifact helpers (pure, UI-facing)
+# --------------------------------------------------------------------------- #
+
+_LANGUAGE_BY_EXT: dict[str, str] = {
+    ".py": "python",
+    ".js": "javascript",
+    ".ts": "typescript",
+    ".tsx": "tsx",
+    ".jsx": "jsx",
+    ".html": "html",
+    ".htm": "html",
+    ".css": "css",
+    ".json": "json",
+    ".md": "markdown",
+    ".markdown": "markdown",
+    ".yaml": "yaml",
+    ".yml": "yaml",
+    ".toml": "toml",
+    ".ini": "ini",
+    ".cfg": "ini",
+    ".sh": "bash",
+    ".bash": "bash",
+    ".zsh": "bash",
+    ".sql": "sql",
+    ".java": "java",
+    ".go": "go",
+    ".rs": "rust",
+    ".rb": "ruby",
+    ".php": "php",
+    ".c": "c",
+    ".cpp": "cpp",
+    ".cc": "cpp",
+    ".cxx": "cpp",
+    ".h": "c",
+    ".hpp": "cpp",
+    ".cs": "csharp",
+    ".dart": "dart",
+    ".kt": "kotlin",
+    ".swift": "swift",
+    ".r": "r",
+    ".m": "objective-c",
+    ".xml": "xml",
+    ".svg": "svg",
+}
+
+
+def _language_for_path(path: str) -> str:
+    """Syntax-highlighting language for a file path (falls back to plain text)."""
+    name = (path or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if name == "dockerfile" or name.startswith("dockerfile."):
+        return "dockerfile"
+    dot = name.rfind(".")
+    ext = name[dot:] if dot != -1 else ""
+    return _LANGUAGE_BY_EXT.get(ext, "text")
+
+
+def _make_artifact(
+    kind: str,
+    title: str,
+    content: str,
+    language: str,
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Serialize an Artifact to the dict shape the ReAct loop streams."""
+    artifact = Artifact(
+        id="",
+        kind=kind,
+        title=title,
+        content=content or "",
+        language=language,
+        metadata=metadata or {},
+    )
+    return artifact.to_dict()
+
+
+def _write_tool_target(tool_name: str, params: dict[str, Any]) -> str | None:
+    """The file path(s) a file-write tool touched, for checkpoint display."""
+    if tool_name in ("write_file", "edit_file"):
+        return params.get("path") or None
+    if tool_name == "write_files":
+        files = params.get("files") or []
+        paths = [str(f.get("path", "")) for f in files[:5] if f.get("path")]
+        return ", ".join(paths) or None
+    if tool_name == "batch_edit_files":
+        edits = params.get("edits") or []
+        paths = [str(e.get("path", "")) for e in edits[:5] if e.get("path")]
+        return ", ".join(paths) or None
+    return None
+
+
+def _write_tool_summary(tool_name: str, params: dict[str, Any]) -> str:
+    """Human one-liner for what a file-write step did (checkpoint summary)."""
+    target = _write_tool_target(tool_name, params) or "target"
+    if tool_name == "write_file":
+        return f"wrote {target}"
+    if tool_name == "edit_file":
+        return f"edited {target}"
+    if tool_name == "write_files":
+        files = params.get("files") or []
+        return f"wrote {len(files)} file(s)"
+    if tool_name == "batch_edit_files":
+        edits = params.get("edits") or []
+        return f"edited {len(edits)} file(s)"
+    return f"ran {tool_name} on {target}"
+
+
+def _write_tool_artifacts(
+    tool_name: str,
+    tool: Any,
+    params: dict[str, Any],
+    result: Any,
+) -> list[dict[str, Any]]:
+    """Build artifacts for file-write tools so the UI prints what Nexus wrote."""
+    payloads: list[dict[str, Any]] = []
+    base_meta = {"tool_id": tool.id, "tool_name": tool.name}
+    if tool_name == "write_file":
+        path = str(params.get("path", "unknown"))
+        payloads.append(
+            _make_artifact(
+                "file_write",
+                f"Wrote {path}",
+                params.get("content", "") or "",
+                _language_for_path(path),
+                {**base_meta, "path": path, "result": result},
+            )
+        )
+    elif tool_name == "edit_file":
+        path = str(params.get("path", "unknown"))
+        payloads.append(
+            _make_artifact(
+                "file_edit",
+                f"Edited {path}",
+                params.get("new_text", "") or "",
+                _language_for_path(path),
+                {**base_meta, "path": path, "result": result},
+            )
+        )
+    elif tool_name == "write_files":
+        for f in params.get("files") or []:
+            path = str(f.get("path", "unknown"))
+            payloads.append(
+                _make_artifact(
+                    "file_write",
+                    f"Wrote {path}",
+                    f.get("content", "") or "",
+                    _language_for_path(path),
+                    {**base_meta, "path": path, "result": result},
+                )
+            )
+    elif tool_name == "batch_edit_files":
+        for e in params.get("edits") or []:
+            path = str(e.get("path", "unknown"))
+            payloads.append(
+                _make_artifact(
+                    "file_edit",
+                    f"Edited {path}",
+                    e.get("new_text", "") or "",
+                    _language_for_path(path),
+                    {**base_meta, "path": path, "result": result},
+                )
+            )
+    return payloads
+
+
 class ProcessMessageUseCase:
     """
     Orchestrates the conscious loop for a single user message.
@@ -217,6 +382,7 @@ class ProcessMessageUseCase:
         effort: str = "auto",
         mode: str = "general",
         prompt_name: str | None = None,
+        tool_choice: str = "auto",
     ) -> MessageResult:
         started = time.perf_counter()
         response_id = str(uuid4())
@@ -236,6 +402,7 @@ class ProcessMessageUseCase:
             has_images=bool(image_urls),
             extended_thinking="EXTENDED THINKING:" in (system_prompt or ""),
             deep_research="DEEP RESEARCH:" in (system_prompt or ""),
+            tool_choice=tool_choice,
         )
 
         # --- Resolve prompt version ---
@@ -264,6 +431,7 @@ class ProcessMessageUseCase:
                 mode=mode,
                 system_prompt=system_prompt,
                 has_images=bool(image_urls),
+                tool_choice=tool_choice,
             )
 
             if input_decision.blocked:
@@ -621,6 +789,7 @@ class ProcessMessageUseCase:
         mode: str = "general",
         system_prompt: str | None = None,
         has_images: bool = False,
+        tool_choice: str = "auto",
     ) -> ExecutionProfile:
         user_turns = [
             str(message.content)
@@ -636,6 +805,7 @@ class ProcessMessageUseCase:
             has_images=has_images,
             extended_thinking="EXTENDED THINKING:" in (system_prompt or ""),
             deep_research="DEEP RESEARCH:" in (system_prompt or ""),
+            tool_choice=tool_choice,
         )
 
     def _record_quality_metrics(
@@ -736,7 +906,17 @@ class ProcessMessageUseCase:
         transport layer.  Convert both back to the existing audited ReAct
         envelope so tool lookup, approvals, loop guards, observations, and
         prompt-injection framing remain in exactly one control path.
+
+        ``tool_choice`` enforcement:
+        - "none"  — tools are hidden from the model entirely.
+        - "required"/"any" — the model must issue at least one tool call.
         """
+        tool_choice = profile.tool_choice
+
+        # tool_choice="none": hide all tools from the model.
+        if tool_choice == "none":
+            native_tools = []
+            use_native_tools = False
 
         if use_native_tools and native_tools:
             try:
@@ -769,6 +949,8 @@ class ProcessMessageUseCase:
                 upper = content.upper()
                 if "TOOL_CALL:" in upper or "FINAL ANSWER:" in upper:
                     return content, False
+                # tool_choice="none": already handled by hiding tools above.
+                # tool_choice="required"/"any": nudge handled in the loop.
                 return f"FINAL ANSWER: {content}", False
             return None, True
 
@@ -1040,6 +1222,7 @@ class ProcessMessageUseCase:
         # different models cannot bleed into each other.
         active_llm = llm if llm is not None else self._llm
         iteration = 0
+        checkpoint_step = 0  # durable checkpoint counter for the working UI
         seen_calls: list[tuple[str, str]] = []
         seen_turns: list[tuple[tuple[str, str], ...]] = []
         observations_for_quality: list[str] = []
@@ -1170,7 +1353,7 @@ class ProcessMessageUseCase:
             else None
         )
         text_catalog_inserted = False
-        if catalog_msg is not None and not use_native_tools:
+        if catalog_msg is not None and not use_native_tools and profile.tool_choice != "none":
             context.insert(1, catalog_msg)
             total_tokens += self._estimate_tokens([catalog_msg])
             text_catalog_inserted = True
@@ -1314,6 +1497,21 @@ class ProcessMessageUseCase:
 
             # 2. If NO tool call was emitted, check if it's a final answer
             if not tool_calls:
+                # tool_choice="required"/"any": the model must call at least
+                # one tool before it may answer. Nudge instead of answering.
+                if profile.tool_choice in ("required", "any"):
+                    context.append({"role": "assistant", "content": reasoning})
+                    context.append(
+                        {
+                            "role": "system",
+                            "content": (
+                                "tool_choice=required: you must call at least one tool "
+                                "before answering. Issue a TOOL_CALL for a relevant tool."
+                            ),
+                        }
+                    )
+                    total_tokens += self._estimate_tokens(context[-2:])
+                    continue
                 if self._is_final_answer(reasoning):
                     candidate = self._extract_answer(reasoning)
                     report = self._assess_candidate(
@@ -1522,13 +1720,16 @@ class ProcessMessageUseCase:
                     )
 
                 async def _execute_one(tool_name: str, tool: Any, params: dict[str, Any]) -> str:
+                    nonlocal checkpoint_step
                     tools_used.append(tool.name)
                     if on_event is not None:
                         await on_event({"type": "tool_call", "tool_id": tool.id, "params": params})
                     try:
-                        result_str = str(await self._executor.execute(tool.id, params))
+                        result = await self._executor.execute(tool.id, params)
                     except Exception as exc:
-                        result_str = f"{tool.name} failed: {exc}. Try a different approach."
+                        result = {"error": f"{tool.name} failed: {exc}. Try a different approach."}
+                    result_str = str(result)
+                    ok = not isinstance(result, dict) or "error" not in result
                     observation = self._frame_observation(tool.name, result_str)
                     observations_for_quality.append(observation)
                     if on_event is not None:
@@ -1558,6 +1759,33 @@ class ProcessMessageUseCase:
                         artifacts.append(payload)
                         if on_event is not None:
                             await on_event({"type": "artifact", "artifact": payload})
+
+                    # Wrap file-write tool outputs as artifacts so the UI prints
+                    # exactly what Nexus wrote (path + content + language),
+                    # like OpenCode CLI / Claude artifacts.
+                    if tool_name in ("write_file", "edit_file", "write_files", "batch_edit_files"):
+                        for payload in _write_tool_artifacts(tool_name, tool, params, result):
+                            artifacts.append(payload)
+                            if on_event is not None:
+                                await on_event({"type": "artifact", "artifact": payload})
+
+                    # Checkpoint: durable record of what this step did, streamed
+                    # to the UI so the operator can see progress like Claude.
+                    checkpoint_step += 1
+                    if on_event is not None:
+                        await on_event(
+                            {
+                                "type": "checkpoint",
+                                "step": checkpoint_step,
+                                "tool_id": tool.id,
+                                "tool_name": tool.name,
+                                "target": _write_tool_target(tool_name, params),
+                                "status": "done" if ok else "error",
+                                "summary": _write_tool_summary(tool_name, params),
+                                "ok": ok,
+                                "ts": time.time(),
+                            }
+                        )
                     return observation
 
                 observations = await asyncio.gather(*[_execute_one(tn, t, p) for tn, t, p in resolved_tools])

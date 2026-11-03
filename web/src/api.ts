@@ -178,6 +178,8 @@ export interface NexusChatOptions {
   extendedThinking?: boolean;
   deepResearch?: boolean;
   artifacts?: boolean;
+  /** Tool choice control: auto (default), required, none, or any. */
+  toolChoice?: "auto" | "required" | "none" | "any";
   /** Aborts the HTTP request and its event-stream reader (Stop generating). */
   signal?: AbortSignal;
 }
@@ -196,6 +198,7 @@ export async function nexusChatStream(
   if (options.extendedThinking !== undefined) payload.extended_thinking = options.extendedThinking;
   if (options.deepResearch !== undefined) payload.deep_research = options.deepResearch;
   if (options.artifacts !== undefined) payload.artifacts = options.artifacts;
+  if (options.toolChoice) payload.tool_choice = options.toolChoice;
 
   const response = await nexusFetch('/v1/chat/stream', {
     method: 'POST',
@@ -264,4 +267,87 @@ export async function nexusChatStream(
   }
 
   if (!completed) throw new Error('NEXUS event stream ended before its done event.');
+}
+
+// ── REA (Reverse Engineering Anything) workbench ──────────────────────────────
+
+export interface ReaTool {
+  name: string;
+  description: string;
+}
+
+export interface ReaToolsResponse {
+  tools: Record<string, string>;
+  ready: boolean;
+}
+
+export interface ReaAnalyzeRequest {
+  tool: string;
+  path: string;
+  extra_args?: Record<string, any>;
+}
+
+export interface ReaAnalyzeResponse {
+  ok: boolean;
+  tool?: string;
+  path?: string;
+  result?: string;
+  error?: string;
+}
+
+export interface Blueprint {
+  id: string;
+  agent: string;
+  tags: string[];
+  text: string;
+}
+
+export interface BlueprintsResponse {
+  blueprints: Blueprint[];
+}
+
+export interface BlueprintSaveRequest {
+  title: string;
+  goal?: string;
+  steps?: string[];
+  files?: string[];
+  verify?: string[];
+  tools?: string[];
+  tags?: string;
+}
+
+export interface BlueprintSaveResponse {
+  ok: boolean;
+  id: string;
+  created: string;
+}
+
+export async function fetchReaTools(): Promise<ReaToolsResponse> {
+  return nexusJson<ReaToolsResponse>('/api/rea/tools');
+}
+
+export async function reaAnalyze(
+  tool: string,
+  path: string,
+  extra_args?: Record<string, any>,
+): Promise<ReaAnalyzeResponse> {
+  return nexusJson<ReaAnalyzeResponse>('/api/rea/analyze', {
+    method: 'POST',
+    body: JSON.stringify({ tool, path, extra_args }),
+  });
+}
+
+export async function fetchBlueprints(q?: string, k?: number): Promise<BlueprintsResponse> {
+  const params = new URLSearchParams();
+  if (q) params.set('q', q);
+  if (k !== undefined) params.set('k', String(k));
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return nexusJson<BlueprintsResponse>(`/api/blueprints${qs}`);
+}
+
+export async function saveBlueprint(req: BlueprintSaveRequest): Promise<BlueprintSaveResponse> {
+  return nexusJson<BlueprintSaveResponse>('/api/blueprints', {
+    method: 'POST',
+    body: JSON.stringify(req),
+  });
 }

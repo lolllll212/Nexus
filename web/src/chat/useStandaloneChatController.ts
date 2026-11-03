@@ -436,6 +436,7 @@ export function useStandaloneChatController() {
             extendedThinking: next.capabilities.extendedThinking,
             deepResearch: next.capabilities.deepResearch,
             artifacts: next.capabilities.artifacts,
+            toolChoice: next.capabilities.toolChoice,
             signal: generationController.signal,
           },
         );
