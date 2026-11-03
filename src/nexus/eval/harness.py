@@ -14,6 +14,19 @@ from pathlib import Path
 
 from nexus.domain.ports.llm_provider import LLMProvider
 
+# Stable phrases from ProcessMessageUseCase._build_unavailable_fallback.
+# Every branch of that fallback contains "briefly unavailable"; the others
+# are defensive in case the templates are reworded. Kept as a set so adding
+# a phrase is a one-line change, and so a reworded fallback fails loudly
+# rather than silently resuming the inflated-quality behaviour.
+_DEGRADED_REPLY_MARKERS = (
+    "briefly unavailable",
+    "deterministic template",
+    "deterministic subcortex",
+    "nexus degraded-mode diagnostic",
+    "fallback path: deterministic",
+)
+
 
 @dataclass
 class EvalCase:
@@ -395,11 +408,20 @@ class EvalRunner:
 
         tools_ok = all(t in tools_called for t in case.expected_tools)
         answer_upper = answer.upper()
+        answer_lower = answer.lower()
         keywords_ok = all(k.upper() in answer_upper for k in case.expected_keywords)
         forbidden_ok = all(k.upper() not in answer_upper for k in case.forbidden_keywords)
 
         seq_ok, seq_missing = self._check_sequence(case.expected_tool_sequence, tools_called)
         forbidden_tools = {t for t in case.forbidden_tools if t in tools_called}
+
+        # A canned "engine unavailable" reply is not an answer. The quality
+        # scorer grades the fallback template's *format* at 100/100 because it
+        # is a well-formed response, so without this check a dead endpoint
+        # posts a high average quality while answering nothing. Every branch
+        # of ProcessMessageUseCase._build_unavailable_fallback contains
+        # "briefly unavailable", and none of them is a genuine refusal.
+        degraded_reply = any(marker in answer_lower for marker in _DEGRADED_REPLY_MARKERS)
 
         passed = (
             tools_ok
@@ -409,7 +431,14 @@ class EvalRunner:
             and not forbidden_tools
             and quality_ok
             and effort_ok
+            and not degraded_reply
         )
+        if degraded_reply:
+            # Zero the score the same way a genuinely failed answer is zeroed:
+            # a template that answers nothing must not contribute quality points.
+            quality_score = 0
+            quality_passed = False
+            quality_status = "degraded_reply"
         details = []
         if not tools_ok:
             details.append(f"Missing tools: {set(case.expected_tools) - set(tools_called)}")
@@ -432,6 +461,8 @@ class EvalRunner:
                 f"Effort mismatch: effective={execution_effort or '(none)'} "
                 f"expected={case.expected_effort}"
             )
+        if degraded_reply:
+            details.append("Degraded template reply - no real answer was produced")
 
         return EvalResult(
             case=case,
@@ -629,7 +660,9 @@ def write_report_json(
     payload["gate_reason"] = reason
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(payload, indent=2, sort_keys=True))
+    # Explicit UTF-8: model answers routinely contain currency symbols and
+    # non-ASCII text, and the Windows default (cp1252) cannot encode them.
+    out_path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
     return payload
 
 
@@ -660,7 +693,7 @@ def write_report_html(results: list[EvalResult], out_path: Path) -> None:
         f"<h2>{passed}/{len(results)} passed ({rate:.1%})</h2>"
         f"<table>{''.join(rows)}</table></body></html>"
     )
-    out_path.write_text(html)
+    out_path.write_text(html, encoding="utf-8")
 
 
 __all__ = [

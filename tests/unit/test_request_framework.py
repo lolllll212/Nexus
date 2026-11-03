@@ -8,6 +8,7 @@ simple read-only tasks without pretending mutations happened.
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 from nexus.application.cortex.process_message import ProcessMessageUseCase
@@ -278,7 +279,7 @@ def test_process_context_uses_previous_human_turns_in_solution_brief() -> None:
     conversation.add_message(MessageRole.NEXUS, "Here is a first plan.")
     conversation.add_message(MessageRole.USER, "Make it cheaper and shorter")
 
-    context = use_case._build_context(conversation, [])
+    context = asyncio.run(use_case._build_context(conversation, []))
     system_text = "\n".join(
         str(message.get("content", "")) for message in context if message.get("role") == "system"
     )

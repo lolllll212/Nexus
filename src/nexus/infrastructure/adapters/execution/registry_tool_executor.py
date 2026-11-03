@@ -7,6 +7,7 @@ at their deployed endpoint. If a tool has no endpoint, it runs in the sandbox.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -330,6 +331,21 @@ def _normalize_params(tool_id: str, raw_params: dict[str, Any]) -> dict[str, Any
 class RegistryBackedToolExecutor(ToolExecutor):
     """Executes tools by looking them up in the registry."""
 
+    # Mutating file tools that need per-path locking for concurrent safety.
+    _MUTATING_FILE_TOOLS = frozenset(
+        {
+            "write_file",
+            "edit_file",
+            "delete_file",
+            "create_directory",
+            "write_files",
+            "batch_edit_files",
+            "move_path",
+            "copy_path",
+            "delete_directory",
+        }
+    )
+
     def __init__(
         self,
         registry: ToolRegistry,
@@ -341,12 +357,44 @@ class RegistryBackedToolExecutor(ToolExecutor):
         self._sandbox = sandbox
         self._builtins = builtins
         self._autonomy_policy = autonomy_policy
+        self._file_locks: dict[str, asyncio.Lock] = {}
+        self._locks_guard = asyncio.Lock()
 
-    async def execute(self, tool_id: str, params: dict[str, Any]) -> dict[str, Any]:
-        tool = await self._registry.get(tool_id)
-        if tool is None:
-            raise ToolNotFoundError(tool_id)
+    async def _file_lock_for(self, path: str | None) -> asyncio.Lock | None:
+        """Return a per-path asyncio lock for mutating file operations."""
+        if not path:
+            return None
+        normalized = str(path).strip()
+        if not normalized:
+            return None
+        async with self._locks_guard:
+            if normalized not in self._file_locks:
+                self._file_locks[normalized] = asyncio.Lock()
+            return self._file_locks[normalized]
 
+    async def _execute_one(
+        self,
+        tool_id: str,
+        params: dict[str, Any],
+        tool: Any,
+    ) -> dict[str, Any]:
+        """Execute a single tool call with per-path file locking for mutating tools."""
+        lock = None
+        if tool_id in self._MUTATING_FILE_TOOLS:
+            lock = await self._file_lock_for(params.get("path"))
+
+        if lock is not None:
+            async with lock:
+                return await self._execute_unlocked(tool_id, params, tool)
+        return await self._execute_unlocked(tool_id, params, tool)
+
+    async def _execute_unlocked(
+        self,
+        tool_id: str,
+        params: dict[str, Any],
+        tool: Any,
+    ) -> dict[str, Any]:
+        """Core execution logic (no locking). Callers handle locking."""
         params = _normalize_params(tool_id, params)
 
         errors = tool.input_schema.validate(params)
@@ -402,3 +450,30 @@ class RegistryBackedToolExecutor(ToolExecutor):
 
         # Fallback: sandbox execution of its code
         return await self._sandbox.run(tool.code or "", inputs=params)
+
+    async def execute(self, tool_id: str, params: dict[str, Any]) -> dict[str, Any]:
+        tool = await self._registry.get(tool_id)
+        if tool is None:
+            raise ToolNotFoundError(tool_id)
+        return await self._execute_one(tool_id, params, tool)
+
+    async def execute_parallel(self, calls: list[tuple[str, dict[str, Any]]]) -> list[dict[str, Any]]:
+        """Execute multiple tool calls in parallel.
+
+        Each call is a ``(tool_id, params)`` tuple. Results are returned in the
+        same order as the input calls. If a single call fails, its result is an
+        error dict rather than raising, so other calls are unaffected.
+        """
+
+        async def _run_one(tool_id: str, params: dict[str, Any]) -> dict[str, Any]:
+            try:
+                tool = await self._registry.get(tool_id)
+                if tool is None:
+                    return {"error": f"Tool '{tool_id}' not found"}
+                return await self._execute_one(tool_id, params, tool)
+            except ToolNotFoundError:
+                return {"error": f"Tool '{tool_id}' not found"}
+            except Exception as exc:  # noqa: BLE001
+                return {"error": f"{tool_id} failed: {exc}"}
+
+        return await asyncio.gather(*[_run_one(tid, p) for tid, p in calls])

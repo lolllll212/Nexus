@@ -4,6 +4,9 @@ import contextlib
 import json
 import subprocess
 import sys
+
+# Import from backend schemas
+import sys as _sys
 import time
 from pathlib import Path
 from typing import Any
@@ -11,11 +14,9 @@ from typing import Any
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
-from nexus.infrastructure.api.dependencies import require_identity
 from nexus.domain.value_objects.identity import Identity
+from nexus.infrastructure.api.dependencies import require_identity
 
-# Import from backend schemas
-import sys as _sys
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent.parent.parent.parent / "backend"
 if str(BACKEND_DIR.parent) not in _sys.path:
     _sys.path.insert(0, str(BACKEND_DIR.parent))

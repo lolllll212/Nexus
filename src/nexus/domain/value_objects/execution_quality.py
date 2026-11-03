@@ -284,6 +284,7 @@ class ExecutionProfile:
     complexity: float = 0.0
     temperature: float = 0.3
     max_tokens: int = 2600
+    thinking_budget: int = 0
     repair_attempts: int = 1
     min_quality_score: int = 78
     mode: str = "general"
@@ -308,6 +309,7 @@ class ExecutionProfile:
             "complexity": round(float(self.complexity), 3),
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
+            "thinking_budget": self.thinking_budget,
             "repair_attempts": self.repair_attempts,
             "min_quality_score": self.min_quality_score,
             "mode": self.mode,
@@ -457,8 +459,17 @@ def build_execution_profile(
     if solution.needs_current_info and requested == "auto":
         effective = _at_least(effective, "balanced")
 
+    # extended_thinking reserves tokens for step-by-step reasoning before acting
+    if extended_thinking:
+        effective = _at_least(effective, "balanced")
+
     temperature_by_effort = {"fast": 0.35, "balanced": 0.3, "deep": 0.22, "max": 0.18}
     temperature = temperature_by_effort[effective]
+
+    thinking_budget = {"fast": 0, "balanced": 0, "deep": 1000, "max": 2000}[effective]
+    if extended_thinking:
+        thinking_budget = max(thinking_budget, 1000)
+
     creative = bool(
         re.search(r"\b(?:story|poem|brainstorm|creative|names? for|song|joke)\b", lower)
     ) and not (workstreams & _TOOL_WORKSTREAMS)
@@ -523,6 +534,7 @@ def build_execution_profile(
         complexity=complexity,
         temperature=temperature,
         max_tokens={"fast": 1400, "balanced": 2600, "deep": 4600, "max": 8192}[effective],
+        thinking_budget=thinking_budget,
         repair_attempts={"fast": 1, "balanced": 1, "deep": 2, "max": 3}[effective],
         min_quality_score={"fast": 70, "balanced": 78, "deep": 85, "max": 90}[effective],
         mode=normalized_mode,

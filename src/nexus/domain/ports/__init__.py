@@ -15,6 +15,7 @@ from nexus.domain.ports.memory_repository import ConceptRepository, MemoryReposi
 from nexus.domain.ports.sandbox import Sandbox
 from nexus.domain.ports.swarm_state import SwarmStatePort
 from nexus.domain.ports.tool_registry import ToolRegistry
+from nexus.domain.ports.workspace_repository import WorkspaceRepository, WorkspaceRepositoryFactory
 
 __all__ = [
     "ConceptRepository",
@@ -32,4 +33,6 @@ __all__ = [
     "SwarmStatePort",
     "ToolExecutor",
     "ToolRegistry",
+    "WorkspaceRepository",
+    "WorkspaceRepositoryFactory",
 ]

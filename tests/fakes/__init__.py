@@ -306,6 +306,13 @@ class FakeExecutor(ToolExecutor):
         self.executed.append(tool_id)
         return {"ok": True, "result": "tool-executed"}
 
+    async def execute_parallel(self, calls: list[tuple[str, dict[str, Any]]]) -> list[dict[str, Any]]:
+        results = []
+        for tool_id, params in calls:
+            self.executed.append(tool_id)
+            results.append({"ok": True, "result": "tool-executed"})
+        return results
+
 
 class FakeSpeechToText(SpeechToText):
     def __init__(self, script: dict[str, Any] | None = None) -> None:

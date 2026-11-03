@@ -123,10 +123,13 @@ async def test_provider_forwards_base_url_on_complete(fake_openai):
         [{"role": "user", "content": "hi"}], tools=[{"type": "function", "function": {}}]
     )
     assert out == "FINAL ANSWER: ok"
+    # A local endpoint needs a generation budget, not a socket-check budget: a
+    # 2.5s ceiling made every 7-9B local request time out and silently degrade
+    # to the "conscious engine unavailable" template.
     assert fake_openai.instances[-1] == {
         "api_key": "sk-x",
         "base_url": "http://localhost:11434/v1",
-        "timeout": 2.5,
+        "timeout": 120.0,
         "max_retries": 1,
     }
 
@@ -214,9 +217,13 @@ def test_config_reads_offline_env(monkeypatch):
     assert cfg.embedding_dimension == 768
 
 
-def test_build_llm_threads_base_url():
+def test_build_llm_threads_base_url(monkeypatch):
+    monkeypatch.setenv("NEXUS_LLM_PROVIDER", "openai")
+    monkeypatch.delenv("NEXUS_MODEL_ROUTING", raising=False)
     container = object.__new__(Container)
     container.config = Config(llm_base_url="http://localhost:11434/v1")
+    container.nim_provider = None
+    container.agent_telemetry = None
     llm = container._build_llm()
     assert llm._base_url == "http://localhost:11434/v1"
 

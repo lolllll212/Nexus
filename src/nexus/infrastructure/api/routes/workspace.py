@@ -23,12 +23,15 @@ import random
 import struct
 import time
 import wave
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from nexus.domain.ports.workspace_repository import WorkspaceRepository
 from nexus.domain.value_objects.identity import Identity
+from nexus.infrastructure.adapters.execution.extended_tools import get_workspace_root
 from nexus.infrastructure.api.dependencies import get_container, require_identity
 from nexus.infrastructure.di.container import Container
 
@@ -722,4 +725,177 @@ async def generate_workspace_music(req: WorkspaceMusicRequest) -> WorkspaceMusic
         notes_rendered=meta["notes_rendered"],
         audio_data_uri="data:audio/wav;base64," + audio_b64,
         render_ms=round((time.perf_counter() - started) * 1000, 1),
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Current workspace persistence (multi-turn coding continuity)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class WorkspaceSetRequest(BaseModel):
+    """Request to set the current workspace."""
+
+    path: str = Field(..., description="Absolute path to the workspace")
+    name: str | None = Field(None, description="Human-readable name")
+
+
+class WorkspaceResponse(BaseModel):
+    """Current workspace response."""
+
+    tenant_id: str
+    path: str
+    name: str
+    updated_at: float
+    metadata: dict = Field(default_factory=dict)
+
+
+class WorkspaceCandidateResponse(BaseModel):
+    """Discovered workspace candidate."""
+
+    path: str
+    name: str
+    is_git_repo: bool = False
+    has_pyproject: bool = False
+    last_modified: float = 0.0
+
+
+@router.get("/current", response_model=WorkspaceResponse | None)
+async def get_current_workspace(
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+) -> WorkspaceResponse | None:
+    """Get the current workspace for the authenticated tenant."""
+    workspace_repo: WorkspaceRepository = getattr(container, "workspace_repo", None)
+    if workspace_repo is None:
+        return None
+    ws = await workspace_repo.get(identity.tenant_id)
+    if ws is None:
+        return None
+    return WorkspaceResponse(
+        tenant_id=ws.tenant_id,
+        path=ws.path,
+        name=ws.name,
+        updated_at=ws.updated_at,
+        metadata=ws.metadata,
+    )
+
+
+@router.post("/current", response_model=WorkspaceResponse)
+async def set_current_workspace(
+    req: WorkspaceSetRequest,
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+) -> WorkspaceResponse:
+    """Set the current workspace for the authenticated tenant."""
+    workspace_repo: WorkspaceRepository = getattr(container, "workspace_repo", None)
+    if workspace_repo is None:
+        raise HTTPException(status_code=503, detail="Workspace repository not configured")
+
+    import time
+
+    from nexus.domain.entities.workspace import CurrentWorkspace
+
+    path = Path(req.path).resolve()
+    if not path.exists():
+        raise HTTPException(status_code=400, detail=f"Path does not exist: {req.path}")
+
+    name = req.name or path.name
+    ws = CurrentWorkspace(
+        tenant_id=identity.tenant_id,
+        path=str(path),
+        name=name,
+        updated_at=time.time(),
+    )
+    await workspace_repo.set(ws)
+    return WorkspaceResponse(
+        tenant_id=ws.tenant_id,
+        path=ws.path,
+        name=ws.name,
+        updated_at=ws.updated_at,
+        metadata=ws.metadata,
+    )
+
+
+@router.delete("/current")
+async def clear_current_workspace(
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+) -> dict:
+    """Clear the current workspace for the authenticated tenant."""
+    workspace_repo: WorkspaceRepository = getattr(container, "workspace_repo", None)
+    if workspace_repo is None:
+        raise HTTPException(status_code=503, detail="Workspace repository not configured")
+
+    await workspace_repo.clear(identity.tenant_id)
+    return {"ok": True, "message": "Current workspace cleared"}
+
+
+@router.get("/candidates", response_model=list[WorkspaceCandidateResponse])
+async def list_workspace_candidates(
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+    root: str | None = None,
+) -> list[WorkspaceCandidateResponse]:
+    """Discover candidate workspaces under a root path."""
+    workspace_repo: WorkspaceRepository = getattr(container, "workspace_repo", None)
+    if workspace_repo is None:
+        raise HTTPException(status_code=503, detail="Workspace repository not configured")
+
+    search_root = root or str(get_workspace_root())
+
+    candidates = await workspace_repo.list_candidates(identity.tenant_id, search_root)
+    return [
+        WorkspaceCandidateResponse(
+            path=c.path,
+            name=c.name,
+            is_git_repo=c.is_git_repo,
+            has_pyproject=c.has_pyproject,
+            last_modified=c.last_modified,
+        )
+        for c in candidates
+    ]
+
+
+@router.post("/auto-detect", response_model=WorkspaceResponse)
+async def auto_detect_workspace(
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+) -> WorkspaceResponse:
+    """Auto-detect and set the most likely workspace (git repo with pyproject.toml)."""
+    workspace_repo: WorkspaceRepository = getattr(container, "workspace_repo", None)
+    if workspace_repo is None:
+        raise HTTPException(status_code=503, detail="Workspace repository not configured")
+
+    import time
+
+    from nexus.domain.entities.workspace import CurrentWorkspace
+
+    candidates = await workspace_repo.list_candidates(identity.tenant_id, str(get_workspace_root()))
+
+    # Prefer git repos with pyproject.toml
+    best = None
+    for c in candidates:
+        if c.is_git_repo and c.has_pyproject:
+            best = c
+            break
+    if best is None and candidates:
+        best = candidates[0]
+
+    if best is None:
+        raise HTTPException(status_code=404, detail="No workspace candidates found")
+
+    ws = CurrentWorkspace(
+        tenant_id=identity.tenant_id,
+        path=best.path,
+        name=best.name,
+        updated_at=time.time(),
+    )
+    await workspace_repo.set(ws)
+    return WorkspaceResponse(
+        tenant_id=ws.tenant_id,
+        path=ws.path,
+        name=ws.name,
+        updated_at=ws.updated_at,
+        metadata=ws.metadata,
     )

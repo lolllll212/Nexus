@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 from nexus.application.cortex.process_message import ProcessMessageUseCase
@@ -118,7 +119,7 @@ def test_process_message_context_injects_solution_brief() -> None:
     conversation = Conversation(session_id="session-1", user_id="user-1")
     conversation.add_message(MessageRole.USER, "My washing machine stopped working")
 
-    context = use_case._build_context(conversation, [])
+    context = asyncio.run(use_case._build_context(conversation, []))
     system_text = "\n".join(
         str(message.get("content", "")) for message in context if message.get("role") == "system"
     )

@@ -11,12 +11,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from nexus.infrastructure.adapters.llm.nvidia_nim_provider import (
     SUPPORTED_NIM_MODELS,
-    NvidiaNimProvider,
 )
 from nexus.infrastructure.api.dependencies import get_container, require_identity
 from nexus.infrastructure.di.container import Container
@@ -61,7 +60,9 @@ async def list_llm_models(container: Container = Depends(get_container)) -> dict
     local_reachable = False
     if llm is not None and llm is not nim:
         local_models = [getattr(llm, "model", "")] if getattr(llm, "model", None) else []
-        local_reachable = bool(getattr(llm, "has_api_key", False)) or True  # local is always "reachable" in-process
+        local_reachable = (
+            bool(getattr(llm, "has_api_key", False)) or True
+        )  # local is always "reachable" in-process
 
     # NIM catalog
     nim_models = list(SUPPORTED_NIM_MODELS) if SUPPORTED_NIM_MODELS else []
