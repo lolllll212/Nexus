@@ -6,8 +6,6 @@ import {
   Code2,
   Save,
   Search,
-  List,
-  Folder,
   Play,
   Copy,
   RefreshCw,
@@ -27,8 +25,6 @@ interface ReaWorkbenchProps {
   isOpen: boolean;
   onClose: () => void;
 }
-
-const DEFAULT_API_KEY = 'sk-local-dev';
 
 export const ReaWorkbench: React.FC<ReaWorkbenchProps> = ({
   isOpen,
@@ -50,7 +46,6 @@ export const ReaWorkbench: React.FC<ReaWorkbenchProps> = ({
   const [blueprintSteps, setBlueprintSteps] = useState<string>('');
   const [blueprintFiles, setBlueprintFiles] = useState<string>('');
   const [blueprintVerify, setBlueprintVerify] = useState<string>('');
-  const [blueprintTools, setBlueprintTools] = useState<string>('');
   const [blueprintTags, setBlueprintTags] = useState<string>('rea');
 
   // Load available REA tools on open
@@ -79,7 +74,6 @@ export const ReaWorkbench: React.FC<ReaWorkbenchProps> = ({
   }, [loadBlueprints]);
 
   const toolNames = Object.keys(tools);
-  const toolDescriptions = Object.values(tools);
 
   const handleAnalyze = async () => {
     if (!selectedTool || !targetPath) {
@@ -151,7 +145,7 @@ export const ReaWorkbench: React.FC<ReaWorkbenchProps> = ({
   };
 
   const copyResult = () => {
-    navigator.clipboard.writeText(result);
+    navigator.clipboard.writeText(result).catch(() => undefined);
   };
 
   return (
@@ -355,15 +349,6 @@ export const ReaWorkbench: React.FC<ReaWorkbenchProps> = ({
                 value={blueprintVerify}
                 onChange={(e) => setBlueprintVerify(e.target.value)}
                 placeholder="check1, check2"
-                className="w-full p-2 rounded-xl bg-slate-950 border border-slate-800 text-[10.5px] font-mono text-emerald-200 focus:outline-none focus:border-emerald-400"
-              />
-            </div>
-            <div>
-              <div className="text-[9px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Tools (comma separated)</div>
-              <input
-                value={blueprintTools}
-                onChange={(e) => setBlueprintTools(e.target.value)}
-                placeholder="inspect_pe_resources"
                 className="w-full p-2 rounded-xl bg-slate-950 border border-slate-800 text-[10.5px] font-mono text-emerald-200 focus:outline-none focus:border-emerald-400"
               />
             </div>

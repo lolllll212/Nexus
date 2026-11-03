@@ -1499,14 +1499,16 @@ class ProcessMessageUseCase:
             if not tool_calls:
                 # tool_choice="required"/"any": the model must call at least
                 # one tool before it may answer. Nudge instead of answering.
-                if profile.tool_choice in ("required", "any"):
+                # Skip if no tools are available — otherwise we'd loop forever.
+                if profile.tool_choice in ("required", "any") and tool_catalog:
                     context.append({"role": "assistant", "content": reasoning})
                     context.append(
                         {
                             "role": "system",
                             "content": (
-                                "tool_choice=required: you must call at least one tool "
-                                "before answering. Issue a TOOL_CALL for a relevant tool."
+                                f"tool_choice={profile.tool_choice}: you must call at "
+                                f"least one tool before answering. Issue a TOOL_CALL "
+                                f"for a relevant tool."
                             ),
                         }
                     )
