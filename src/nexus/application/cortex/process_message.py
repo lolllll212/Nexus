@@ -1111,7 +1111,12 @@ class ProcessMessageUseCase:
                     repair_attempts_used=repair_attempts_used,
                     exhausted=True,
                 )
-            except LLMUnavailableError:
+            except LLMUnavailableError as exc:
+                logger.error(
+                    "LLM unavailable on casual turn (session=%s): %s",
+                    getattr(conversation, "session_id", "unknown"),
+                    exc,
+                )
                 # Same contract as the loop: surface the outage through the
                 # graceful fallback instead of a 500.
                 fallback = await self._build_unavailable_fallback(context, active_tools)
@@ -1242,7 +1247,14 @@ class ProcessMessageUseCase:
                     repair_attempts_used=repair_attempts_used,
                     exhausted=True,
                 )
-            except LLMUnavailableError:
+            except LLMUnavailableError as exc:
+                logger.error(
+                    "LLM unavailable on ReAct turn (session=%s): %s",
+                    getattr(conversation, "session_id", "unknown"),
+                    exc,
+                )
+                # Same contract as the loop: surface the outage through the
+                # graceful fallback instead of a 500.
                 fallback = await self._build_unavailable_fallback(context, active_tools)
                 return fallback, self._assess_candidate(
                     profile,
