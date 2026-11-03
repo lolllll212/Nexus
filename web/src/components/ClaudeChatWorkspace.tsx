@@ -53,6 +53,7 @@ import {
   SquarePen,
   Telescope,
   Trash2,
+  Undo,
   Unlock,
   Volume2,
   VolumeX,
@@ -109,6 +110,14 @@ interface ClaudeChatWorkspaceProps {
   onStopGeneration?: () => void;
   queuedCount?: number;
 
+  checkpoints?: CheckpointItem[];
+  artifacts?: ChatArtifact[];
+  animatingTool?: { toolId: string; toolName: string; target: string | null } | null;
+  undoFileOp?: () => Promise<void>;
+  editPrompt?: () => Promise<void>;
+  turnTokens?: number;
+  turnElapsed?: string;
+
   modelCatalog: ModelCatalog;
   selectedModelId: string;
   onModelChange: (modelId: string) => void;
@@ -142,6 +151,27 @@ interface ArtifactItem {
   language: string;
   code: string;
   messageId: string;
+}
+
+interface CheckpointItem {
+  step: number;
+  tool_id: string;
+  tool_name: string;
+  target: string | null;
+  status: string;
+  ok: boolean;
+  summary: string;
+  ts: number;
+}
+
+interface ChatArtifact {
+  id: string;
+  kind: string;
+  title: string;
+  content: string;
+  language: string;
+  metadata?: Record<string, unknown>;
+  created_at?: number;
 }
 
 type ContentSegment =
@@ -502,6 +532,13 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
   onSendMessage,
   onStopGeneration,
   queuedCount = 0,
+  checkpoints = [],
+  artifacts = [],
+  animatingTool = null,
+  undoFileOp,
+  editPrompt,
+  turnTokens = 0,
+  turnElapsed = '0.0',
   modelCatalog,
   selectedModelId,
   onModelChange,
@@ -538,6 +575,7 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [expandedThinkingIds, setExpandedThinkingIds] = useState<Set<string>>(() => new Set());
+  const [workingOpen, setWorkingOpen] = useState(false);
   const [isDictating, setIsDictating] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -587,8 +625,8 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
   );
   const visibleMessages = useMemo(() => messages.filter((message) => !isWelcomeMessage(message)), [messages]);
   const hasConversation = visibleMessages.length > 0;
-  const artifacts = useMemo(() => extractArtifacts(visibleMessages), [visibleMessages]);
-  const selectedArtifact = artifacts.find((artifact) => artifact.id === selectedArtifactId) || artifacts[0] || null;
+  const messageArtifacts = useMemo(() => extractArtifacts(visibleMessages), [visibleMessages]);
+  const selectedArtifact = messageArtifacts.find((artifact) => artifact.id === selectedArtifactId) || messageArtifacts[0] || null;
   const currentSession = sessions.find((session) => session.id === currentSessionId) || null;
   const filteredSessions = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -1257,7 +1295,7 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
       /^(Connecting to NEXUS|NEXUS is (processing|reasoning|verifying)|Nexus is (working|reasoning|verifying))/.test(
         message.content,
       );
-    const thinking = capabilities.extendedThinking ? cleanThinkingText(message.thinking, message.content) : '';
+    const thinking = cleanThinkingText(message.thinking, message.content);
     const modelName = message.model ? getModelById(modelCatalog.models, message.model)?.name || message.model.split('/').pop() : null;
     const visibleTools = (message.toolsUsed || []).filter((tool) => tool !== 'system_boot' && tool !== 'ast_sandbox_guard');
     const effectiveEffort = message.execution?.effective_effort
@@ -1286,22 +1324,24 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
             </div>
           ) : (
             <>
-              {thinking && (
-                <div className="mb-4 overflow-hidden rounded-2xl border border-[#ded8f0] bg-[linear-gradient(135deg,rgba(255,246,238,0.9),rgba(243,240,255,0.88),rgba(235,250,246,0.82))] shadow-sm">
+              {/* Claude-style: all thinking visible in prominent expandable blocks */}
+              {thinking && thinking.split('\n\n').filter(Boolean).map((thought, idx) => (
+                <div key={`${message.id}-think-${idx}`} className="mb-3 overflow-hidden rounded-xl border border-[#334155] bg-[#0f1012] shadow-sm animate-in fade-in slide-in-from-top-4 duration-300">
                   <button
                     type="button"
-                    onClick={() => toggleThinking(message.id)}
-                    className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm font-medium text-[#6f6c64]"
+                    onClick={() => toggleThinking(`${message.id}-${idx}`)}
+                    className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-xs font-bold text-[#c084fc] bg-[#111214] border-b border-[#334155]"
                   >
-                    <Brain className="h-4 w-4 text-[#d97757]" />
-                    Extended thinking
-                    <ChevronRight className={`ml-auto h-4 w-4 transition-transform ${expandedThinkingIds.has(message.id) ? 'rotate-90' : ''}`} />
+                    <Brain className="h-3.5 w-3.5 text-[#c084fc]" />
+                    <span className="text-[#a855f7]">Thinking</span>
+                    <span className="ml-auto text-xs text-[#64748b]">step {idx + 1}</span>
+                    <ChevronRight className={`ml-1 h-3.5 w-3.5 transition-transform ${expandedThinkingIds.has(`${message.id}-${idx}`) ? 'rotate-90' : ''}`} />
                   </button>
-                  {expandedThinkingIds.has(message.id) && (
-                    <div className="whitespace-pre-wrap border-t border-[#e3ded2] px-4 py-3 text-sm leading-6 text-[#625f58]">{thinking}</div>
+                  {expandedThinkingIds.has(`${message.id}-${idx}`) && (
+                    <div className="whitespace-pre-wrap border-t border-[#334155] px-4 py-3 text-xs leading-5 text-[#cbd5e1] bg-[#0b0b0c]">{thought}</div>
                   )}
                 </div>
-              )}
+              ))}
               {parseContentSegments(message.content).map((segment, index) =>
                 segment.type === 'code'
                   ? renderCodeBlock(segment, `${message.id}-${index}`)
@@ -1309,6 +1349,16 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
               )}
             </>
           )}
+
+          {/* Turn stats: tokens burned + elapsed time */}
+          <div className="mt-3 flex items-center gap-2 text-xs text-[#85817a]">
+            <span className="rounded-full border border-[#334155] bg-[#161619] px-2.5 py-1 font-mono text-[#d8d8dd]">
+              {turnTokens} tok
+            </span>
+            <span className="rounded-full border border-[#334155] bg-[#161619] px-2.5 py-1 font-mono text-[#d8d8dd]">
+              {turnElapsed}s
+            </span>
+          </div>
 
           {(visibleTools.length > 0 ||
             modelName ||
@@ -1743,6 +1793,112 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
     </div>
   );
 
+  const renderWorkingPanel = () => {
+    if (!workingOpen) return null;
+    return (
+      <div className="mx-auto w-full max-w-[820px] mb-6">
+        {/* OpenCode CLI tool animation toast */}
+        {animatingTool && (
+          <div className="flex items-center gap-2 mb-3 rounded-xl border border-[#ddd8cc] bg-white px-3 py-2 shadow-sm animate-pulse">
+            <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold">
+              ▸
+            </div>
+            <span className="text-sm font-medium text-[#262624]">Running {animatingTool.toolName}</span>
+            {animatingTool.target && (
+              <span className="text-xs text-[#6f6c64] truncate max-w-[220px]">{animatingTool.target}</span>
+            )}
+          </div>
+        )}
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-2">
+            <PanelLeftClose className="h-4 w-4 text-[#85817a]" />
+            <span className="font-semibold text-xs uppercase tracking-[0.16em] text-[#6f6c64]">Nexus working</span>
+            <span className="rounded-full border border-[#ddd8cc] bg-white px-2 py-0.5 text-[10px] font-medium text-[#55534d]">{checkpoints.length} step{checkpoints.length === 1 ? '' : 's'}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setWorkingOpen(false)}
+            className="flex items-center gap-1 rounded-full border border-[#ddd8cc] bg-white px-2.5 py-1 text-xs font-medium text-[#6f6c64] transition-colors hover:bg-[#f3f0e8]"
+          >
+            <X className="h-3.5 w-3.5" /> Close
+          </button>
+          {undoFileOp && (
+            <button
+              type="button"
+              onClick={undoFileOp}
+              disabled={checkpoints.length === 0}
+              className="flex items-center gap-1 rounded-full border border-[#e0dbce] bg-white px-2.5 py-1 text-xs font-medium text-[#9a4b2f] transition-colors hover:bg-[#f6e4db] disabled:opacity-50 disabled:cursor-not-allowed"
+              title="Undo last file write/edit"
+            >
+              <Undo className="h-3.5 w-3.5" /> Undo
+            </button>
+          )}
+        </div>
+        {checkpoints.length === 0 ? (
+          <div className="rounded-xl border border-[#e0dbce] bg-white/60 p-6 text-center text-[#85817a] text-sm">
+            No steps recorded yet. Ask Nexus to write code, create files, or run tools.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {checkpoints.map((cp) => {
+              const artifact = artifacts.find((a) => a.metadata?.path === cp.target || a.title.toLowerCase().includes((cp.target || '').toLowerCase()));
+              return (
+                <div key={`ck-${cp.step}`} className="rounded-xl border border-[#e0dbce] bg-white shadow-sm overflow-hidden">
+                  <div className="border-b border-[#efede6] bg-[#f7f5ef]/60 px-3 py-2.5 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${cp.ok ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>{cp.step}</span>
+                      <span className="font-medium text-sm text-[#262624]">{cp.tool_id}</span>
+                      {cp.target && <span className="text-xs text-[#6f6c64] truncate max-w-[220px]">{cp.target}</span>}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <span className={`text-[10px] font-medium ${cp.ok ? 'text-emerald-600' : 'text-amber-600'}`}>{cp.status === 'done' ? 'done' : 'error'}</span>
+                      <button
+                        type="button"
+                        onClick={() => void undoFileOp?.()}
+                        disabled={checkpoints.length === 0}
+                        className="flex items-center gap-1 rounded-lg border border-[#ddd8cc] bg-white px-2 py-1 text-[10px] font-medium text-[#9a4b2f] transition-colors hover:bg-[#f6e4db] disabled:opacity-50"
+                        title="Undo this write/edit"
+                      >
+                        <Undo className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={editPrompt}
+                        className="flex items-center gap-1 rounded-lg border border-[#ddd8cc] bg-white px-2 py-1 text-[10px] font-medium text-[#7c6cf0] transition-colors hover:bg-[#f3f0ff]"
+                        title="Edit the system prompt"
+                      >
+                        <FilePenLine className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="px-3 py-2.5">
+                    <p className="text-sm leading-5 text-[#35332f]">{cp.summary}</p>
+                    {artifact && (
+                      <div className="mt-2.5 border border-[#e0dbce] rounded-lg bg-[#211f1d] overflow-hidden">
+                        <div className="border-b border-[#34322e] bg-[#2a2825] px-3 py-2 flex items-center justify-between text-xs font-mono text-[#d8d2c4]">
+                          <span>{artifact.kind}</span>
+                          <button
+                            type="button"
+                            onClick={() => void copyText(`ck-copy-${cp.step}`, artifact.content)}
+                            className="flex items-center gap-1 rounded-lg px-2 py-1 text-[#77736a] transition-colors hover:bg-white/10"
+                            title="Copy"
+                          >
+                            <Copy className="h-3 w-3" /> Copy
+                          </button>
+                        </div>
+                        <pre className="p-3 font-mono text-[11px] leading-5 text-[#f1eee7] overflow-auto max-h-[260px]">{artifact.content}</pre>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const renderChatView = () => {
     if (!hasConversation) {
       return (
@@ -1799,6 +1955,7 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
         >
           <div className="mx-auto w-full max-w-[820px] space-y-9 py-8 sm:py-10">
             {visibleMessages.map(renderMessage)}
+            {renderWorkingPanel()}
           </div>
         </div>
         <div className="relative z-[1] shrink-0 bg-[linear-gradient(to_top,rgba(247,245,239,0.94)_0%,rgba(247,245,239,0.74)_62%,transparent_100%)] px-4 pb-4 pt-3">
@@ -1812,6 +1969,15 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
               <ChevronDown className="h-3.5 w-3.5" />
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setWorkingOpen((current) => !current)}
+            className="absolute -top-12 right-20 z-10 flex items-center gap-1.5 rounded-full border border-[#ddd8cc] bg-white/95 px-3 py-2 text-xs font-semibold text-[#55534d] shadow-[0_10px_28px_rgba(61,57,47,0.14)] backdrop-blur transition-all hover:bg-[#f3f0e8] ${workingOpen ? 'bg-[#f7f5ef] text-[#262624]' : ''}"
+          >
+            <FileText className={`h-3.5 w-3.5 ${workingOpen ? 'text-emerald-600' : 'text-[#55534d]'}`} />
+            Working
+            {checkpoints.length > 0 && <span className="rounded-full bg-[#262624] px-1.5 py-0.5 text-[10px] font-bold text-white">{checkpoints.length}</span>}
+          </button>
           <div className="mx-auto w-full max-w-[820px]">
             {renderComposer()}
             <p className="mt-2 text-center text-[11px] text-[#aaa69d]">
@@ -2539,7 +2705,7 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
             <div className="mt-5 grid grid-cols-3 gap-3 text-center">
               <div className="rounded-2xl bg-[#fbfaf7] p-3"><div className="text-xl font-semibold">{tools.length || '—'}</div><div className="mt-1 text-[11px] uppercase tracking-wider text-[#aaa69d]">Tools</div></div>
               <div className="rounded-2xl bg-[#fbfaf7] p-3"><div className="text-xl font-semibold">{sessions.length}</div><div className="mt-1 text-[11px] uppercase tracking-wider text-[#aaa69d]">Chats</div></div>
-              <div className="rounded-2xl bg-[#fbfaf7] p-3"><div className="text-xl font-semibold">{artifacts.length}</div><div className="mt-1 text-[11px] uppercase tracking-wider text-[#aaa69d]">Artifacts</div></div>
+              <div className="rounded-2xl bg-[#fbfaf7] p-3"><div className="text-xl font-semibold">{messageArtifacts.length}</div><div className="mt-1 text-[11px] uppercase tracking-wider text-[#aaa69d]">Artifacts</div></div>
             </div>
             <div className="mt-5 flex flex-wrap gap-2">
               <button type="button" onClick={() => insertPrompt('Use list_directory to explore the workspace root and summarize the project structure.', 'code')} className="rounded-full bg-[#262624] px-4 py-2 text-xs font-semibold text-white">Explore files</button>
@@ -2597,7 +2763,7 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
       <div className="mx-auto w-full max-w-[1080px]">
         <h2 className="font-serif text-4xl font-normal text-[#3d392f]">Artifacts</h2>
         <p className="mt-2 text-[15px] text-[#77736a]">Code and structured outputs created in this conversation.</p>
-        {artifacts.length === 0 ? (
+        {messageArtifacts.length === 0 ? (
           <div className="mt-8 rounded-[28px] border border-dashed border-[#d8d3c7] bg-white/60 px-6 py-16 text-center">
             <Blocks className="mx-auto h-10 w-10 text-[#c9c2b2]" />
             <h3 className="mt-4 font-medium text-[#262624]">No artifacts yet</h3>
@@ -2607,7 +2773,7 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
         ) : (
           <div className="mt-6 grid gap-4 lg:grid-cols-[300px_minmax(0,1fr)]">
             <div className="space-y-2">
-              {artifacts.map((artifact) => (
+              {messageArtifacts.map((artifact) => (
                 <button
                   key={artifact.id}
                   type="button"

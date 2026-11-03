@@ -148,7 +148,14 @@ export interface ChatStreamEvent {
   type: string;
   content?: string;
   tool_id?: string;
+  tool_name?: string;
   session_id?: string | null;
+  step?: number;
+  target?: string | null;
+  status?: string;
+  summary?: string;
+  ok?: boolean;
+  ts?: number;
   model?: string;
   model_source?: string;
   provider_status?: string;
@@ -163,6 +170,23 @@ export interface ChatStreamEvent {
   response_id?: string;
   guardrail?: Record<string, unknown>;
   context_sources?: Array<Record<string, unknown>>;
+  usage?: Array<{
+    prompt_tokens: number;
+    completion_tokens: number;
+    total_tokens: number;
+    cached_tokens: number;
+    model: string;
+    provider: string;
+  }>;
+  artifact?: {
+    id: string;
+    kind: string;
+    title: string;
+    content: string;
+    language: string;
+    metadata: Record<string, unknown>;
+    created_at: number;
+  };
 }
 
 export interface NexusChatOptions {
@@ -349,5 +373,33 @@ export async function saveBlueprint(req: BlueprintSaveRequest): Promise<Blueprin
   return nexusJson<BlueprintSaveResponse>('/api/blueprints', {
     method: 'POST',
     body: JSON.stringify(req),
+  });
+}
+
+export interface UndoResult {
+  ok: boolean;
+  target?: string;
+  tool_name?: string;
+  action?: string;
+  previous_content?: string | null;
+  error?: string;
+}
+
+export async function undoFileOperation(sessionId: string): Promise<UndoResult> {
+  return nexusJson<UndoResult>('/v1/chat/undo', {
+    method: 'POST',
+    body: JSON.stringify({ session_id: sessionId }),
+  });
+}
+
+export interface EditPromptResult {
+  status: string;
+  session_id: string;
+}
+
+export async function editSystemPrompt(sessionId: string, systemPrompt: string): Promise<EditPromptResult> {
+  return nexusJson<EditPromptResult>('/v1/chat/edit-prompt', {
+    method: 'POST',
+    body: JSON.stringify({ session_id: sessionId, system_prompt: systemPrompt }),
   });
 }

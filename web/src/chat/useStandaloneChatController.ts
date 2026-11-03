@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { nexusChatStream } from '../api';
+import { nexusChatStream, type ChatStreamEvent, undoFileOperation, editSystemPrompt } from '../api';
 import {
   FALLBACK_CATALOG,
   fetchModelCatalog,
@@ -51,6 +51,27 @@ interface QueuedChatCommand {
   model: string;
   capabilities: ChatCapabilities;
   sessionId: string;
+}
+
+interface CheckpointRecord {
+  step: number;
+  tool_id: string;
+  tool_name: string;
+  target: string | null;
+  status: string;
+  ok: boolean;
+  summary: string;
+  ts: number;
+}
+
+interface ArtifactRecord {
+  id: string;
+  kind: string;
+  title: string;
+  content: string;
+  language: string;
+  metadata: Record<string, unknown>;
+  created_at: number;
 }
 
 function createChatWelcomeMessage(): ConversationalMessage {
@@ -116,8 +137,14 @@ export function useStandaloneChatController() {
   const [currentSessionId, setCurrentSessionId] = useState<string>(() => newSessionId());
   const [isHistoryLoading, setIsHistoryLoading] = useState(false);
   const [queuedCount, setQueuedCount] = useState(0);
+  const [checkpoints, setCheckpoints] = useState<CheckpointRecord[]>([]);
+  const [artifacts, setArtifacts] = useState<ArtifactRecord[]>([]);
+  const [turnTokens, setTurnTokens] = useState<number>(0);
+  const [turnElapsed, setTurnElapsed] = useState<string>('0.0');
+  const [animatingTool, setAnimatingTool] = useState<{ toolId: string; toolName: string; target: string | null } | null>(null);
 
   const commandQueueRef = useRef<QueuedChatCommand[]>([]);
+  const startTimeRef = useRef<number>(0);
   const isProcessingRef = useRef(false);
   const activeControllerRef = useRef<AbortController | null>(null);
   const speechGatesQueueRef = useRef(false);
@@ -315,6 +342,12 @@ export function useStandaloneChatController() {
     activeControllerRef.current = generationController;
     isProcessingRef.current = true;
     setAgentStatus('thinking');
+    startTimeRef.current = Date.now();
+
+    setCheckpoints([]);
+    setArtifacts([]);
+    setTurnTokens(0);
+    setTurnElapsed('0.0');
 
     const diff = difficultyForQuery(next.query);
     const userMsg = next.userMessage;
@@ -360,7 +393,45 @@ export function useStandaloneChatController() {
             if (event.quality) finalQuality = event.quality;
             if (event.type === 'tool_call' && event.tool_id) toolsUsed.add(event.tool_id);
 
+            if (event.type === 'checkpoint' && event.step != null) {
+              setCheckpoints((prev) => [
+                ...prev,
+                {
+                  step: event.step,
+                  tool_id: event.tool_id || 'tool',
+                  tool_name: event.tool_name || 'tool',
+                  target: event.target ?? null,
+                  status: event.status || 'done',
+                  ok: event.ok !== false,
+                  summary: event.summary || '',
+                  ts: event.ts || Date.now(),
+                },
+              ]);
+            }
+
+            if (event.type === 'artifact' && event.artifact) {
+              setArtifacts((prev) => [...prev, event.artifact]);
+            }
+
+            if (event.type === 'tool_start') {
+              setAnimatingTool({
+                toolId: event.tool_id || '',
+                toolName: event.tool_name || 'tool',
+                target: event.target ?? null,
+              });
+            }
+
+            if (event.type === 'tool_end') {
+              setAnimatingTool(null);
+            }
+
             if (event.type === 'metadata') {
+              let turnTokens = 0;
+              (event.usage || []).forEach((u) => {
+                if (u && typeof u.total_tokens === 'number') turnTokens += u.total_tokens;
+              });
+              setTurnTokens((prev) => prev + turnTokens);
+              setTurnElapsed(((Date.now() - startTimeRef.current) / 1000).toFixed(1));
               setMessages((prev) =>
                 prev.map((item) =>
                   item.id === assistantId
@@ -577,6 +648,30 @@ export function useStandaloneChatController() {
     activeControllerRef.current?.abort();
   }, []);
 
+  const undoFileOp = useCallback(async () => {
+    if (!currentSessionIdRef.current) return;
+    try {
+      const result = await undoFileOperation(currentSessionIdRef.current);
+      if (result.ok) {
+        // Remove the last checkpoint from UI
+        setCheckpoints((prev) => prev.slice(0, -1));
+      }
+    } catch {
+      // Undo failures are surfaced by the backend error response.
+    }
+  }, []);
+
+  const editPrompt = useCallback(async () => {
+    if (!currentSessionIdRef.current) return;
+    const next = window.prompt('Edit the system prompt for this session:', '');
+    if (next === null || next.trim() === '') return;
+    try {
+      await editSystemPrompt(currentSessionIdRef.current, next.trim());
+    } catch {
+      // Edit-prompt failures are surfaced by the backend error response.
+    }
+  }, []);
+
   const stopSpeaking = useCallback(() => {
     const shouldResumeQueue = speechGatesQueueRef.current;
     speechGatesQueueRef.current = false;
@@ -622,6 +717,13 @@ export function useStandaloneChatController() {
     onSendMessage: sendMessage,
     onStopGeneration: stopGeneration,
     queuedCount,
+    checkpoints,
+    artifacts,
+    animatingTool,
+    undoFileOp,
+    editPrompt,
+    turnTokens,
+    turnElapsed,
     modelCatalog,
     selectedModelId,
     onModelChange: handleModelChange,

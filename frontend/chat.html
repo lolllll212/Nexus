@@ -133,6 +133,8 @@
     border: 1px solid #33333d; color: var(--success-muted); background: #1a1a20;
   }
   .chip.tool { border-color: rgba(33,33,43,1); color: var(--accent); background: #1a1a20; }
+  .chip.stat { border-color: #33333d; color: #d8d8dd; background: #161619; }
+  .chip.stat .val { font-weight: 700; color: #f59e0b; }
 
   .typing { display: inline-flex; gap: 5px; padding: 4px 2px; }
   .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--success-muted); animation: blink 1.2s infinite; }
@@ -830,7 +832,7 @@ function saveDraft() {
   try { sessionStorage.setItem(CHAT_DRAFT_KEY, input.value); } catch (_) {}
 }
 
-function addMsg(role, text, extras) {
+function addMsg(role, text, extras, totalTokens, elapsedSeconds) {
   const row = document.createElement('div');
   row.className = 'row ' + (role === 'user' ? 'user' : 'bot');
   const who = role === 'user' ? 'OPERATOR' : 'NEXUS · J.A.R.V.I.S.';
@@ -842,6 +844,12 @@ function addMsg(role, text, extras) {
     if (extras.nodes && extras.nodes.length) bits.push('<span class="chip">' + extras.nodes.length + ' nodes</span>');
     if (bits.length) chips = '<div class="chips">' + bits.join('') + '</div>';
   }
+  let stats = '';
+  if (role !== 'user' && (totalTokens || totalTokens === 0)) {
+    const t = totalTokens != null ? totalTokens : 0;
+    const e = elapsedSeconds != null ? elapsedSeconds : '0.0';
+    stats = '<span class="chip stat"><span class="val">' + t + ' tok</span> · ' + e + 's</span>';
+  }
   let think = '';
   if (extras && extras.reasoning) {
     const dur = extras.reasoningMs ? '<span class="dur">' + escapeHtml(extras.reasoningMs) + '</span>' : '';
@@ -851,7 +859,7 @@ function addMsg(role, text, extras) {
       '<div class="thinking-body"></div></div>';
   }
   row.innerHTML =
-    '<div class="bubble"><div class="meta"><span>' + who + '</span><span>' + now() + '</span></div>' +
+    '<div class="bubble"><div class="meta"><span>' + who + '</span>' + stats + '<span>' + now() + '</span></div>' +
     think +
     '<div class="txt"></div>' + chips + '</div>';
   if (think) {
@@ -937,6 +945,8 @@ async function ask(text) {
   let thinkCount = 0;
   let lastEventTime = performance.now();
   let currentSessionId = null;
+  let totalTokens = 0;
+  let modelsUsed = new Set();
   
   try {
     const r = await fetch('/v1/chat/stream', {
@@ -1140,6 +1150,15 @@ async function ask(text) {
         // Hide animation toast when tool finishes
         const anim = document.getElementById('tool-anim');
         if (anim) anim.classList.remove('active');
+      } else if (eventType === 'metadata') {
+        // Capture token usage and model info from the stream metadata frame
+        const usage = data.usage || [];
+        let turnTokens = 0;
+        usage.forEach((u) => {
+          if (u && typeof u.total_tokens === 'number') turnTokens += u.total_tokens;
+          if (u && u.model) modelsUsed.add(u.model);
+        });
+        totalTokens += turnTokens;
       } else if (eventType === 'answer') {
         answerBuffer = data.content || '';
       } else if (eventType === 'subtask' || eventType === 'exploration') {
@@ -1198,14 +1217,14 @@ async function ask(text) {
     // If we have an answer, show it
     if (answerBuffer) {
       const d = { answer: answerBuffer, tools_used: [], memories_recalled: 0 };
-      addMsg('bot', answerBuffer, d);
+      addMsg('bot', answerBuffer, d, totalTokens, ((performance.now() - t0) / 1000).toFixed(1));
       speak(answerBuffer);
     } else if (thoughtBuffer) {
       const d = { answer: thoughtBuffer, tools_used: [], memories_recalled: 0 };
-      addMsg('bot', thoughtBuffer, d);
+      addMsg('bot', thoughtBuffer, d, totalTokens, ((performance.now() - t0) / 1000).toFixed(1));
       speak(thoughtBuffer);
     } else {
-      addMsg('bot', 'The cortex returned no content.');
+      addMsg('bot', 'The cortex returned no content.', null, totalTokens, ((performance.now() - t0) / 1000).toFixed(1));
     }
     lat.textContent = 'answered in ' + ((performance.now() - t0) / 1000).toFixed(1) + 's';
   } catch (err) {
