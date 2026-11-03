@@ -118,9 +118,12 @@ class SubprocessSandbox(Sandbox):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(content, encoding="utf-8")
 
+            # ``test_command`` is a shell command string (the Docker sandbox
+            # runs it through ``sh -c``); execute it the same way here so
+            # quoted interpreter paths survive intact.
             try:
-                proc = await asyncio.create_subprocess_exec(
-                    *test_command.split(),
+                proc = await asyncio.create_subprocess_shell(
+                    test_command,
                     cwd=str(workdir),
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
@@ -132,6 +135,7 @@ class SubprocessSandbox(Sandbox):
             return {
                 "output": stdout.decode()[-2000:],
                 "error": (stderr.decode() or stdout.decode())[-2000:] if proc.returncode else "",
+                "returncode": proc.returncode,
                 "duration_ms": int((time.monotonic() - started) * 1000),
             }
 

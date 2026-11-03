@@ -54,6 +54,7 @@ from nexus.domain.ports.activity_feed import ActivityFeed
 from nexus.domain.ports.auth import Authenticator
 from nexus.domain.ports.autonomy import AutonomyPolicy
 from nexus.domain.ports.cognition import ActionPolicyStore, CorticalColumnRegistry
+from nexus.domain.ports.cost_tracker import CostTracker
 from nexus.domain.ports.deployment import DeploymentProvider
 from nexus.domain.ports.event_bus import Event, EventBus, EventTopic
 from nexus.domain.ports.execution import ToolExecutor
@@ -61,6 +62,8 @@ from nexus.domain.ports.goal_repository import GoalRepository
 from nexus.domain.ports.llm_provider import EmbeddingProvider, LLMProvider
 from nexus.domain.ports.memory_repository import ConceptRepository, MemoryRepository, ShortTermMemory
 from nexus.domain.ports.observability import Metrics, Tracer
+from nexus.domain.ports.prompt_cache import PromptCache
+from nexus.domain.ports.prompt_store import PromptStore
 from nexus.domain.ports.quota import QuotaService
 from nexus.domain.ports.rate_limiter import RateLimiter
 from nexus.domain.ports.sandbox import Sandbox
@@ -68,6 +71,7 @@ from nexus.domain.ports.secrets import SecretStore
 from nexus.domain.ports.speech import SpeechToText, TextToSpeech
 from nexus.domain.ports.swarm import AgentRepository, SwarmRepository
 from nexus.domain.ports.tool_registry import ToolRegistry
+from nexus.domain.ports.workspace_repository import WorkspaceRepository
 from nexus.domain.value_objects.execution_quality import normalize_effort
 from nexus.domain.value_objects.synapse import SynapseConfig
 
@@ -254,6 +258,9 @@ class Container:
         self.authenticator: Authenticator = self._build_authenticator()
         self.tracer: Tracer = self._build_tracer()
         self.metrics: Metrics = self._build_metrics()
+        self.cost_tracker: CostTracker = self._build_cost_tracker()
+        self.prompt_store: PromptStore = self._build_prompt_store()
+        self.prompt_cache: PromptCache = self._build_prompt_cache()
         self.agent_telemetry = self._build_agent_telemetry()
         self.rate_limiter: RateLimiter = self._build_rate_limiter()
         self.quota: QuotaService = self._build_quota()
@@ -273,6 +280,7 @@ class Container:
         self.memory_repo: MemoryRepository = self._build_memory_repo()
         self.synapse: SynapseConfig = SynapseConfig()
         self.concept_repo: ConceptRepository = self._build_concept_repo()
+        self.workspace_repo: WorkspaceRepository = self._build_workspace_repo()
         self.working_memory: ShortTermMemory = self._build_working_memory()
         self.history_store = self._build_history_store()
         self.ai_feedback_store = self._build_ai_feedback_store()
@@ -306,6 +314,10 @@ class Container:
             quality_gate_enabled=self.ai_execution_config["quality_gate_enabled"],
             native_tool_calling_enabled=self.ai_execution_config["native_tool_calling_enabled"],
             quality_max_repairs=self.ai_execution_config["quality_max_repairs"],
+            workspace_repo=self.workspace_repo,
+            cost_tracker=self.cost_tracker,
+            prompt_store=self.prompt_store,
+            prompt_cache=self.prompt_cache,
         )
         # A second cortex instance bound to the background LLM, so autonomous
         # steps run on the cheap/local provider instead of the interactive one.
@@ -318,12 +330,14 @@ class Container:
             executor=self.executor,
             event_bus=self.event_bus,
             session_manager=self.session_manager,
+            workspace_repo=self.workspace_repo,
             tracer=self.tracer,
             metrics=self.metrics,
             guardrail_policy=self.ai_guardrail_policy,
             quality_gate_enabled=self.ai_execution_config["quality_gate_enabled"],
             native_tool_calling_enabled=self.ai_execution_config["native_tool_calling_enabled"],
             quality_max_repairs=self.ai_execution_config["quality_max_repairs"],
+            cost_tracker=self.cost_tracker,
         )
         # Subconscious + dreaming loops use the background (local/cheap) LLM.
         self.entity_synthesis = EntitySynthesisUseCase(
@@ -478,6 +492,27 @@ class Container:
         from nexus.infrastructure.adapters.observability.observability import InMemoryMetrics
 
         return InMemoryMetrics()
+
+    def _build_cost_tracker(self) -> CostTracker:
+        """Process-local token/cost accounting; real provider counts only."""
+        from nexus.infrastructure.adapters.persistence.inmemory_cost_tracker import InMemoryCostTracker
+
+        return InMemoryCostTracker()
+
+    def _build_prompt_store(self) -> PromptStore:
+        """Process-local prompt version store, seeded with the built-in ReAct prompt."""
+        from nexus.application.cortex.react_prompt import REACT_PROMPT_NAME, REACT_SYSTEM_PROMPT
+        from nexus.infrastructure.adapters.persistence.inmemory_prompt_store import InMemoryPromptStore
+
+        store = InMemoryPromptStore()
+        store.seed(REACT_PROMPT_NAME, REACT_SYSTEM_PROMPT)
+        return store
+
+    def _build_prompt_cache(self) -> PromptCache:
+        """Process-local prompt-prefix cache (bounded LRU)."""
+        from nexus.infrastructure.adapters.persistence.inmemory_prompt_cache import InMemoryPromptCache
+
+        return InMemoryPromptCache()
 
     def _build_activity_feed(self) -> ActivityFeed:
         from nexus.infrastructure.adapters.observability.activity_feed import InMemoryActivityFeed
@@ -678,6 +713,18 @@ class Container:
             password=self.config.neo4j_password,
             synapse=self.synapse,
         )
+
+    def _build_workspace_repo(self) -> WorkspaceRepository:
+        """Conversation workspace files.
+
+        Always in-process for now; an external backend can be added later
+        without touching the application layer.
+        """
+        from nexus.infrastructure.adapters.persistence.inmemory_workspace_repository import (
+            InMemoryWorkspaceRepository,
+        )
+
+        return InMemoryWorkspaceRepository()
 
     def _build_working_memory(self) -> ShortTermMemory:
         if self.config.infra_backend == "memory":

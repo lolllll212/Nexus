@@ -224,7 +224,8 @@ never creates or pushes a remote repository by itself.
 `infrastructure/api/routes/`: `chat`, `memory`, `tools`, `coding`, `goals`,
 `swarm`, `graph`, `system`, `telemetry`, `research`, `analyze`, `workflows`,
 `mcp`, `multimodal`, `audio`, `nim`, `integrations`, `coding_assistant`,
-`workspace`, `history`, `models`, `ai_feedback`.
+`workspace`, `history`, `models`, `ai_feedback`, `costs`, `llm`, `prompts`,
+`rea`.
 
 ### Chat history and model changer
 

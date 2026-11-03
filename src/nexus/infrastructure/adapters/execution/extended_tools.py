@@ -17,9 +17,11 @@ import math
 import os
 import platform
 import re
+import shlex
 import shutil
 import signal
 import sys
+import tempfile
 import time
 import tomllib
 import uuid
@@ -53,6 +55,31 @@ def get_execution_context() -> dict[str, Any]:
     if ctx is not None:
         return ctx
     return {"tenant_id": "default", "actor": "system", "role": "user"}
+
+
+def get_current_workspace_path() -> Path | None:
+    """Get the current workspace path from execution context."""
+    ctx = get_execution_context()
+    wp = ctx.get("workspace_path")
+    if wp:
+        return Path(wp)
+    return None
+
+
+def resolve_workspace_path(path: str | Path | None, must_exist: bool = False) -> tuple[Path | None, str]:
+    """
+    Resolve a path with workspace context awareness.
+
+    If path is None/empty and there's a current workspace, use the workspace path.
+    Otherwise, delegate to resolve_confined_path.
+    """
+    if not path:
+        ws_path = get_current_workspace_path()
+        if ws_path:
+            return ws_path, ""
+
+    # Empty string but no workspace - let resolve_confined_path handle it
+    return resolve_confined_path(path or "", must_exist=must_exist)
 
 
 DENYLISTED_FILES = {
@@ -538,6 +565,19 @@ def _safe_mtime_iso(path: Path) -> str:
         return ""
 
 
+def _quote_shell_path(path: str | Path) -> str:
+    """Quote a single command-line argument for a shell command string.
+
+    On Windows (``cmd /c``) single quotes are literal characters, so wrap the
+    path in double quotes instead; on POSIX (``sh -c``) ``shlex.quote`` uses
+    single quotes, which is correct there.
+    """
+    s = str(path)
+    if os.name == "nt":
+        return f'"{s}"'
+    return shlex.quote(s)
+
+
 def _read_text_limited(
     path: Path,
     *,
@@ -732,11 +772,39 @@ async def _run_confined_command(
         "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
         "LANG": "en_US.UTF-8",
         "LC_ALL": "en_US.UTF-8",
-        "HOME": str(get_workspace_root()),
-        "TMPDIR": "/tmp",
         "CI": "true",
         "PYTHONDONTWRITEBYTECODE": "1",
     }
+    if os.name == "nt":
+        # A child Python on Windows cannot initialise Winsock without
+        # SystemRoot (``_overlapped`` fails with WinError 10106), and the
+        # interpreter needs TEMP plus PATHEXT to resolve executables. Carry
+        # only these OS plumbing variables over - never the parent's secrets.
+        for key in (
+            "SystemRoot",
+            "SYSTEMROOT",
+            "windir",
+            "WINDIR",
+            "SystemDrive",
+            "COMSPEC",
+            "ComSpec",
+            "PATHEXT",
+            "TEMP",
+            "TMP",
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "NUMBER_OF_PROCESSORS",
+            "PROCESSOR_ARCHITECTURE",
+        ):
+            value = os.environ.get(key)
+            if value:
+                env[key] = value
+        env["HOME"] = env.get("USERPROFILE") or str(get_workspace_root())
+        env["TMPDIR"] = env.get("TEMP") or tempfile.gettempdir()
+    else:
+        env["HOME"] = str(get_workspace_root())
+        env["TMPDIR"] = "/tmp"
     if extra_env:
         env.update({str(key): str(value) for key, value in extra_env.items()})
     bounded_timeout = _clamp_int(timeout, 30, 1, 300)
@@ -2152,7 +2220,7 @@ async def _run_shell(params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _read_file(params: dict[str, Any]) -> dict[str, Any]:
-    resolved, err = resolve_confined_path(params.get("path", ""), must_exist=True)
+    resolved, err = resolve_workspace_path(params.get("path"), must_exist=True)
     if not resolved:
         return {"content": "", "error": err}
     if not resolved.is_file():
@@ -2227,7 +2295,7 @@ async def _read_file(params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _write_file(params: dict[str, Any]) -> dict[str, Any]:
-    resolved, err = resolve_confined_path(params.get("path", ""), must_exist=False)
+    resolved, err = resolve_workspace_path(params.get("path"), must_exist=False)
     if not resolved:
         return {"error": err}
 
@@ -2237,13 +2305,13 @@ async def _write_file(params: dict[str, Any]) -> dict[str, Any]:
 
     content = params.get("content", "")
     resolved.parent.mkdir(parents=True, exist_ok=True)
-    resolved.write_text(content, encoding="utf-8")
+    resolved.write_bytes(content.encode("utf-8"))
     return {"bytes_written": len(content.encode("utf-8")), "path": str(resolved)}
 
 
 async def _list_directory(params: dict[str, Any]) -> dict[str, Any]:
-    target_path = params.get("path", ".")
-    resolved, err = resolve_confined_path(target_path, must_exist=True)
+    target_path = params.get("path")
+    resolved, err = resolve_workspace_path(target_path, must_exist=True)
     if not resolved:
         return {"entries": [], "error": err}
     if not resolved.is_dir():
@@ -2306,7 +2374,7 @@ async def _list_directory(params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _edit_file(params: dict[str, Any]) -> dict[str, Any]:
-    resolved, err = resolve_confined_path(params.get("path", ""), must_exist=True)
+    resolved, err = resolve_workspace_path(params.get("path"), must_exist=True)
     if not resolved:
         return {"error": err, "replacements": 0}
     if not resolved.is_file():
@@ -2345,7 +2413,9 @@ async def _edit_file(params: dict[str, Any]) -> dict[str, Any]:
     replacements = occurrences if replace_all else 1
     updated = content.replace(old_text, new_text) if replace_all else content.replace(old_text, new_text, 1)
     try:
-        resolved.write_text(updated, encoding="utf-8")
+        # Byte-exact write: ``content`` came from decoded bytes, so text-mode
+        # newline translation would append CRs on Windows.
+        resolved.write_bytes(updated.encode("utf-8"))
     except OSError as exc:
         return {"error": f"Could not write edited file: {exc}", "replacements": 0}
     return {
@@ -2361,7 +2431,7 @@ async def _delete_file(params: dict[str, Any]) -> dict[str, Any]:
             "deleted": False,
             "error": "delete_file requires confirm=true after an explicit deletion request.",
         }
-    resolved, err = resolve_confined_path(params.get("path", ""), must_exist=True)
+    resolved, err = resolve_workspace_path(params.get("path"), must_exist=True)
     if not resolved:
         return {"deleted": False, "error": err}
     if not resolved.is_file():
@@ -2383,7 +2453,7 @@ async def _delete_file(params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _create_directory(params: dict[str, Any]) -> dict[str, Any]:
-    resolved, err = resolve_confined_path(params.get("path", ""), must_exist=False)
+    resolved, err = resolve_workspace_path(params.get("path"), must_exist=False)
     if not resolved:
         return {"created": False, "error": err}
     if resolved.exists():
@@ -3073,7 +3143,7 @@ def _css_outline(text: str, max_symbols: int) -> list[dict[str, Any]]:
 
 
 async def _file_outline(params: dict[str, Any]) -> dict[str, Any]:
-    resolved, err = resolve_confined_path(params.get("path", ""), must_exist=True)
+    resolved, err = resolve_workspace_path(params.get("path"), must_exist=True)
     if not resolved:
         return {"error": err, "symbols": []}
     if not resolved.is_file():
@@ -6053,7 +6123,10 @@ def _write_prepared_files(prepared: list[tuple[Path, str]]) -> None:
             originals[destination] = destination.read_bytes() if destination.is_file() else None
         for destination, content in prepared:
             temp = destination.parent / f".nexus-write-{uuid.uuid4().hex}.tmp"
-            temp.write_text(content, encoding="utf-8")
+            # Write bytes, not text: callers read the file as bytes and decode,
+            # so a text-mode write would translate every ``\n`` to ``\r\n`` on
+            # Windows and silently double the file's line endings.
+            temp.write_bytes(content.encode("utf-8"))
             staged.append((destination, temp))
         for destination, temp in staged:
             os.replace(temp, destination)
@@ -6315,7 +6388,7 @@ async def _move_path(params: dict[str, Any]) -> dict[str, Any]:
     source, source_err = resolve_confined_path(params.get("source", ""), must_exist=True)
     if not source:
         return {"moved": False, "error": source_err}
-    destination, dest_err = resolve_confined_path(params.get("destination", ""), must_exist=False)
+    destination, dest_err = resolve_workspace_path(params.get("destination"), must_exist=False)
     if not destination:
         return {"moved": False, "error": dest_err}
     if source == destination:
@@ -6368,7 +6441,7 @@ async def _copy_path(params: dict[str, Any]) -> dict[str, Any]:
     source, source_err = resolve_confined_path(params.get("source", ""), must_exist=True)
     if not source:
         return {"copied": False, "error": source_err}
-    destination, dest_err = resolve_confined_path(params.get("destination", ""), must_exist=False)
+    destination, dest_err = resolve_workspace_path(params.get("destination"), must_exist=False)
     if not destination:
         return {"copied": False, "error": dest_err}
     if source == destination:
@@ -6446,7 +6519,7 @@ async def _delete_directory(params: dict[str, Any]) -> dict[str, Any]:
             "deleted": False,
             "error": "delete_directory requires confirm=true after an explicit deletion request.",
         }
-    resolved, err = resolve_confined_path(params.get("path", ""), must_exist=True)
+    resolved, err = resolve_workspace_path(params.get("path"), must_exist=True)
     if not resolved:
         return {"deleted": False, "error": err}
     if not resolved.is_dir():
@@ -10180,7 +10253,7 @@ async def _process_multimodal_media(params: dict[str, Any]) -> dict[str, Any]:
             filename = source.split("/")[-1] or "media"
     else:
         # Local file path
-        path_candidate, err = resolve_confined_path(source, must_exist=False)
+        path_candidate, err = resolve_workspace_path(source, must_exist=False)
         if path_candidate and path_candidate.is_file():
             try:
                 raw_bytes = path_candidate.read_bytes()
@@ -10240,7 +10313,6 @@ async def _process_multimodal_media(params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _pytest_runner(params: dict[str, Any]) -> dict[str, Any]:
-    import shlex
 
     target = str(params.get("target") or "tests/")
     options = str(params.get("options") or "-q --tb=short")
@@ -10253,7 +10325,9 @@ async def _pytest_runner(params: dict[str, Any]) -> dict[str, Any]:
         # A host subprocess sandbox must use the interpreter that actually has
         # pytest installed; a container sandbox uses its image's ``python``.
         python_command = (
-            shlex.quote(sys.executable) if sandbox.__class__.__name__ == "SubprocessSandbox" else "python"
+            _quote_shell_path(sys.executable)
+            if sandbox.__class__.__name__ == "SubprocessSandbox"
+            else "python"
         )
         test_command = f"{python_command} -m pytest {target} {options}"
         res = await sandbox.run_project(
@@ -10267,7 +10341,7 @@ async def _pytest_runner(params: dict[str, Any]) -> dict[str, Any]:
             sub_sandbox = SubprocessSandbox()
             res = await sub_sandbox.run_project(
                 files,
-                test_command=f"{shlex.quote(sys.executable)} -m pytest {target} {options}",
+                test_command=f"{_quote_shell_path(sys.executable)} -m pytest {target} {options}",
                 timeout=timeout,
             )
         raw_output = (res.get("output", "") + "\n" + res.get("error", "")).strip()

@@ -61,7 +61,10 @@ def _tool(tool_id: str, description: str = "Test tool.") -> Tool:
         id=tool_id,
         name=tool_id,
         description=description,
-        input_schema=JSONSchema(properties={"value": {"type": "string"}}, required=["value"]),
+        input_schema=JSONSchema(
+            properties={"value": {"type": "string"}, "mode": {"type": "string"}},
+            required=["value"],
+        ),
         output_schema=JSONSchema(properties={"result": {"type": "string"}}),
     )
 
@@ -151,9 +154,9 @@ async def test_guard_survives_param_key_reordering():
     """Params hash with sort_keys=True, so key order is not a new call."""
     llm = ScriptedLLM(
         [
-            'TOOL_CALL: {"tool_id": "grep", "params": {"a": 1, "b": 2}}',
-            'TOOL_CALL: {"tool_id": "grep", "params": {"b": 2, "a": 1}}',
-            'TOOL_CALL: {"tool_id": "grep", "params": {"a": 1, "b": 2}}',
+            'TOOL_CALL: {"tool_id": "grep", "params": {"value": "a", "mode": "fast"}}',
+            'TOOL_CALL: {"tool_id": "grep", "params": {"mode": "fast", "value": "a"}}',
+            'TOOL_CALL: {"tool_id": "grep", "params": {"value": "a", "mode": "fast"}}',
         ]
     )
     fake = await _wire(llm, ["grep"])
