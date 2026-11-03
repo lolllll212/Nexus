@@ -1355,6 +1355,11 @@ class ProcessMessageUseCase:
                     if not tools_used:
                         non_progressive_iters += 1
                         if non_progressive_iters >= MAX_NON_PROGRESSIVE_ITERS:
+                            logger.warning(
+                                "ReAct loop non-progressive (session=%s): %d iterations without tool use or progress; degrading",
+                                getattr(conversation, "session_id", "unknown"),
+                                non_progressive_iters,
+                            )
                             fallback = await self._build_unavailable_fallback(context, active_tools)
                             return fallback, self._assess_candidate(
                                 profile,
