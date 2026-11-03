@@ -70,5 +70,13 @@ class Conversation:
         return self.messages[-n:]
 
     def to_llm_context(self, n: int = 10) -> list[dict[str, str]]:
-        """Serialize recent messages for LLM consumption."""
-        return [{"role": m.role.value, "content": m.content} for m in self.recent(n)]
+        """Serialize recent messages for LLM consumption.
+
+        Maps the internal ``nexus`` assistant role to ``assistant`` so
+        providers that strictly validate OpenAI message roles (e.g. NVIDIA NIM)
+        do not reject multi-turn requests with a 400 error.
+        """
+        role_map = {"nexus": "assistant"}
+        return [
+            {"role": role_map.get(m.role.value, m.role.value), "content": m.content} for m in self.recent(n)
+        ]
