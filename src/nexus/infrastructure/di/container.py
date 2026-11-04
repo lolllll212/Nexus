@@ -47,6 +47,7 @@ from nexus.application.subcortex.pattern_detection import PatternDetectionUseCas
 from nexus.application.subcortex.synthesis import EntitySynthesisUseCase
 from nexus.application.subcortex.thalamus import ThalamicGatingUseCase
 from nexus.application.tools.generate_tool import GenerateToolUseCase
+from nexus.application.tools.rl_strategy import RLStrategySelector
 from nexus.application.tools.self_heal import SelfHealUseCase
 from nexus.domain.ports.activity_feed import ActivityFeed
 
@@ -62,6 +63,7 @@ from nexus.domain.ports.goal_repository import GoalRepository
 from nexus.domain.ports.llm_provider import EmbeddingProvider, LLMProvider
 from nexus.domain.ports.memory_repository import ConceptRepository, MemoryRepository, ShortTermMemory
 from nexus.domain.ports.observability import Metrics, Tracer
+from nexus.domain.ports.project_repository import ProjectRepository
 from nexus.domain.ports.prompt_cache import PromptCache
 from nexus.domain.ports.prompt_store import PromptStore
 from nexus.domain.ports.quota import QuotaService
@@ -242,6 +244,15 @@ class Config:
     # "memory"   = fully in-process adapters (offline dreaming, evals, demos).
     infra_backend: str = field(default_factory=lambda: os.getenv("NEXUS_INFRA_BACKEND", "external").lower())
 
+    # ---- OSINT search backends ----
+    # SearXNG instance for advanced open-source intelligence (fallback for DuckDuckGo).
+    searxng_url: str | None = field(
+        default_factory=lambda: os.getenv("SEARXNG_URL") or os.getenv("NEXUS_SEARXNG_URL")
+    )
+    searxng_api_key: str | None = field(
+        default_factory=lambda: os.getenv("SEARXNG_API_KEY") or os.getenv("NEXUS_SEARXNG_API_KEY")
+    )
+
 
 class Container:
     """Composition root - wires all adapters into the use cases."""
@@ -281,6 +292,7 @@ class Container:
         self.synapse: SynapseConfig = SynapseConfig()
         self.concept_repo: ConceptRepository = self._build_concept_repo()
         self.workspace_repo: WorkspaceRepository = self._build_workspace_repo()
+        self.project_repository: ProjectRepository = self._build_project_repository()
         self.working_memory: ShortTermMemory = self._build_working_memory()
         self.history_store = self._build_history_store()
         self.ai_feedback_store = self._build_ai_feedback_store()
@@ -315,9 +327,11 @@ class Container:
             native_tool_calling_enabled=self.ai_execution_config["native_tool_calling_enabled"],
             quality_max_repairs=self.ai_execution_config["quality_max_repairs"],
             workspace_repo=self.workspace_repo,
+            project_repository=self.project_repository,
             cost_tracker=self.cost_tracker,
             prompt_store=self.prompt_store,
             prompt_cache=self.prompt_cache,
+            policy_store=self.policy_store,
         )
         # A second cortex instance bound to the background LLM, so autonomous
         # steps run on the cheap/local provider instead of the interactive one.
@@ -331,6 +345,7 @@ class Container:
             event_bus=self.event_bus,
             session_manager=self.session_manager,
             workspace_repo=self.workspace_repo,
+            project_repository=self.project_repository,
             tracer=self.tracer,
             metrics=self.metrics,
             guardrail_policy=self.ai_guardrail_policy,
@@ -338,6 +353,7 @@ class Container:
             native_tool_calling_enabled=self.ai_execution_config["native_tool_calling_enabled"],
             quality_max_repairs=self.ai_execution_config["quality_max_repairs"],
             cost_tracker=self.cost_tracker,
+            policy_store=self.policy_store,
         )
         # Subconscious + dreaming loops use the background (local/cheap) LLM.
         self.entity_synthesis = EntitySynthesisUseCase(
@@ -371,6 +387,7 @@ class Container:
             policy=self.autonomy_policy,
             tenant_id="default",
         )
+        self.rl_strategy = RLStrategySelector(self.policy_store)
 
         # ---- Autonomous goals (P2) ----
         from nexus.infrastructure.adapters.autonomy.executor import CortexStepExecutor
@@ -725,6 +742,14 @@ class Container:
         )
 
         return InMemoryWorkspaceRepository()
+
+    def _build_project_repository(self) -> ProjectRepository:
+        """Process-local project workspace store."""
+        from nexus.infrastructure.adapters.persistence.inmemory_project_repository import (
+            InMemoryProjectRepository,
+        )
+
+        return InMemoryProjectRepository()
 
     def _build_working_memory(self) -> ShortTermMemory:
         if self.config.infra_backend == "memory":

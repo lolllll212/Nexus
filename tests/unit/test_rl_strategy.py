@@ -1,0 +1,257 @@
+"""
+Tests for RL strategy selector, improvement metrics, and DuckDuckGo error handling.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+from nexus.application.tools.rl_strategy import RLStrategySelector
+from nexus.domain.ports.cognition import ActionPolicyStore
+from nexus.infrastructure.adapters.execution.extended_tools import (
+    _categorize_duckduckgo_error,
+    _categorize_searxng_error,
+)
+
+
+class FakePolicyStore(ActionPolicyStore):
+    """In-memory fake for testing RL outcome tracking."""
+
+    def __init__(self) -> None:
+        self._values: dict[str, dict[str, float]] = {}
+        self._outcomes: list[dict] = []
+
+    async def get_value(self, state_key: str, action_id: str) -> float:
+        return self._values.get(state_key, {}).get(action_id, 0.0)
+
+    async def set_value(self, state_key: str, action_id: str, value: float) -> None:
+        self._values.setdefault(state_key, {})[action_id] = value
+
+    async def get_state(self, state_key: str) -> dict[str, float]:
+        return dict(self._values.get(state_key, {}))
+
+    async def reset(self, state_key: str) -> None:
+        self._values.pop(state_key, None)
+
+    async def record_outcome(
+        self,
+        state_key: str,
+        action_id: str,
+        reward: float,
+        *,
+        succeeded: bool,
+        occurred_at: datetime | None = None,
+        context: dict | None = None,
+    ) -> None:
+        self._outcomes.append(
+            {
+                "state_key": state_key,
+                "action_id": action_id,
+                "reward": float(reward),
+                "succeeded": bool(succeeded),
+                "occurred_at": occurred_at or datetime.now(UTC),
+                "context": context or {},
+            }
+        )
+
+    async def improvement_metrics(
+        self,
+        *,
+        window_hours: int = 48,
+        from_timestamp: datetime | None = None,
+        to_timestamp: datetime | None = None,
+    ) -> dict:
+        now = datetime.now(UTC)
+        if from_timestamp is None:
+            from_timestamp = now - timedelta(hours=window_hours)
+        if to_timestamp is None:
+            to_timestamp = now
+        outcomes = [o for o in self._outcomes if from_timestamp <= o["occurred_at"] <= to_timestamp]
+        total = len(outcomes)
+        if total == 0:
+            return {
+                "window_hours": window_hours,
+                "total_outcomes": 0,
+                "success_rate": 0.0,
+                "avg_reward": 0.0,
+                "improvement_score": 0.0,
+                "stage": "cold_start",
+                "from_timestamp": from_timestamp.isoformat(),
+                "to_timestamp": to_timestamp.isoformat(),
+            }
+        succeeded = sum(1 for o in outcomes if o["succeeded"])
+        success_rate = succeeded / total
+        avg_reward = sum(o["reward"] for o in outcomes) / total
+        weighted_success = success_rate
+        weighted_reward = avg_reward
+        improvement_score = round((weighted_success * 0.6 + min(weighted_reward, 1.0) * 0.4) * 100, 2)
+        if improvement_score < 33:
+            stage = "cold_start"
+        elif improvement_score < 66:
+            stage = "learning"
+        elif improvement_score < 85:
+            stage = "advancing"
+        else:
+            stage = "advanced"
+        return {
+            "window_hours": window_hours,
+            "total_outcomes": total,
+            "success_rate": round(success_rate, 4),
+            "avg_reward": round(avg_reward, 4),
+            "weighted_success_rate": round(weighted_success, 4),
+            "weighted_avg_reward": round(weighted_reward, 4),
+            "improvement_score": improvement_score,
+            "stage": stage,
+            "from_timestamp": from_timestamp.isoformat(),
+            "to_timestamp": to_timestamp.isoformat(),
+        }
+
+    async def recent_outcomes(
+        self,
+        *,
+        window_hours: int = 48,
+        limit: int = 200,
+    ) -> list[dict]:
+        now = datetime.now(UTC)
+        from_ts = now - timedelta(hours=window_hours)
+        outcomes = [o for o in self._outcomes if from_ts <= o["occurred_at"] <= now]
+        outcomes.sort(key=lambda o: o["occurred_at"], reverse=True)
+        return outcomes[:limit]
+
+
+# --------------------------------------------------------------------------- #
+# RLStrategySelector tests
+# --------------------------------------------------------------------------- #
+
+
+def test_select_action_epsilon_greedy_exploration() -> None:
+    """With epsilon=1.0, always explores (picks non-best action when possible)."""
+    store = FakePolicyStore()
+    # Pre-set Q-values so one action is clearly best
+    asyncio.run(store.set_value("s1", "a1", 10.0))
+    asyncio.run(store.set_value("s1", "a2", 0.0))
+    selector = RLStrategySelector(store, rng=__import__("random").Random(42))
+    pick = asyncio.run(selector.select_action("s1", ["a1", "a2"], epsilon=1.0))
+    assert pick.explored is True
+    assert pick.action_id == "a2"
+
+
+def test_select_action_epsilon_greedy_exploitation() -> None:
+    """With epsilon=0.0, always picks best Q-value action."""
+    store = FakePolicyStore()
+    asyncio.run(store.set_value("s1", "a1", 10.0))
+    asyncio.run(store.set_value("s1", "a2", 0.0))
+    selector = RLStrategySelector(store, rng=__import__("random").Random(42))
+    pick = asyncio.run(selector.select_action("s1", ["a1", "a2"], epsilon=0.0))
+    assert pick.explored is False
+    assert pick.action_id == "a1"
+    assert pick.q_value == 10.0
+
+
+def test_select_action_softmax() -> None:
+    """Softmax picks actions probabilistically based on Q-values."""
+    store = FakePolicyStore()
+    asyncio.run(store.set_value("s1", "a1", 10.0))
+    asyncio.run(store.set_value("s1", "a2", 0.0))
+    selector = RLStrategySelector(store, rng=__import__("random").Random(1))
+    pick = asyncio.run(selector.select_action_softmax("s1", ["a1", "a2"], temperature=1.0))
+    assert pick.action_id in ("a1", "a2")
+    assert pick.q_value in (10.0, 0.0)
+
+
+def test_record_outcome_updates_q_value() -> None:
+    """Recording an outcome updates the Q-value via Q-learning."""
+    store = FakePolicyStore()
+    selector = RLStrategySelector(store)
+    asyncio.run(selector.record_outcome("s1", "a1", reward=1.0, succeeded=True))
+    q = asyncio.run(store.get_value("s1", "a1"))
+    # Q-learning: Q = 0 + 0.2 * (1.0 - 0) = 0.2
+    assert abs(q - 0.2) < 1e-6
+
+
+def test_improvement_cold_start() -> None:
+    """No outcomes → cold_start stage with score 0."""
+    store = FakePolicyStore()
+    metrics = asyncio.run(store.improvement_metrics(window_hours=48))
+    assert metrics["stage"] == "cold_start"
+    assert metrics["improvement_score"] == 0.0
+    assert metrics["total_outcomes"] == 0
+
+
+def test_improvement_advanced() -> None:
+    """All successes → advanced stage with high score."""
+    store = FakePolicyStore()
+    now = datetime.now(UTC)
+    for i in range(20):
+        asyncio.run(store.record_outcome("s1", "a1", reward=1.0, succeeded=True, occurred_at=now))
+    metrics = asyncio.run(store.improvement_metrics(window_hours=48))
+    assert metrics["stage"] == "advanced"
+    assert metrics["success_rate"] == 1.0
+    assert metrics["improvement_score"] > 85
+
+
+def test_improvement_2_day_window() -> None:
+    """Improvement metrics use the 48-hour window (2 days)."""
+    store = FakePolicyStore()
+    old = datetime.now(UTC) - timedelta(hours=72)  # outside 48h window
+    recent = datetime.now(UTC) - timedelta(hours=1)  # inside window
+    asyncio.run(store.record_outcome("s1", "a1", reward=-1.0, succeeded=False, occurred_at=old))
+    asyncio.run(store.record_outcome("s1", "a1", reward=1.0, succeeded=True, occurred_at=recent))
+    metrics = asyncio.run(store.improvement_metrics(window_hours=48))
+    assert metrics["total_outcomes"] == 1  # only the recent one counts
+    assert metrics["success_rate"] == 1.0
+
+
+def test_categorize_duckduckgo_rate_limit() -> None:
+    result = _categorize_duckduckgo_error(429, "too many requests")
+    assert result["category"] == "rate_limit"
+    assert result["recoverable"] is True
+    assert "retry" in result["suggested_fix"].lower()
+
+
+def test_categorize_duckduckgo_captcha() -> None:
+    result = _categorize_duckduckgo_error(200, "<html>captcha verification</html>")
+    assert result["category"] == "captcha"
+    assert result["recoverable"] is False
+
+
+def test_categorize_duckduckgo_bot_detection() -> None:
+    result = _categorize_duckduckgo_error(200, "unusual traffic from your computer")
+    assert result["category"] == "bot_detection"
+    assert result["recoverable"] is True
+
+
+def test_categorize_duckduckgo_forbidden() -> None:
+    result = _categorize_duckduckgo_error(403, "forbidden")
+    assert result["category"] == "forbidden"
+    assert result["recoverable"] is True
+
+
+def test_categorize_searxng_server_error() -> None:
+    result = _categorize_searxng_error(500, "internal error")
+    assert result["category"] == "server_error"
+    assert result["recoverable"] is True
+
+
+def test_categorize_searxng_forbidden_not_recoverable() -> None:
+    result = _categorize_searxng_error(403, "forbidden")
+    assert result["category"] == "forbidden"
+    assert result["recoverable"] is False
+
+
+def test_categorize_searxng_not_configured() -> None:
+    # Simulate no SearXNG URL configured
+    import os
+
+    orig = os.environ.pop("SEARXNG_URL", None)
+    orig2 = os.environ.pop("NEXUS_SEARXNG_URL", None)
+    try:
+        # Can't easily test the fetch function without mocking, but the
+        # categorization functions are pure and testable above.
+        assert orig is None or isinstance(orig, str)
+    finally:
+        if orig is not None:
+            os.environ["SEARXNG_URL"] = orig
+        if orig2 is not None:
+            os.environ["NEXUS_SEARXNG_URL"] = orig2

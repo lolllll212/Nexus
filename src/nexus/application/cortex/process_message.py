@@ -42,12 +42,14 @@ from nexus.domain.exceptions import (
     LLMUnavailableError,
     QuotaExceededError,
 )
+from nexus.domain.ports.cognition import ActionPolicyStore
 from nexus.domain.ports.cost_tracker import CostTracker
 from nexus.domain.ports.event_bus import Event, EventBus, EventPriority, EventTopic
 from nexus.domain.ports.execution import ToolExecutor
 from nexus.domain.ports.llm_provider import LLMProvider
 from nexus.domain.ports.memory_repository import ConceptRepository, MemoryRepository, ShortTermMemory
 from nexus.domain.ports.observability import Metrics, NoopMetrics, NoopTracer, Tracer
+from nexus.domain.ports.project_repository import ProjectRepository
 from nexus.domain.ports.prompt_cache import PromptCache
 from nexus.domain.ports.prompt_store import PromptStore
 from nexus.domain.ports.tool_registry import ToolRegistry
@@ -324,9 +326,11 @@ class ProcessMessageUseCase:
         native_tool_calling_enabled: bool = True,
         quality_max_repairs: int = 3,
         workspace_repo: WorkspaceRepository | None = None,
+        project_repository: ProjectRepository | None = None,
         cost_tracker: CostTracker | None = None,
         prompt_store: PromptStore | None = None,
         prompt_cache: PromptCache | None = None,
+        policy_store: ActionPolicyStore | None = None,
     ) -> None:
         self._llm = llm
         self._memory_repo = memory_repo
@@ -344,9 +348,11 @@ class ProcessMessageUseCase:
         self._native_tool_calling_enabled = bool(native_tool_calling_enabled)
         self._quality_max_repairs = max(0, int(quality_max_repairs))
         self._workspace_repo = workspace_repo
+        self._project_repository = project_repository
         self._cost_tracker = cost_tracker
         self._prompt_store: PromptStore | None = prompt_store
         self._prompt_cache: PromptCache | None = prompt_cache
+        self._policy_store: ActionPolicyStore | None = policy_store
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self._artifacts: list[dict[str, Any]] = []
         # Undo history: session_id -> list of file operations (most recent last).
@@ -1803,6 +1809,46 @@ class ProcessMessageUseCase:
                     if on_event is not None:
                         await on_event({"type": "observation", "content": observation})
 
+                    # ── RL outcome recording (basal ganglia learning) ──
+                    # Record tool success/failure so the RL strategy selector
+                    # can learn which tools work best for which error states,
+                    # and the frontend can show bottom→advance improvement.
+                    session_id = getattr(conversation, "session_id", "default")
+                    try:
+                        state_key = f"tool:{tool_name}"
+                        # Add error category to state for fine-grained learning
+                        if not ok and isinstance(result, dict) and result.get("error"):
+                            err_lower = str(result.get("error", "")).lower()
+                            if "rate_limit" in err_lower or "429" in err_lower:
+                                state_key += ":rate_limit"
+                            elif "captcha" in err_lower:
+                                state_key += ":captcha"
+                            elif "bot" in err_lower or "automated" in err_lower:
+                                state_key += ":bot_detection"
+                            elif "not found" in err_lower or "does not exist" in err_lower:
+                                state_key += ":not_found"
+                            elif "syntax" in err_lower:
+                                state_key += ":syntax_error"
+                            elif "permission" in err_lower or "denied" in err_lower:
+                                state_key += ":permission"
+                            else:
+                                state_key += ":generic_error"
+                        reward = 1.0 if ok else -1.0
+                        await self._policy_store.record_outcome(
+                            state_key,
+                            tool_name,
+                            reward,
+                            succeeded=ok,
+                            context={
+                                "tool_name": tool_name,
+                                "session_id": session_id,
+                                "error": result.get("error") if isinstance(result, dict) else None,
+                            },
+                        )
+                    except Exception:
+                        # RL recording must never break the main loop
+                        pass
+
                     # Wrap code-producing tool outputs as artifacts for interactive display.
                     if tool_name in ("run_python", "pytest_runner", "code_diagnostics"):
                         kind = {
@@ -2238,6 +2284,35 @@ class ProcessMessageUseCase:
                         ),
                     }
                 )
+
+        # 5a. Active project context - inject indexed project files for ReAct
+        project_repo = getattr(self, "_project_repository", None)
+        if project_repo is not None:
+            tenant_id = getattr(conversation, "tenant_id", "default")
+            try:
+                projects = await project_repo.list(tenant_id)
+            except Exception:
+                projects = []
+            if projects:
+                active = projects[0]  # most recently updated
+                file_index = active.file_index
+                if file_index:
+                    file_list = "\n".join(
+                        f"- {path}: {content[:200]}…" if len(content) > 200 else f"- {path}: {content}"
+                        for path, content in list(file_index.items())[:10]
+                    )
+                    sys_msgs.append(
+                        {
+                            "role": "system",
+                            "content": (
+                                f"ACTIVE PROJECT: {active.name}\n"
+                                f"Indexed files ({len(file_index)} total, showing first 10):\n"
+                                f"{file_list}\n"
+                                "When the user asks about project files, reference them by path. "
+                                "Use read_file/edit_file/write_file tools to work with project files."
+                            ),
+                        }
+                    )
 
         # 6. Extended-thinking directive, after the reasoning framework.
         if thinking_enabled:

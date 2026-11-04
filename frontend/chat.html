@@ -539,6 +539,62 @@
   @keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 rgba(34,197,94,.4); } 70% { box-shadow: 0 0 0 10px rgba(34,197,94,0); } 100% { box-shadow: 0 0 0 0 rgba(34,197,94,0); } }
   .anim-pulse { animation: pulse-ring 1.5s infinite; }
 
+  /* ── RL / improvement metrics panel ── */
+  .rl-metrics {
+    position: fixed; top: 14px; right: 14px; z-index: 30;
+    width: min(340px, 94vw);
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 12px 14px; backdrop-filter: blur(10px); box-shadow: 0 12px 40px rgba(0,0,0,.5);
+    animation: slideIn .25s ease both;
+  }
+  .rl-metrics.hidden { display: none; }
+  .rl-metrics-header {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin-bottom: 8px;
+  }
+  .rl-metrics-title {
+    font-family: 'JetBrains Mono', monospace; font-size: 9px; letter-spacing: .12em;
+    text-transform: uppercase; color: #22c55e; font-weight: 700;
+  }
+  .rl-metrics-stage {
+    font-family: 'JetBrains Mono', monospace; font-size: 8px; font-weight: 700;
+    padding: 1px 6px; border-radius: 4px; letter-spacing: .05em;
+  }
+  .rl-stage-cold_start { background: rgba(239,68,68,.15); color: #ef4444; border: 1px solid rgba(239,68,68,.3); }
+  .rl-stage-learning { background: rgba(245,158,11,.15); color: #f59e0b; border: 1px solid rgba(245,158,11,.3); }
+  .rl-stage-advancing { background: rgba(59,130,246,.15); color: #3b82f6; border: 1px solid rgba(59,130,246,.3); }
+  .rl-stage-advanced { background: rgba(34,197,94,.15); color: #22c55e; border: 1px solid rgba(34,197,94,.3); }
+  .rl-metrics-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+  .rl-metric {
+    background: #111214; border: 1px solid #334155; border-radius: 8px; padding: 8px;
+  }
+  .rl-metric-label { font-family: 'JetBrains Mono', monospace; font-size: 8px; color: #64748b; text-transform: uppercase; letter-spacing: .08em; margin-bottom: 2px; }
+  .rl-metric-value { font-family: 'JetBrains Mono', monospace; font-size: 13px; font-weight: 700; color: #e8e8ed; }
+  .rl-metric-value.ok { color: #22c55e; }
+  .rl-metric-value.warn { color: #f59e0b; }
+  .rl-metric-value.err { color: #ef4444; }
+  .rl-metric-bar { height: 4px; background: #1e2024; border-radius: 2px; margin-top: 4px; overflow: hidden; }
+  .rl-metric-bar-fill { height: 100%; border-radius: 2px; transition: width .5s ease; }
+  .rl-recent-errors {
+    margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px;
+  }
+  .rl-error-item {
+    display: flex; align-items: start; gap: 8px; padding: 6px;
+    background: #111214; border: 1px solid #334155; border-radius: 6px; margin-bottom: 4px;
+    font-family: 'JetBrains Mono', monospace; font-size: 8.5px; color: #d8d8dd;
+  }
+  .rl-error-item .dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; margin-top: 2px; }
+  .rl-error-dot-err { background: #ef4444; box-shadow: 0 0 6px #ef4444; }
+  .rl-error-dot-warn { background: #f59e0b; box-shadow: 0 0 6px #f59e0b; }
+  .rl-error-text { flex: 1; }
+  .rl-error-category { font-size: 7px; text-transform: uppercase; color: #94a3b8; margin-bottom: 1px; }
+  .rl-toggle {
+    background: transparent; border: 1px solid var(--line); color: #9aa0a8;
+    border-radius: 6px; font-family: 'JetBrains Mono', monospace; font-size: 8.5px;
+    padding: 2px 8px; cursor: pointer; flex-shrink: 0;
+  }
+  .rl-toggle:hover { color: var(--accent); border-color: rgba(245,158,11,.3); }
+
   /* make hljs play nice with dark theme */
   pre.hljs code.hljs { padding: 0 !important; }
 </style>
@@ -566,6 +622,39 @@
       <a class="hud-link" href="/holo.html">GALAXY</a>
     </div>
   </header>
+
+  <!-- RL / Improvement metrics panel -->
+  <div id="rl-metrics" class="rl-metrics">
+    <div class="rl-metrics-header">
+      <span class="rl-metrics-title">NEXUS RL</span>
+      <button class="rl-toggle" id="rl-toggle" title="Toggle RL metrics">▾</button>
+    </div>
+    <div class="rl-metrics-grid">
+      <div class="rl-metric">
+        <div class="rl-metric-label">Improvement</div>
+        <div class="rl-metric-value ok" id="rl-improvement-score">--</div>
+        <div class="rl-metric-bar"><div class="rl-metric-bar-fill" id="rl-improvement-bar" style="width:0%"></div></div>
+      </div>
+      <div class="rl-metric">
+        <div class="rl-metric-label">Success Rate</div>
+        <div class="rl-metric-value" id="rl-success-rate">--</div>
+      </div>
+      <div class="rl-metric">
+        <div class="rl-metric-label">Stage</div>
+        <div class="rl-metric-value" id="rl-stage">--</div>
+      </div>
+      <div class="rl-metric">
+        <div class="rl-metric-label">Outcomes</div>
+        <div class="rl-metric-value" id="rl-outcomes">--</div>
+      </div>
+    </div>
+    <div class="rl-recent-errors">
+      <div class="rl-metric-label">Recent Error Outcomes</div>
+      <div id="rl-error-list">
+        <div style="font-family:'JetBrains Mono',monospace;font-size:8px;color:#64748b;padding:4px;">No error outcomes yet.</div>
+      </div>
+    </div>
+  </div>
 
   <div id="key-row" hidden>
     <label for="nim-key">NVIDIA NIM API KEY</label>
@@ -1537,6 +1626,80 @@ try {
   }
 } catch (_) {}
 input.focus();
+
+/* ── RL / Improvement metrics polling ── */
+const rlMetricsEl = document.getElementById('rl-metrics');
+const rlToggle = document.getElementById('rl-toggle');
+let rlVisible = true;
+
+rlToggle.addEventListener('click', () => {
+  rlVisible = !rlVisible;
+  rlMetricsEl.classList.toggle('hidden', !rlVisible);
+  rlToggle.textContent = rlVisible ? '▾' : '▸';
+});
+
+async function fetchRLMetrics() {
+  try {
+    const res = await fetch('/v1/chat/rl/metrics?window_hours=48', {
+      headers: authHeaders(),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+
+    const scoreEl = document.getElementById('rl-improvement-score');
+    const barEl = document.getElementById('rl-improvement-bar');
+    const rateEl = document.getElementById('rl-success-rate');
+    const stageEl = document.getElementById('rl-stage');
+    const outcomesEl = document.getElementById('rl-outcomes');
+
+    if (scoreEl) scoreEl.textContent = (data.improvement_score ?? 0) + '%';
+    if (barEl) barEl.style.width = Math.min(Math.max(data.improvement_score ?? 0, 0), 100) + '%';
+    if (rateEl) {
+      rateEl.textContent = ((data.success_rate ?? 0) * 100).toFixed(1) + '%';
+      rateEl.className = 'rl-metric-value ' + (data.success_rate >= 0.8 ? 'ok' : data.success_rate >= 0.5 ? 'warn' : 'err');
+    }
+    if (stageEl) {
+      stageEl.textContent = data.stage || '--';
+      stageEl.className = 'rl-metric-value rl-stage-' + (data.stage || 'cold_start');
+    }
+    if (outcomesEl) outcomesEl.textContent = data.total_outcomes ?? 0;
+
+    // Bar color by stage
+    if (barEl) {
+      barEl.className = 'rl-metric-bar-fill rl-stage-' + (data.stage || 'cold_start');
+    }
+  } catch (_) {}
+}
+
+async function fetchRLErrors() {
+  try {
+    const res = await fetch('/v1/chat/rl/outcomes?window_hours=48&limit=8', {
+      headers: authHeaders(),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    const listEl = document.getElementById('rl-error-list');
+    if (!listEl) return;
+    const outcomes = data.outcomes || [];
+    if (outcomes.length === 0) {
+      listEl.innerHTML = '<div style="font-family:\'JetBrains Mono\',monospace;font-size:8px;color:#64748b;padding:4px;">No error outcomes yet.</div>';
+      return;
+    }
+    listEl.innerHTML = outcomes.map(o => {
+      const cls = o.succeeded ? 'rl-error-dot-warn' : 'rl-error-dot-err';
+      const cat = (o.context && o.context.category) || 'tool_error';
+      const msg = (o.context && o.context.message) || o.action_id || 'unknown';
+      return '<div class="rl-error-item"><div class="dot ' + cls + '"></div><div class="rl-error-text"><div class="rl-error-category">' + escapeHtml(cat) + '</div>' + escapeHtml(msg) + '</div></div>';
+    }).join('');
+  } catch (_) {}
+}
+
+async function pollRL() {
+  await fetchRLMetrics();
+  await fetchRLErrors();
+}
+pollRL();
+setInterval(pollRL, 10000);
 </script>
 </body>
 </html>

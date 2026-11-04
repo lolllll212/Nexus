@@ -137,6 +137,13 @@ class QuestionResponseRequest(BaseModel):
     answer: str = Field(..., min_length=0)
 
 
+class EditPromptRequest(BaseModel):
+    """Edit the system prompt for a session (edit-prompt feature)."""
+
+    session_id: str = Field(..., min_length=1)
+    system_prompt: str = Field(..., min_length=0)
+
+
 class ChatResponse(BaseModel):
     response: str
     session_id: str
@@ -490,6 +497,68 @@ async def question_answer(
     if event is not None:
         event.set()
     return {"status": "accepted"}
+
+
+class UndoRequest(BaseModel):
+    """Request to undo the most recent file-write operation for a session."""
+
+    session_id: str = Field(..., min_length=1)
+
+
+@router.post("/undo")
+async def undo_file_operation(
+    req: UndoRequest,
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+):
+    """Undo the last file write/edit for a session (restores previous content)."""
+    result = await container.process_message.undo_file_operation(req.session_id)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("error", "undo failed"))
+    return result
+
+
+@router.post("/edit-prompt")
+async def edit_system_prompt(
+    req: EditPromptRequest,
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+):
+    """Edit the system prompt for a session (edit-prompt feature).
+
+    Stores a per-session system prompt override that ``execute()`` uses instead
+    of the default prompt for subsequent messages in that session.
+    """
+    container.process_message.set_system_prompt(req.session_id, req.system_prompt)
+    return {"status": "ok", "session_id": req.session_id}
+
+
+@router.get("/rl/metrics")
+async def rl_metrics(
+    window_hours: int = 48,
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+):
+    """RL improvement metrics for the trailing window.
+
+    Returns how much Nexus has improved from cold start ("bottom") to advanced
+    policy ("advance") over the last ``window_hours`` (default 48 = 2 days).
+    Includes success rate, average reward, weighted scores, and stage.
+    """
+    metrics = await container.policy_store.improvement_metrics(window_hours=window_hours)
+    return metrics
+
+
+@router.get("/rl/outcomes")
+async def rl_outcomes(
+    window_hours: int = 48,
+    limit: int = 100,
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+):
+    """Recent RL outcome traces (state, action, reward, succeeded, timestamp)."""
+    outcomes = await container.policy_store.recent_outcomes(window_hours=window_hours, limit=limit)
+    return {"outcomes": outcomes}
 
 
 async def _prepare_message(req: ChatRequest, container: Container) -> str:

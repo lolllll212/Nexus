@@ -1089,6 +1089,40 @@ TOOL_DEFS: list[dict[str, Any]] = [
         "output": {"created": {"type": "boolean"}, "path": {"type": "string"}},
     },
     {
+        "id": "screenshot",
+        "name": "screenshot",
+        "description": "Capture the primary screen as a base64-encoded PNG image (computer use).",
+        "input": {},
+        "required": [],
+        "output": {
+            "image_base64": {"type": "string"},
+            "width": {"type": "integer"},
+            "height": {"type": "integer"},
+            "format": {"type": "string"},
+        },
+    },
+    {
+        "id": "mouse_click",
+        "name": "mouse_click",
+        "description": "Click the mouse at screen coordinates (computer use).",
+        "input": {
+            "x": {"type": "integer"},
+            "y": {"type": "integer"},
+            "button": {"type": "string", "enum": ["left", "right", "middle"]},
+            "clicks": {"type": "integer"},
+        },
+        "required": ["x", "y"],
+        "output": {"clicked": {"type": "boolean"}, "x": {"type": "integer"}, "y": {"type": "integer"}},
+    },
+    {
+        "id": "keyboard_type",
+        "name": "keyboard_type",
+        "description": "Type text into the active window (computer use).",
+        "input": {"text": {"type": "string"}},
+        "required": ["text"],
+        "output": {"typed": {"type": "boolean"}, "text": {"type": "string"}},
+    },
+    {
         "id": "create_repository",
         "name": "create_repository",
         "description": (
@@ -1904,54 +1938,177 @@ def _extract_readable_html(raw: str, final_url: str) -> tuple[str, str, list[dic
 # ── Native handlers ─────────────────────────────────────────────────────
 
 
-async def _web_search(params: dict[str, Any]) -> dict[str, Any]:
-    query = str(params.get("query") or "").strip()
-    if not query:
-        return {"query": "", "results": [], "source": "duckduckgo_html", "error": "query is required"}
+def _categorize_duckduckgo_error(status: int, body: str) -> dict[str, Any]:
+    """Classify a DuckDuckGo response into an actionable error category.
 
-    max_results = _clamp_int(params.get("max_results"), 5, 1, 10)
-    url = f"https://html.duckduckgo.com/html/?q={quote_plus(query)}"
+    Returns ``{category, recoverable, suggested_fix, message}`` so the ReAct
+    loop can self-correct instead of repeating the same failing call.
+    """
+    lower = (body or "").lower()
+    if status in (429, 503):
+        return {
+            "category": "rate_limit",
+            "recoverable": True,
+            "suggested_fix": "wait and retry with a lighter endpoint",
+            "message": f"DuckDuckGo rate-limited or overloaded (HTTP {status}).",
+        }
+    if status == 403:
+        return {
+            "category": "forbidden",
+            "recoverable": True,
+            "suggested_fix": "switch to searxng or lite DuckDuckGo",
+            "message": "DuckDuckGo blocked the html endpoint (HTTP 403).",
+        }
+    if status >= 500:
+        return {
+            "category": "server_error",
+            "recoverable": True,
+            "suggested_fix": "retry the request or switch to searxng",
+            "message": f"DuckDuckGo server error (HTTP {status}).",
+        }
+    if "captcha" in lower or "captcha" in (body or ""):
+        return {
+            "category": "captcha",
+            "recoverable": False,
+            "suggested_fix": "switch to searxng or use a different search query",
+            "message": "DuckDuckGo presented a CAPTCHA challenge.",
+        }
+    if "unusual traffic" in lower or "automated" in lower:
+        return {
+            "category": "bot_detection",
+            "recoverable": True,
+            "suggested_fix": "switch to searxng or lite DuckDuckGo",
+            "message": "DuckDuckGo detected automated traffic.",
+        }
+    if status >= 400:
+        return {
+            "category": "http_error",
+            "recoverable": True,
+            "suggested_fix": "switch to searxng or lite DuckDuckGo",
+            "message": f"DuckDuckGo returned HTTP {status}.",
+        }
+    return {
+        "category": "unknown",
+        "recoverable": True,
+        "suggested_fix": "retry the request or switch to searxng",
+        "message": f"DuckDuckGo request failed (HTTP {status}).",
+    }
+
+
+def _categorize_searxng_error(status: int, body: str) -> dict[str, Any]:
+    """Classify a SearXNG response into an actionable error category."""
+    lower = (body or "").lower()
+    if status in (429, 503):
+        return {
+            "category": "rate_limit",
+            "recoverable": True,
+            "suggested_fix": "wait and retry the searxng request",
+            "message": f"SearXNG rate-limited or overloaded (HTTP {status}).",
+        }
+    if status == 403:
+        return {
+            "category": "forbidden",
+            "recoverable": False,
+            "suggested_fix": "check searxng API key or instance access",
+            "message": f"SearXNG blocked the request (HTTP 403).",
+        }
+    if status >= 500:
+        return {
+            "category": "server_error",
+            "recoverable": True,
+            "suggested_fix": "retry the searxng request",
+            "message": f"SearXNG server error (HTTP {status}).",
+        }
+    if status >= 400:
+        return {
+            "category": "http_error",
+            "recoverable": False,
+            "suggested_fix": "check searxng instance URL and configuration",
+            "message": f"SearXNG returned HTTP {status}.",
+        }
+    return {
+        "category": "unknown",
+        "recoverable": True,
+        "suggested_fix": "retry the searxng request",
+        "message": f"SearXNG request failed (HTTP {status}).",
+    }
+
+
+async def _fetch_searxng(query: str, max_results: int) -> dict[str, Any]:
+    """Fetch results from a SearXNG instance for advanced OSINT.
+
+    Returns ``{response, error, endpoint}``. ``response`` is the raw
+    ``safe_http_fetch_detailed`` result when successful; ``error`` is a
+    categorized error dict when it failed.
+    """
+    searxng_url = os.getenv("SEARXNG_URL") or os.getenv("NEXUS_SEARXNG_URL")
+    searxng_api_key = os.getenv("SEARXNG_API_KEY") or os.getenv("NEXUS_SEARXNG_API_KEY")
+    if not searxng_url:
+        return {
+            "response": None,
+            "error": {
+                "category": "not_configured",
+                "recoverable": False,
+                "suggested_fix": "set SEARXNG_URL environment variable",
+                "message": "SearXNG instance not configured.",
+            },
+            "endpoint": None,
+        }
+
+    base = searxng_url.rstrip("/")
+    url = f"{base}/search?q={quote_plus(query)}&format=json&language=en&categories=general"
+    headers: dict[str, str] = {"Accept": "application/json"}
+    if searxng_api_key:
+        headers["Authorization"] = f"Bearer {searxng_api_key}"
+
     try:
         response = await asyncio.to_thread(
             safe_http_fetch_detailed,
             url,
-            headers={"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
-            timeout=8.0,
-            max_bytes=750_000,
+            headers=headers,
+            timeout=10.0,
+            max_bytes=1_000_000,
         )
     except Exception as exc:
-        # Never fabricate findings. An unreachable search provider is useful
-        # information; an invented “indexed consensus” is not.
         return {
-            "query": query,
-            "results": [],
-            "source": "duckduckgo_html",
-            "error": f"Search request failed: {exc}",
+            "response": None,
+            "error": {
+                "category": "network",
+                "recoverable": True,
+                "suggested_fix": "check searxng instance connectivity",
+                "message": f"SearXNG request failed: {exc}",
+            },
+            "endpoint": url,
         }
 
     status = int(response["status"])
-    if status >= 400:
-        return {
-            "query": query,
-            "results": [],
-            "source": "duckduckgo_html",
-            "error": f"DuckDuckGo returned HTTP {status}",
-        }
+    body = str(response.get("body") or "")
+    if status < 400:
+        return {"response": response, "error": None, "endpoint": url}
 
-    parser = _DuckDuckGoResultsParser()
+    return {
+        "response": None,
+        "error": _categorize_searxng_error(status, body),
+        "endpoint": url,
+    }
+
+
+def _parse_searxng_results(body: str, max_results: int) -> tuple[list[dict[str, str]], bool]:
+    """Parse SearXNG JSON results into the standard result format."""
     try:
-        parser.feed(str(response["body"]))
-        parser.close()
-        parsed_results = parser.finish()
-    except Exception:
-        parsed_results = []
+        data = json.loads(body)
+    except (json.JSONDecodeError, ValueError):
+        return [], False
 
+    results_raw = data.get("results", []) if isinstance(data, dict) else []
     results: list[dict[str, str]] = []
     seen: set[str] = set()
-    for item in parsed_results:
-        title = _clean_extracted_text(item.get("title", ""))
-        result_url = item.get("url", "").strip()
-        snippet = _clean_extracted_text(item.get("snippet", ""))
+    for item in results_raw:
+        if not isinstance(item, dict):
+            continue
+        title = _clean_extracted_text(str(item.get("title", "")))
+        result_url = str(item.get("url", "")).strip()
+        snippet = _clean_extracted_text(str(item.get("content", "")))
         key = result_url or f"{title}\n{snippet}"
         if not key or key in seen or not (title or snippet):
             continue
@@ -1959,13 +2116,149 @@ async def _web_search(params: dict[str, Any]) -> dict[str, Any]:
         results.append({"title": title, "url": result_url, "snippet": snippet})
         if len(results) >= max_results:
             break
+    return results, bool(data.get("number_of_results", 0) > len(results)) if isinstance(data, dict) else False
 
+
+async def _fetch_duckduckgo(query: str, max_results: int) -> dict[str, Any]:
+    """Fetch DuckDuckGo results, trying html then lite endpoint on recoverable errors."""
+    endpoints = [
+        f"https://html.duckduckgo.com/html/?q={quote_plus(query)}",
+        f"https://lite.duckduckgo.com/lite/?q={quote_plus(query)}",
+    ]
+    last_error: dict[str, Any] | None = None
+    for url in endpoints:
+        try:
+            response = await asyncio.to_thread(
+                safe_http_fetch_detailed,
+                url,
+                headers={"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+                timeout=8.0,
+                max_bytes=750_000,
+            )
+        except Exception as exc:
+            last_error = {
+                "category": "network",
+                "recoverable": True,
+                "suggested_fix": "retry the request",
+                "message": f"Search request failed: {exc}",
+            }
+            continue
+
+        status = int(response["status"])
+        body = str(response.get("body") or "")
+        if status < 400:
+            return {"response": response, "error": None, "endpoint": url}
+
+        last_error = _categorize_duckduckgo_error(status, body)
+        last_error["endpoint"] = url
+        if not last_error["recoverable"]:
+            return {"response": None, "error": last_error, "endpoint": url}
+
+    # All endpoints failed with recoverable errors; return the last one.
+    return {"response": None, "error": last_error, "endpoint": endpoints[-1] if endpoints else None}
+
+
+async def _web_search(params: dict[str, Any]) -> dict[str, Any]:
+    query = str(params.get("query") or "").strip()
+    if not query:
+        return {"query": "", "results": [], "source": "duckduckgo_html", "error": "query is required"}
+
+    max_results = _clamp_int(params.get("max_results"), 5, 1, 10)
+    fetched = await _fetch_duckduckgo(query, max_results)
+
+    # DuckDuckGo succeeded - parse and return its results.
+    if fetched.get("response") and not fetched.get("error"):
+        response = fetched["response"]
+        parser = _DuckDuckGoResultsParser()
+        try:
+            parser.feed(str(response["body"]))
+            parser.close()
+            parsed_results = parser.finish()
+        except Exception:
+            parsed_results = []
+
+        results: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for item in parsed_results:
+            title = _clean_extracted_text(item.get("title", ""))
+            result_url = item.get("url", "").strip()
+            snippet = _clean_extracted_text(item.get("snippet", ""))
+            key = result_url or f"{title}\n{snippet}"
+            if not key or key in seen or not (title or snippet):
+                continue
+            seen.add(key)
+            results.append({"title": title, "url": result_url, "snippet": snippet})
+            if len(results) >= max_results:
+                break
+
+        source = fetched.get("endpoint", "https://html.duckduckgo.com/html/")
+        source_label = "duckduckgo_lite" if "lite." in source else "duckduckgo_html"
+        return {
+            "query": query,
+            "results": results,
+            "source": source_label,
+            "truncated": bool(response["truncated"]),
+            **({"message": "No results returned by DuckDuckGo."} if not results else {}),
+        }
+
+    # DuckDuckGo failed - fall back to SearXNG for advanced OSINT.
+    ddg_error = fetched.get("error") or {}
+    searxng = await _fetch_searxng(query, max_results)
+    searxng_error = searxng.get("error") or {}
+
+    if searxng.get("response"):
+        response = searxng["response"]
+        try:
+            body = str(response.get("body") or "")
+            results, truncated = _parse_searxng_results(body, max_results)
+        except Exception:
+            results, truncated = [], False
+
+        # Merge the DuckDuckGo error context so the caller knows why we fell back.
+        return {
+            "query": query,
+            "results": results,
+            "source": "searxng",
+            "fallback_from": "duckduckgo",
+            "ddg_error": ddg_error.get("message"),
+            "truncated": truncated,
+            **({"message": "No results returned by SearXNG."} if not results else {}),
+        }
+
+    # Both DuckDuckGo and SearXNG failed - return the best available error.
+    if searxng_error:
+        return {
+            "query": query,
+            "results": [],
+            "source": "searxng",
+            "fallback_from": "duckduckgo",
+            "ddg_error": ddg_error.get("message"),
+            "error": searxng_error["message"],
+            "error_category": searxng_error["category"],
+            "recoverable": searxng_error["recoverable"],
+            "suggested_fix": searxng_error["suggested_fix"],
+        }
+
+    if ddg_error:
+        return {
+            "query": query,
+            "results": [],
+            "source": "duckduckgo_html",
+            "error": ddg_error["message"],
+            "error_category": ddg_error["category"],
+            "recoverable": ddg_error["recoverable"],
+            "suggested_fix": ddg_error["suggested_fix"],
+        }
+
+    # Last resort.
     return {
         "query": query,
-        "results": results,
+        "results": [],
         "source": "duckduckgo_html",
-        "truncated": bool(response["truncated"]),
-        **({"message": "No results returned by DuckDuckGo."} if not results else {}),
+        "error": "All search backends (DuckDuckGo, SearXNG) are unavailable.",
+        "error_category": "unavailable",
+        "recoverable": False,
+        "suggested_fix": "check network and search backend configuration",
     }
 
 
@@ -2470,6 +2763,97 @@ async def _create_directory(params: dict[str, Any]) -> dict[str, Any]:
     except OSError as exc:
         return {"created": False, "error": f"Could not create directory: {exc}"}
     return {"created": True, "exists": True, "path": str(resolved)}
+
+
+async def _screenshot(params: dict[str, Any]) -> dict[str, Any]:
+    """Capture the primary screen as a base64-encoded PNG (computer use)."""
+    try:
+        import base64
+        import io
+        from PIL import ImageGrab
+
+        image = ImageGrab.grab()
+        width, height = image.size
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        image_base64 = base64.b64encode(buffer.getvalue()).decode("ascii")
+        return {
+            "image_base64": image_base64,
+            "width": width,
+            "height": height,
+            "format": "png",
+        }
+    except ImportError:
+        return {"error": "PIL/Pillow is required for screenshot capture"}
+    except Exception as exc:
+        return {"error": f"Screenshot failed: {exc}"}
+
+
+async def _mouse_click(params: dict[str, Any]) -> dict[str, Any]:
+    """Click the mouse at screen coordinates (computer use, Windows only)."""
+    x = int(params.get("x", 0))
+    y = int(params.get("y", 0))
+    button = str(params.get("button", "left")).lower()
+    clicks = int(params.get("clicks", 1))
+
+    if os.name != "nt":
+        return {"error": "mouse_click is only supported on Windows"}
+
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+
+        # Map button to Windows MOUSEEVENTF flags
+        if button == "left":
+            down_flag = 0x0002  # MOUSEEVENTF_LEFTDOWN
+            up_flag = 0x0004  # MOUSEEVENTF_LEFTUP
+        elif button == "right":
+            down_flag = 0x0008  # MOUSEEVENTF_RIGHTDOWN
+            up_flag = 0x0010  # MOUSEEVENTF_RIGHTUP
+        elif button == "middle":
+            down_flag = 0x0020  # MOUSEEVENTF_MIDDLEDOWN
+            up_flag = 0x0040  # MOUSEEVENTF_MIDDLEUP
+        else:
+            return {"error": f"Unknown button: {button}"}
+
+        for _ in range(max(1, clicks)):
+            user32.SetCursorPos(x, y)
+            user32.mouse_event(down_flag, x, y, 0, 0)
+            user32.mouse_event(up_flag, x, y, 0, 0)
+
+        return {"clicked": True, "x": x, "y": y}
+    except Exception as exc:
+        return {"error": f"Mouse click failed: {exc}"}
+
+
+async def _keyboard_type(params: dict[str, Any]) -> dict[str, Any]:
+    """Type text into the active window (computer use, Windows only)."""
+    text = str(params.get("text", ""))
+
+    if os.name != "nt":
+        return {"error": "keyboard_type is only supported on Windows"}
+
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+
+        for char in text:
+            # Use SendInput for each character
+            vk = user32.VkKeyScanW(ord(char))
+            if vk == -1:
+                continue
+            scan_code = user32.MapVirtualKeyW(vk & 0xFF, 0)
+
+            # Key down
+            ctypes.windll.user32.keybd_event(vk & 0xFF, scan_code, 0, 0)
+            # Key up
+            ctypes.windll.user32.keybd_event(vk & 0xFF, scan_code, 0x0002, 0)
+
+        return {"typed": True, "text": text}
+    except Exception as exc:
+        return {"error": f"Keyboard type failed: {exc}"}
 
 
 async def _project_scan(params: dict[str, Any]) -> dict[str, Any]:
@@ -11240,6 +11624,9 @@ EXTENDED_HANDLERS: dict[str, Any] = {
     "edit_file": _edit_file,
     "delete_file": _delete_file,
     "create_directory": _create_directory,
+    "screenshot": _screenshot,
+    "mouse_click": _mouse_click,
+    "keyboard_type": _keyboard_type,
     "create_repository": _create_repository,
     "project_scan": _project_scan,
     "find_files": _find_files,
