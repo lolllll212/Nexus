@@ -7,6 +7,7 @@ fakes, meaning it is completely decoupled from Redis/Neo4j/Qdrant/OpenAI.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from nexus.domain.entities.concept import Concept, SynapticConnection
@@ -371,3 +372,32 @@ class FakeActionPolicyStore(ActionPolicyStore):
 
     async def reset(self, state_key: str) -> None:
         self.state.pop(state_key, None)
+
+    async def record_outcome(
+        self,
+        state_key: str,
+        action_id: str,
+        reward: float,
+        *,
+        succeeded: bool,
+        occurred_at: datetime | None = None,
+        context: dict[str, Any] | None = None,
+    ) -> None:
+        pass
+
+    async def improvement_metrics(
+        self,
+        *,
+        window_hours: int = 48,
+        from_timestamp: datetime | None = None,
+        to_timestamp: datetime | None = None,
+    ) -> dict[str, Any]:
+        return {}
+
+    async def recent_outcomes(
+        self,
+        *,
+        window_hours: int = 48,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        return []

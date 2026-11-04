@@ -171,7 +171,7 @@ through the output guardrail, and computes personal/admin-tenant quality
 summaries from `domain/value_objects/ai_feedback.py`. See
 [Modern AI Platform](ai-platform.md) for the API and operator contract.
 
-## Built-in tools (48)
+## Built-in tools (51)
 
 Registered by `BuiltinToolRegistry(default_builtin_tools())`; handlers live in
 `infrastructure/adapters/execution/extended_tools.py`.
@@ -186,7 +186,8 @@ Registered by `BuiltinToolRegistry(default_builtin_tools())`; handlers live in
 `current_datetime`, `diff_text`, `hash_text`, `base64_encode`, `git_info`,
 `http_request`, `grep`, `system_info`, `find_databases`, `query_database`,
 `process_multimodal_media`, `pytest_runner`, `csv_query`, `memory_graph_query`,
-`code_search_semantic`, `dependency_audit`, `regex_extract`.
+`code_search_semantic`, `dependency_audit`, `regex_extract`,
+`screenshot`, `mouse_click`, `keyboard_type`.
 
 The coding power tools are designed for existing projects larger than a
 single file. `project_scan` maps languages, manifests, frameworks,
@@ -219,13 +220,13 @@ non-empty targets unless overwrite is explicit; and returns the actual files,
 Git status, and next commands. It can configure an existing GitHub remote but
 never creates or pushes a remote repository by itself.
 
-## API route modules (22)
+## API route modules (23)
 
 `infrastructure/api/routes/`: `chat`, `memory`, `tools`, `coding`, `goals`,
 `swarm`, `graph`, `system`, `telemetry`, `research`, `analyze`, `workflows`,
 `mcp`, `multimodal`, `audio`, `nim`, `integrations`, `coding_assistant`,
 `workspace`, `history`, `models`, `ai_feedback`, `costs`, `llm`, `prompts`,
-`rea`.
+`projects`, `rea`.
 
 ### Chat history and model changer
 
@@ -387,6 +388,8 @@ mentions a variable the code never reads.
 | `NEXUS_EMBEDDING_BASE_URL` | Base URL for the embedding provider, for a local server. |
 | `NEXUS_EMBEDDING_DIMENSION` | Embedding vector width (`1536`); must match what the model actually returns. |
 | `NEXUS_OTEL_ENDPOINT` | OTLP endpoint for traces and metrics (`http://localhost:4317`). |
+| `NEXUS_SEARXNG_API_KEY` | API key for the SearXNG web search instance, when required. |
+| `NEXUS_SEARXNG_URL` | Base URL of the SearXNG web search instance, for live web search results. |
 
 ### Limits, tenancy and plumbing
 

@@ -152,7 +152,7 @@ def test_coding_power_tools_are_registered_and_prompted() -> None:
     assert POWER_TOOLS <= defined
     assert POWER_TOOLS <= registered
     assert POWER_TOOLS <= set(EXTENDED_HANDLERS)
-    assert len(registered) == 48
+    assert len(registered) == 51
     for tool_id in POWER_TOOLS:
         assert f'"tool_id": "{tool_id}"' in REACT_SYSTEM_PROMPT
 

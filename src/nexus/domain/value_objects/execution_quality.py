@@ -639,6 +639,7 @@ class ResponseQualityReport:
     word_count: int = 0
     tools_used: tuple[str, ...] = ()
     repair_attempts_used: int = 0
+    source_confidence: float = 0.0
 
     @property
     def blocking_issues(self) -> tuple[QualityIssue, ...]:
@@ -658,6 +659,7 @@ class ResponseQualityReport:
             "word_count": self.word_count,
             "tools_used": list(self.tools_used),
             "repair_attempts_used": self.repair_attempts_used,
+            "source_confidence": self.source_confidence,
         }
 
 
@@ -1300,6 +1302,62 @@ def assess_response_quality(
     elif source_count:
         passed("context_citation_policy")
 
+    # Citation verification: verify [M#] citations match actual context sources
+    citation_markers = set(re.findall(r"\[M(\d+)\]", candidate))
+    valid_citations = {str(i + 1) for i in range(len(context_sources))}
+    uncited_markers = citation_markers - valid_citations
+    if uncited_markers:
+        issue(
+            "invalid_citation",
+            "major",
+            f"The draft cites non-existent source markers: [{'], ['.join(sorted(uncited_markers))}].",
+            "Only cite source markers that exist in the context pack, or remove the citation.",
+        )
+    elif citation_markers:
+        passed("citation_verification")
+
+    # Web source attribution: when research tools are used, require URL citations
+    if tool_set & _RESEARCH_TOOLS and not has_blocker_language:
+        has_url_citation = bool(_URL_RE.search(candidate))
+        if not has_url_citation:
+            issue(
+                "missing_web_source_citation",
+                "major",
+                "Research tools were used but no source URL was cited in the answer.",
+                "Include source URLs when citing web research, or state that findings are unverified.",
+            )
+        elif source_count > 0 and not _URL_RE.search(candidate):
+            issue(
+                "uncited_web_source",
+                "major",
+                "Source URLs appear in the answer but no context sources were provided.",
+                "Provide source provenance with each cited URL.",
+            )
+        else:
+            passed("web_source_attribution")
+
+    # Source confidence scoring: ratio of cited claims to total source-backed claims
+    source_confidence = 0.0
+    if context_sources:
+        cited_count = len(citation_markers & valid_citations)
+        total_sources = len(context_sources)
+        source_confidence = min(1.0, cited_count / max(total_sources, 1)) if cited_count > 0 else 0.0
+        # Boost confidence if web tools were used and URLs are present
+        if tool_set & _RESEARCH_TOOLS and _URL_RE.search(candidate):
+            source_confidence = min(1.0, source_confidence + 0.2)
+    elif tool_set & _RESEARCH_TOOLS:
+        # Research tools used but no context sources - low confidence
+        source_confidence = 0.1 if _URL_RE.search(candidate) else 0.0
+
+    # Source claim without URL or tool evidence
+    if _SOURCE_CLAIM_RE.search(candidate) and not (_URL_RE.search(candidate) or tool_set & _RESEARCH_TOOLS):
+        issue(
+            "unsupported_source_claim",
+            "major",
+            "The draft invokes a source without a link or research-tool evidence.",
+            "Add a real source link or remove the source attribution and mark the statement as general guidance.",
+        )
+
     workstream_count = len(brief.workstreams)
     if brief.readiness not in {"clarify_first", "safety_first"} and not has_blocker_language:
         if workstream_count >= 3 and word_count < 55:
@@ -1391,6 +1449,7 @@ def assess_response_quality(
         checks=tuple(checks),
         word_count=word_count,
         tools_used=tools,
+        source_confidence=source_confidence,
     )
 
 
