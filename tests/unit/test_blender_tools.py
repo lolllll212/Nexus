@@ -5,13 +5,25 @@ Tests for Blender integration: tool definitions, handlers, REA routing, and erro
 from __future__ import annotations
 
 import asyncio
+import glob as _glob
+import shutil
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
+import pytest
+
+import nexus.infrastructure.adapters.execution.extended_tools as ext
 from nexus.application.tools.rl_strategy import RLStrategySelector
 from nexus.domain.ports.cognition import ActionPolicyStore
 from nexus.infrastructure.adapters.execution.extended_tools import (
+    _blender_create_object,
+    _blender_inspect_blend,
+    _blender_physics_sim,
+    _blender_render_scene,
+    _blender_set_material,
     _categorize_duckduckgo_error,
     _categorize_searxng_error,
+    _find_blender_exe,
 )
 
 
@@ -177,6 +189,190 @@ def test_rl_blender_improvement_advanced() -> None:
     metrics = asyncio.run(store.improvement_metrics(window_hours=48))
     assert metrics["stage"] == "advanced"
     assert metrics["success_rate"] == 1.0
+
+
+# --------------------------------------------------------------------------- #
+# Blender executable discovery tests
+# --------------------------------------------------------------------------- #
+
+
+def test_find_blender_exe_on_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    """When blender is on PATH, _find_blender_exe returns it."""
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/blender" if name == "blender" else None)
+    result = _find_blender_exe()
+    assert result == "/usr/bin/blender"
+
+
+def test_find_blender_exe_ms_store(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """When blender is only in the Microsoft Store package folder, it is found."""
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+
+    ms_store_dir = tmp_path / "BlenderFoundation.Blender_ppwjx1n5r4v9t" / "LocalCache" / "Local"
+    ms_store_dir.mkdir(parents=True)
+    blender_exe = ms_store_dir / "blender.exe"
+    blender_exe.touch()
+
+    original_glob = _glob.glob
+
+    def fake_glob(pattern):
+        if "Blender_ppwjx1n5r4v9t" in pattern:
+            return [str(blender_exe)]
+        return original_glob(pattern)
+
+    monkeypatch.setattr(_glob, "glob", fake_glob)
+
+    result = _find_blender_exe()
+    assert result == str(blender_exe)
+
+
+def test_find_blender_exe_not_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    """When blender is not installed anywhere, _find_blender_exe returns None."""
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    monkeypatch.setattr(_glob, "glob", lambda pattern: [])
+    result = _find_blender_exe()
+    assert result is None
+
+
+# --------------------------------------------------------------------------- #
+# Blender handler unit tests (mocked executor)
+# --------------------------------------------------------------------------- #
+
+
+async def test_blender_create_object_mocked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """_blender_create_object should parse JSON output from Blender."""
+
+    async def fake_run(script: str, timeout: float = 60.0) -> dict[str, Any]:
+        return {
+            "ok": True,
+            "stdout": '{"object_name": "Cube", "object_type": "cube", "location": [0, 0, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1], "status": "created"}',
+            "stderr": "",
+            "returncode": 0,
+        }
+
+    monkeypatch.setattr(ext, "_run_blender_script", fake_run)
+
+    result = await _blender_create_object({"object_type": "cube", "name": "Cube", "size": 2.0})
+    assert result["object_name"] == "Cube"
+    assert result["object_type"] == "cube"
+    assert result["status"] == "created"
+
+
+async def test_blender_create_object_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """_blender_create_object should propagate Blender errors."""
+
+    async def fake_run(script: str, timeout: float = 60.0) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "stdout": "",
+            "stderr": "Error: blender not found",
+            "returncode": -1,
+        }
+
+    monkeypatch.setattr(ext, "_run_blender_script", fake_run)
+
+    result = await _blender_create_object({"object_type": "cube", "name": "Cube"})
+    assert result["status"] == "error"
+    assert "blender not found" in result["error"]
+
+
+async def test_blender_set_material_mocked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """_blender_set_material should parse JSON output from Blender."""
+
+    async def fake_run(script: str, timeout: float = 60.0) -> dict[str, Any]:
+        return {
+            "ok": True,
+            "stdout": '{"object_name": "Cube", "material_name": "MyMaterial", "color": [0.8, 0.8, 0.8, 1.0], "roughness": 0.5, "metallic": 0.0, "status": "material_set"}',
+            "stderr": "",
+            "returncode": 0,
+        }
+
+    monkeypatch.setattr(ext, "_run_blender_script", fake_run)
+
+    result = await _blender_set_material(
+        {
+            "object_name": "Cube",
+            "material_name": "MyMaterial",
+            "color": [0.8, 0.8, 0.8, 1.0],
+            "roughness": 0.5,
+            "metallic": 0.0,
+        }
+    )
+    assert result["object_name"] == "Cube"
+    assert result["material_name"] == "MyMaterial"
+    assert result["status"] == "material_set"
+
+
+async def test_blender_physics_sim_mocked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """_blender_physics_sim should parse JSON output from Blender."""
+
+    async def fake_run(script: str, timeout: float = 60.0) -> dict[str, Any]:
+        return {
+            "ok": True,
+            "stdout": '{"object_name": "Cube", "physics_type": "rigid_body", "frame_start": 1, "frame_end": 250, "status": "physics_added"}',
+            "stderr": "",
+            "returncode": 0,
+        }
+
+    monkeypatch.setattr(ext, "_run_blender_script", fake_run)
+
+    result = await _blender_physics_sim({"object_name": "Cube", "physics_type": "rigid_body", "mass": 1.0})
+    assert result["object_name"] == "Cube"
+    assert result["physics_type"] == "rigid_body"
+    assert result["status"] == "physics_added"
+
+
+async def test_blender_render_scene_mocked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """_blender_render_scene should parse JSON output from Blender."""
+
+    async def fake_run(script: str, timeout: float = 60.0) -> dict[str, Any]:
+        return {
+            "ok": True,
+            "stdout": '{"output_path": "/tmp/render.png", "resolution_x": 1920, "resolution_y": 1080, "engine": "EEVEE", "status": "rendered"}',
+            "stderr": "",
+            "returncode": 0,
+        }
+
+    monkeypatch.setattr(ext, "_run_blender_script", fake_run)
+
+    result = await _blender_render_scene({"output_path": "/tmp/render.png"})
+    assert result["output_path"] == "/tmp/render.png"
+    assert result["engine"] == "EEVEE"
+    assert result["status"] == "rendered"
+
+
+async def test_blender_inspect_blend_mocked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """_blender_inspect_blend should parse JSON output from Blender."""
+
+    async def fake_run(script: str, timeout: float = 60.0) -> dict[str, Any]:
+        return {
+            "ok": True,
+            "stdout": '{"blend_path": "/tmp/scene.blend", "objects": [{"name": "Cube", "type": "MESH"}], "materials": [{"name": "Material"}], "meshes": [{"name": "Cube", "vertices": 8, "polygons": 6}], "cameras": [{"name": "Camera", "type": "PERSP"}], "lights": [{"name": "Light", "type": "POINT"}], "scene_count": 1, "status": "inspected"}',
+            "stderr": "",
+            "returncode": 0,
+        }
+
+    monkeypatch.setattr(ext, "_run_blender_script", fake_run)
+
+    result = await _blender_inspect_blend({"blend_path": "/tmp/scene.blend"})
+    assert result["blend_path"] == "/tmp/scene.blend"
+    assert len(result["objects"]) == 1
+    assert result["objects"][0]["name"] == "Cube"
+    assert result["scene_count"] == 1
+
+
+async def test_blender_blender_not_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    """When Blender is not installed, all handlers return an error."""
+
+    monkeypatch.setattr(ext, "_find_blender_exe", lambda: None)
+
+    result = await _blender_create_object({"object_type": "cube", "name": "Cube"})
+    assert result["status"] == "error"
+    assert "Microsoft Store" in result["error"] or "blender.org" in result["error"]
+
+
+# --------------------------------------------------------------------------- #
+# DuckDuckGo / SearXNG error categorization tests
+# --------------------------------------------------------------------------- #
 
 
 def test_duckduckgo_rate_limit() -> None:

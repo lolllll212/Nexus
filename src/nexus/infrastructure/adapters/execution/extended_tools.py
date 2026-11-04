@@ -11853,11 +11853,41 @@ async def _regex_extract(params: dict[str, Any]) -> dict[str, Any]:
 # ── Blender integration handlers ──────────────────────────────────────────────
 
 
-def _blender_available() -> bool:
-    """Check if the `blender` executable is available on PATH."""
+def _find_blender_exe() -> str | None:
+    """Find the Blender executable, checking PATH first then common Windows
+    install locations (including the Microsoft Store sandbox package folder)."""
+    import os
     import shutil
 
-    return shutil.which("blender") is not None
+    # 1. Check PATH first (blender.org installer adds blender.exe to PATH)
+    blender = shutil.which("blender")
+    if blender:
+        return blender
+
+    # 2. Microsoft Store package folder (sandboxed install)
+    ms_store_paths = [
+        r"C:\Users\%USERNAME%\AppData\Local\Packages\BlenderFoundation.Blender_ppwjx1n5r4v9t\LocalCache\Local\blender.exe",
+        r"C:\Program Files\WindowsApps\BlenderFoundation.Blender_ppwjx1n5r4v9t*\LocalCache\Local\blender.exe",
+        r"C:\Program Files\Blender Foundation\Blender\blender.exe",
+        r"C:\Program Files (x86)\Blender Foundation\Blender\blender.exe",
+    ]
+    for p in ms_store_paths:
+        expanded = os.path.expandvars(p)
+        if "*" in expanded:
+            import glob as _glob
+
+            matches = _glob.glob(expanded)
+            if matches:
+                return matches[0]
+        elif os.path.isfile(expanded):
+            return expanded
+
+    return None
+
+
+def _blender_available() -> bool:
+    """Check if Blender is installed anywhere on the system."""
+    return _find_blender_exe() is not None
 
 
 async def _run_blender_script(script: str, timeout: float = 60.0) -> dict[str, Any]:
@@ -11868,10 +11898,16 @@ async def _run_blender_script(script: str, timeout: float = 60.0) -> dict[str, A
     """
     import tempfile
 
-    if not _blender_available():
+    blender_exe = _find_blender_exe()
+    if not blender_exe:
         return {
             "ok": False,
-            "error": "Blender is not installed or not on PATH. Install Blender from https://www.blender.org/download/",
+            "error": (
+                "Blender is not installed or not on PATH. "
+                "Install Blender from https://www.blender.org/download/ "
+                "(avoid the Microsoft Store version, which is sandboxed and "
+                "cannot write output files)."
+            ),
             "stderr": "",
             "returncode": -1,
         }
@@ -11882,7 +11918,7 @@ async def _run_blender_script(script: str, timeout: float = 60.0) -> dict[str, A
             script_path = f.name
 
         proc = await asyncio.create_subprocess_exec(
-            "blender",
+            blender_exe,
             "--background",
             "--python",
             script_path,
