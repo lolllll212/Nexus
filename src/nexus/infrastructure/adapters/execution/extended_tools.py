@@ -2136,7 +2136,6 @@ def _categorize_duckduckgo_error(status: int, body: str) -> dict[str, Any]:
 
 def _categorize_searxng_error(status: int, body: str) -> dict[str, Any]:
     """Classify a SearXNG response into an actionable error category."""
-    lower = (body or "").lower()
     if status in (429, 503):
         return {
             "category": "rate_limit",
@@ -2149,7 +2148,7 @@ def _categorize_searxng_error(status: int, body: str) -> dict[str, Any]:
             "category": "forbidden",
             "recoverable": False,
             "suggested_fix": "check searxng API key or instance access",
-            "message": f"SearXNG blocked the request (HTTP 403).",
+            "message": "SearXNG blocked the request (HTTP 403).",
         }
     if status >= 500:
         return {
@@ -2909,6 +2908,7 @@ async def _screenshot(params: dict[str, Any]) -> dict[str, Any]:
     try:
         import base64
         import io
+
         from PIL import ImageGrab
 
         image = ImageGrab.grab()

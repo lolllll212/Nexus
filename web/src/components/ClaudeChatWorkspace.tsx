@@ -117,6 +117,14 @@ interface ClaudeChatWorkspaceProps {
   editPrompt?: () => Promise<void>;
   turnTokens?: number;
   turnElapsed?: string;
+  rlMetrics?: {
+    improvement_score: number;
+    success_rate: number;
+    stage: string;
+    total_outcomes: number;
+    weighted_success_rate: number;
+    weighted_avg_reward: number;
+  };
 
   modelCatalog: ModelCatalog;
   selectedModelId: string;
@@ -578,6 +586,52 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
   const [workingOpen, setWorkingOpen] = useState(false);
   const [isDictating, setIsDictating] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [rlMetrics, setRlMetrics] = useState<{
+    improvement_score: number;
+    success_rate: number;
+    stage: string;
+    total_outcomes: number;
+    weighted_success_rate: number;
+    weighted_avg_reward: number;
+  } | null>(null);
+  const [rlErrors, setRlErrors] = useState<Array<{
+    state_key: string;
+    action_id: string;
+    reward: number;
+    succeeded: boolean;
+    occurred_at: string;
+    context: Record<string, any>;
+  }>>([]);
+
+  // ── Blender 3D simulation state ──
+  const [blenderOpen, setBlenderOpen] = useState(false);
+  const [blendObjType, setBlendObjType] = useState('cube');
+  const [blendObjName, setBlendObjName] = useState('MyObject');
+  const [blendObjSize, setBlendObjSize] = useState('1');
+  const [blendObjLoc, setBlendObjLoc] = useState('0,0,0');
+  const [blendXfName, setBlendXfName] = useState('');
+  const [blendXfLoc, setBlendXfLoc] = useState('0,0,0');
+  const [blendXfRot, setBlendXfRot] = useState('0,0,0');
+  const [blendXfScale, setBlendXfScale] = useState('1,1,1');
+  const [blendMatName, setBlendMatName] = useState('');
+  const [blendMatMatName, setBlendMatMatName] = useState('MyMaterial');
+  const [blendMatColor, setBlendMatColor] = useState('0.8,0.8,0.8,1');
+  const [blendMatRough, setBlendMatRough] = useState('0.5');
+  const [blendMatMetal, setBlendMatMetal] = useState('0');
+  const [blendPhysName, setBlendPhysName] = useState('');
+  const [blendPhysType, setBlendPhysType] = useState('rigid_body');
+  const [blendPhysMass, setBlendPhysMass] = useState('1');
+  const [blendPhysBounce, setBlendPhysBounce] = useState('0.5');
+  const [blendPhysFric, setBlendPhysFric] = useState('0.5');
+  const [blendPhysFStart, setBlendPhysFStart] = useState('1');
+  const [blendPhysFEnd, setBlendPhysFEnd] = useState('250');
+  const [blendRenderPath, setBlendRenderPath] = useState('/tmp/blender_render.png');
+  const [blendRenderResX, setBlendRenderResX] = useState('1920');
+  const [blendRenderResY, setBlendRenderResY] = useState('1080');
+  const [blendRenderSamples, setBlendRenderSamples] = useState('128');
+  const [blendRenderEngine, setBlendRenderEngine] = useState('EEVEE');
+  const [blendInspectPath, setBlendInspectPath] = useState('');
+  const [blendResult, setBlendResult] = useState<{ ok: boolean; data: any } | null>(null);
 
   const [tools, setTools] = useState<NexusTool[]>([]);
   const [isLoadingTools, setIsLoadingTools] = useState(false);
@@ -710,6 +764,22 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
     void loadTools();
     void loadApprovals();
   }, [loadApprovals, loadTools, onRefreshHistory]);
+
+  // Poll RL improvement metrics every 10 seconds
+  useEffect(() => {
+    let timer: any;
+    const poll = async () => {
+      try {
+        const res = await fetch('/v1/chat/rl/metrics?window_hours=48', {
+          headers: { 'Content-Type': 'application/json' },
+        });
+        if (res.ok) setRlMetrics(await res.json());
+      } catch {}
+    };
+    poll();
+    timer = setInterval(poll, 10000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!selectedTool) return;
@@ -1128,6 +1198,91 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
       if (toolRunControllerRef.current === controller) toolRunControllerRef.current = null;
       setIsRunningTool(false);
     }
+  };
+
+  // ── Blender 3D tool calls ──
+  const parseVec3 = (s: string, def: number[] = [0, 0, 0]): number[] => {
+    if (!s || s.trim() === '') return def;
+    const parts = s.split(',').map(v => parseFloat(v.trim())).filter(v => !isNaN(v));
+    if (parts.length === 1) return [parts[0], parts[0], parts[0]];
+    return parts.length >= 3 ? [parts[0], parts[1], parts[2]] : def;
+  };
+
+  const parseColor = (s: string): number[] => {
+    if (!s || s.trim() === '') return [0.8, 0.8, 0.8, 1.0];
+    const parts = s.split(',').map(v => parseFloat(v.trim())).filter(v => !isNaN(v));
+    if (parts.length === 3) return [parts[0], parts[1], parts[2], 1.0];
+    return parts.length >= 4 ? [parts[0], parts[1], parts[2], parts[3]] : [0.8, 0.8, 0.8, 1.0];
+  };
+
+  const runBlendTool = async (toolId: string, params: Record<string, any>) => {
+    try {
+      const res = await executeNexusTool(toolId, params);
+      setBlendResult({ ok: true, data: res.result });
+    } catch (error) {
+      setBlendResult({
+        ok: false,
+        data: { error: error instanceof Error ? error.message : 'Tool call failed', status: 'error' },
+      });
+    }
+  };
+
+  const runBlendCreateObject = () => {
+    runBlendTool('blender_create_object', {
+      object_type: blendObjType,
+      name: blendObjName,
+      location: parseVec3(blendObjLoc),
+      rotation: parseVec3(blendObjLoc, [0, 0, 0]),
+      scale: parseVec3(blendObjSize, [1, 1, 1]),
+      size: parseFloat(blendObjSize) || 1,
+    });
+  };
+
+  const runBlendSetTransform = () => {
+    runBlendTool('blender_set_transform', {
+      object_name: blendXfName,
+      location: parseVec3(blendXfLoc),
+      rotation: parseVec3(blendXfRot),
+      scale: parseVec3(blendXfScale, [1, 1, 1]),
+    });
+  };
+
+  const runBlendSetMaterial = () => {
+    runBlendTool('blender_set_material', {
+      object_name: blendMatName,
+      material_name: blendMatMatName,
+      color: parseColor(blendMatColor),
+      roughness: parseFloat(blendMatRough) || 0.5,
+      metallic: parseFloat(blendMatMetal) || 0,
+    });
+  };
+
+  const runBlendPhysicsSim = () => {
+    runBlendTool('blender_physics_sim', {
+      object_name: blendPhysName,
+      physics_type: blendPhysType,
+      frame_start: parseInt(blendPhysFStart) || 1,
+      frame_end: parseInt(blendPhysFEnd) || 250,
+      mass: parseFloat(blendPhysMass) || 1,
+      bounciness: parseFloat(blendPhysBounce) || 0.5,
+      friction: parseFloat(blendPhysFric) || 0.5,
+    });
+  };
+
+  const runBlendRenderScene = () => {
+    runBlendTool('blender_render_scene', {
+      output_path: blendRenderPath,
+      resolution_x: parseInt(blendRenderResX) || 1920,
+      resolution_y: parseInt(blendRenderResY) || 1080,
+      samples: parseInt(blendRenderSamples) || 128,
+      engine: blendRenderEngine,
+    });
+  };
+
+  const runBlendInspect = () => {
+    runBlendTool('blender_inspect_blend', {
+      blend_path: blendInspectPath,
+    });
   };
 
   const stopWaitingForTool = () => {
@@ -3236,6 +3391,16 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
               <LayoutGrid className="h-4 w-4" />
               <span className="hidden sm:inline">NEXUS OS</span>
             </button>
+            {rlMetrics && (
+              <div className="hidden items-center gap-1.5 rounded-full border border-[#ead9ce] bg-[#fff8f3]/95 px-3 py-2 text-[11px] font-medium text-[#7a4a34] shadow-sm backdrop-blur sm:flex 2xl:flex">
+                <Asterisk className="h-3 w-3 shrink-0 text-[#d97757]" />
+                <span>RL: {Math.round(rlMetrics.improvement_score)}%</span>
+                <span className="rounded-full px-1.5 py-0.5 text-[10px] font-bold text-[#fff8f3]" style={{ backgroundColor: rlMetrics.stage === 'advanced' ? '#22c55e' : rlMetrics.stage === 'advancing' ? '#3b82f6' : rlMetrics.stage === 'learning' ? '#f59e0b' : '#ef4444' }}>
+                  {rlMetrics.stage}
+                </span>
+                <span>{rlMetrics.total_outcomes} outcomes</span>
+              </div>
+            )}
           </div>
         </header>
 
@@ -3252,6 +3417,245 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
         {view === 'artifacts' && renderArtifactsView()}
         {view === 'code' && renderCodeView()}
         {view === 'customize' && renderCustomizeView()}
+
+        {/* Blender 3D simulation panel */}
+        {blenderOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-start pb-4 pl-4"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setBlenderOpen(false);
+            }}
+          >
+            <div
+              className="w-[420px] max-w-[94vw] bg-white rounded-t-2xl border border-[#e0dbce] shadow-[0_-12px_40px_rgba(38,38,36,0.12)] backdrop-blur-md overflow-hidden animate-in slide-in-from-bottom-2 duration-300"
+            >
+              <div className="flex items-center justify-between px-4 py-3 border-b border-[#e0dbce] bg-[#fbfaf7]">
+                <div className="flex items-center gap-2">
+                  <Blocks className="h-4 w-4 text-[#d97757]" />
+                  <span className="font-semibold text-sm text-[#262624]">Blender 3D</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBlenderOpen(false)}
+                  className="rounded-lg p-1.5 text-[#77736a] hover:bg-[#e5e1d6] hover:text-[#262624]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="p-4 overflow-y-auto max-h-[60vh]">
+                {/* Create Object */}
+                <div className="mb-4">
+                  <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#85817a] mb-3">Create Object</h3>
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={blendObjType}
+                      onChange={(e) => setBlendObjType(e.target.value)}
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    >
+                      <option value="cube">Cube</option>
+                      <option value="sphere">Sphere</option>
+                      <option value="cylinder">Cylinder</option>
+                      <option value="cone">Cone</option>
+                      <option value="torus">Torus</option>
+                      <option value="monkey">Monkey</option>
+                      <option value="plane">Plane</option>
+                    </select>
+                    <input
+                      value={blendObjName}
+                      onChange={(e) => setBlendObjName(e.target.value)}
+                      placeholder="Name"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      value={blendObjSize}
+                      onChange={(e) => setBlendObjSize(e.target.value)}
+                      placeholder="Size (1)"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                    <input
+                      value={blendObjLoc}
+                      onChange={(e) => setBlendObjLoc(e.target.value)}
+                      placeholder="Loc X,Y,Z"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={runBlendCreateObject}
+                    className="w-full rounded-lg bg-[#d97757] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#b45309]"
+                  >
+                    Create Object
+                  </button>
+                </div>
+
+                {/* Set Transform */}
+                <div className="mb-4">
+                  <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#85817a] mb-3">Set Transform</h3>
+                  <input
+                    value={blendXfName}
+                    onChange={(e) => setBlendXfName(e.target.value)}
+                    placeholder="Object name"
+                    className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none mb-2"
+                  />
+                  <div className="grid grid-cols-3 gap-2">
+                    <input
+                      value={blendXfLoc}
+                      onChange={(e) => setBlendXfLoc(e.target.value)}
+                      placeholder="Loc"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                    <input
+                      value={blendXfRot}
+                      onChange={(e) => setBlendXfRot(e.target.value)}
+                      placeholder="Rot"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                    <input
+                      value={blendXfScale}
+                      onChange={(e) => setBlendXfScale(e.target.value)}
+                      placeholder="Scale"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={runBlendSetTransform}
+                    className="w-full rounded-lg bg-[#d97757] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#b45309]"
+                  >
+                    Set Transform
+                  </button>
+                </div>
+
+                {/* Set Material */}
+                <div className="mb-4">
+                  <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#85817a] mb-3">Set Material</h3>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      value={blendMatName}
+                      onChange={(e) => setBlendMatName(e.target.value)}
+                      placeholder="Object"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                    <input
+                      value={blendMatMatName}
+                      onChange={(e) => setBlendMatMatName(e.target.value)}
+                      placeholder="Material"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      value={blendMatColor}
+                      onChange={(e) => setBlendMatColor(e.target.value)}
+                      placeholder="Color R,G,B,A"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                    <input
+                      value={blendMatRough}
+                      onChange={(e) => setBlendMatRough(e.target.value)}
+                      placeholder="Roughness"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                    <input
+                      value={blendMatMetal}
+                      onChange={(e) => setBlendMatMetal(e.target.value)}
+                      placeholder="Metallic"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={runBlendSetMaterial}
+                    className="w-full rounded-lg bg-[#d97757] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#b45309]"
+                  >
+                    Set Material
+                  </button>
+                </div>
+
+                {/* Physics */}
+                <div className="mb-4">
+                  <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#85817a] mb-3">Physics Sim</h3>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      value={blendPhysName}
+                      onChange={(e) => setBlendPhysName(e.target.value)}
+                      placeholder="Object"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                    <select
+                      value={blendPhysType}
+                      onChange={(e) => setBlendPhysType(e.target.value)}
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    >
+                      <option value="rigid_body">Rigid Body</option>
+                      <option value="soft_body">Soft Body</option>
+                      <option value="cloth">Cloth</option>
+                      <option value="collision">Collision</option>
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={runBlendPhysicsSim}
+                    className="w-full rounded-lg bg-[#d97757] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#b45309]"
+                  >
+                    Add Physics
+                  </button>
+                </div>
+
+                {/* Render */}
+                <div className="mb-4">
+                  <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#85817a] mb-3">Render Scene</h3>
+                  <input
+                    value={blendRenderPath}
+                    onChange={(e) => setBlendRenderPath(e.target.value)}
+                    placeholder="Output path"
+                    className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none mb-2"
+                  />
+                  <button
+                    type="button"
+                    onClick={runBlendRenderScene}
+                    className="w-full rounded-lg bg-[#d97757] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#b45309]"
+                  >
+                    Render Scene
+                  </button>
+                </div>
+
+                {/* Inspect */}
+                <div className="mb-4">
+                  <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#85817a] mb-3">Inspect .blend</h3>
+                  <input
+                    value={blendInspectPath}
+                    onChange={(e) => setBlendInspectPath(e.target.value)}
+                    placeholder="File path"
+                    className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none mb-2"
+                  />
+                  <button
+                    type="button"
+                    onClick={runBlendInspect}
+                    className="w-full rounded-lg bg-[#d97757] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#b45309]"
+                  >
+                    Inspect File
+                  </button>
+                </div>
+
+                {/* Result */}
+                {blendResult && (
+                  <div className="mt-4 rounded-lg border p-3 text-xs">
+                    <div className="flex items-center gap-2 mb-2">
+                      <span className={`w-2 h-2 rounded-full ${blendResult.ok ? 'bg-emerald-600' : 'bg-red-600'}`} />
+                      <span className="font-medium">{blendResult.ok ? 'Success' : 'Error'}</span>
+                    </div>
+                    <pre className="overflow-x-auto bg-[#262624] rounded-lg p-2 text-[10px] text-[#cbd5e1] overflow-hidden">
+                      {JSON.stringify(blendResult.data, null, 2)}
+                    </pre>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </main>
     </div>
   );

@@ -595,6 +595,67 @@
   }
   .rl-toggle:hover { color: var(--accent); border-color: rgba(245,158,11,.3); }
 
+  /* ── Blender 3D simulation panel ── */
+  .blender-panel {
+    position: fixed; bottom: 14px; left: 14px; z-index: 30;
+    width: min(420px, 94vw); max-height: 85vh;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 12px 14px; backdrop-filter: blur(10px); box-shadow: 0 12px 40px rgba(0,0,0,.5);
+    animation: slideIn .25s ease both; display: flex; flex-direction: column; gap: 10px;
+  }
+  .blender-panel.hidden { display: none; }
+  .blender-panel-header {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin-bottom: 8px;
+  }
+  .blender-panel-title {
+    font-family: 'JetBrains Mono', monospace; font-size: 9px; letter-spacing: .12em;
+    text-transform: uppercase; color: #a855f7; font-weight: 700;
+  }
+  .blender-panel-toggle {
+    background: transparent; border: 1px solid var(--line); color: #9aa0a8;
+    border-radius: 6px; font-family: 'JetBrains Mono', monospace; font-size: 8.5px;
+    padding: 2px 8px; cursor: pointer; flex-shrink: 0;
+  }
+  .blender-panel-toggle:hover { color: #a855f7; border-color: rgba(168,85,247,.3); }
+  .blender-section {
+    border: 1px solid #334155; border-radius: 8px; padding: 8px 10px; background: #111214;
+  }
+  .blender-section-title {
+    font-family: 'JetBrains Mono', monospace; font-size: 8px; letter-spacing: .1em;
+    text-transform: uppercase; color: #94a3b8; margin-bottom: 6px;
+  }
+  .blender-row {
+    display: flex; gap: 8px; margin-bottom: 6px; align-items: center;
+  }
+  .blender-row label {
+    font-family: 'JetBrains Mono', monospace; font-size: 9px; color: #9aa0a8;
+    min-width: 85px;
+  }
+  .blender-row input, .blender-row select {
+    flex: 1; background: #0b0b0c; border: 1px solid #334155; border-radius: 6px;
+    color: #e8e8ed; font-family: 'JetBrains Mono', monospace; font-size: 9px;
+    padding: 4px 6px;
+  }
+  .blender-row input:focus, .blender-row select:focus {
+    border-color: var(--accent);
+  }
+  .blender-btn {
+    background: linear-gradient(90deg, var(--accent), #d97706);
+    color: #001318; border: none; border-radius: 6px;
+    font-family: 'JetBrains Mono', monospace; font-size: 9px; font-weight: 700;
+    padding: 6px 10px; cursor: pointer; width: 100%;
+  }
+  .blender-btn:hover { filter: brightness(1.12); }
+  .blender-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .blender-result {
+    margin-top: 8px; padding: 8px; background: #0b0b0c; border: 1px solid #334155;
+    border-radius: 6px; font-family: 'JetBrains Mono', monospace; font-size: 8.5px;
+    color: #cbd5e1; overflow-x: auto; max-height: 200px; overflow-y: auto;
+  }
+  .blender-result.ok { border-color: #22c55e; color: #22c55e; }
+  .blender-result.error { border-color: #ef4444; color: #ef4444; }
+
   /* make hljs play nice with dark theme */
   pre.hljs code.hljs { padding: 0 !important; }
 </style>
@@ -683,6 +744,159 @@
       <div id="checkpoints-list"></div>
       <div style="font-family:'JetBrains Mono',monospace;font-size:9px;color:#64748b;margin-top:8px;padding-top:8px;border-top:1px solid #334155;">Checkpoints appear here as Nexus works.</div>
     </div>
+  </div>
+
+  <!-- Blender 3D simulation panel -->
+  <div id="blender-panel" class="blender-panel">
+    <div class="blender-panel-header">
+      <span class="blender-panel-title">BLENDER 3D</span>
+      <button class="blender-panel-toggle" id="blender-toggle" title="Toggle Blender panel">▾</button>
+    </div>
+    <div class="blender-section">
+      <div class="blender-section-title">Create Object</div>
+      <div class="blender-row">
+        <label>Type</label>
+        <select id="blend-obj-type">
+          <option value="cube">Cube</option>
+          <option value="sphere">Sphere</option>
+          <option value="cylinder">Cylinder</option>
+          <option value="cone">Cone</option>
+          <option value="torus">Torus</option>
+          <option value="monkey">Monkey</option>
+          <option value="plane">Plane</option>
+          <option value="circle">Circle</option>
+          <option value="ico_sphere">Ico Sphere</option>
+          <option value="empty">Empty</option>
+        </select>
+      </div>
+      <div class="blender-row">
+        <label>Name</label>
+        <input id="blend-obj-name" type="text" value="MyObject" />
+      </div>
+      <div class="blender-row">
+        <label>Size</label>
+        <input id="blend-obj-size" type="number" value="1" step="0.1" />
+      </div>
+      <div class="blender-row">
+        <label>Location X,Y,Z</label>
+        <input id="blend-obj-loc" type="text" value="0,0,0" />
+      </div>
+      <button class="blender-btn" id="blend-btn-create">Create Object</button>
+    </div>
+    <div class="blender-section">
+      <div class="blender-section-title">Set Transform</div>
+      <div class="blender-row">
+        <label>Object</label>
+        <input id="blend-xf-name" type="text" placeholder="object name" />
+      </div>
+      <div class="blender-row">
+        <label>Location</label>
+        <input id="blend-xf-loc" type="text" value="0,0,0" />
+      </div>
+      <div class="blender-row">
+        <label>Rotation</label>
+        <input id="blend-xf-rot" type="text" value="0,0,0" />
+      </div>
+      <div class="blender-row">
+        <label>Scale</label>
+        <input id="blend-xf-scale" type="text" value="1,1,1" />
+      </div>
+      <button class="blender-btn" id="blend-btn-transform">Set Transform</button>
+    </div>
+    <div class="blender-section">
+      <div class="blender-section-title">Set Material</div>
+      <div class="blender-row">
+        <label>Object</label>
+        <input id="blend-mat-name" type="text" placeholder="object name" />
+      </div>
+      <div class="blender-row">
+        <label>Material</label>
+        <input id="blend-mat-matname" type="text" value="MyMaterial" />
+      </div>
+      <div class="blender-row">
+        <label>Color (R,G,B,A)</label>
+        <input id="blend-mat-color" type="text" value="0.8,0.8,0.8,1" />
+      </div>
+      <div class="blender-row">
+        <label>Roughness</label>
+        <input id="blend-mat-rough" type="number" value="0.5" step="0.1" />
+      </div>
+      <div class="blender-row">
+        <label>Metallic</label>
+        <input id="blend-mat-metal" type="number" value="0" step="0.1" />
+      </div>
+      <button class="blender-btn" id="blend-btn-material">Set Material</button>
+    </div>
+    <div class="blender-section">
+      <div class="blender-section-title">Physics Simulation</div>
+      <div class="blender-row">
+        <label>Object</label>
+        <input id="blend-phys-name" type="text" placeholder="object name" />
+      </div>
+      <div class="blender-row">
+        <label>Type</label>
+        <select id="blend-phys-type">
+          <option value="rigid_body">Rigid Body</option>
+          <option value="soft_body">Soft Body</option>
+          <option value="cloth">Cloth</option>
+          <option value="collision">Collision</option>
+        </select>
+      </div>
+      <div class="blender-row">
+        <label>Mass</label>
+        <input id="blend-phys-mass" type="number" value="1" step="0.1" />
+      </div>
+      <div class="blender-row">
+        <label>Bounciness</label>
+        <input id="blend-phys-bounce" type="number" value="0.5" step="0.1" />
+      </div>
+      <div class="blender-row">
+        <label>Friction</label>
+        <input id="blend-phys-fric" type="number" value="0.5" step="0.1" />
+      </div>
+      <div class="blender-row">
+        <label>Frame Start</label>
+        <input id="blend-phys-fstart" type="number" value="1" />
+      </div>
+      <div class="blender-row">
+        <label>Frame End</label>
+        <input id="blend-phys-fend" type="number" value="250" />
+      </div>
+      <button class="blender-btn" id="blend-btn-physics">Add Physics</button>
+    </div>
+    <div class="blender-section">
+      <div class="blender-section-title">Render Scene</div>
+      <div class="blender-row">
+        <label>Output Path</label>
+        <input id="blend-render-path" type="text" value="/tmp/blender_render.png" />
+      </div>
+      <div class="blender-row">
+        <label>Resolution</label>
+        <input id="blend-render-resx" type="number" value="1920" />
+        <input id="blend-render-resy" type="number" value="1080" />
+      </div>
+      <div class="blender-row">
+        <label>Samples</label>
+        <input id="blend-render-samples" type="number" value="128" />
+      </div>
+      <div class="blender-row">
+        <label>Engine</label>
+        <select id="blend-render-engine">
+          <option value="EEVEE">EEVEE</option>
+          <option value="CYCLES">CYCLES</option>
+        </select>
+      </div>
+      <button class="blender-btn" id="blend-btn-render">Render Scene</button>
+    </div>
+    <div class="blender-section">
+      <div class="blender-section-title">Inspect .blend</div>
+      <div class="blender-row">
+        <label>File Path</label>
+        <input id="blend-inspect-path" type="text" placeholder="/path/to/file.blend" />
+      </div>
+      <button class="blender-btn" id="blend-btn-inspect">Inspect File</button>
+    </div>
+    <div class="blender-result" id="blend-result"></div>
   </div>
 
   <button id="jump-latest" type="button" hidden>Jump to latest ↓</button>
@@ -1700,6 +1914,126 @@ async function pollRL() {
 }
 pollRL();
 setInterval(pollRL, 10000);
+
+/* ── Blender 3D simulation panel ── */
+const blenderPanel = document.getElementById('blender-panel');
+const blenderToggle = document.getElementById('blender-toggle');
+let blenderVisible = true;
+
+blenderToggle.addEventListener('click', () => {
+  blenderVisible = !blenderVisible;
+  blenderPanel.classList.toggle('hidden', !blenderVisible);
+  blenderToggle.textContent = blenderVisible ? '▾' : '▸';
+});
+
+function parseVec3(s, def = [0, 0, 0]) {
+  if (!s || s.trim() === '') return def;
+  const parts = s.split(',').map(v => parseFloat(v.trim()));
+  if (parts.length === 1) return [parts[0], parts[0], parts[0]];
+  if (parts.length >= 3) return [parts[0], parts[1], parts[2]];
+  return def;
+}
+
+function parseColor(s) {
+  if (!s || s.trim() === '') return [0.8, 0.8, 0.8, 1.0];
+  const parts = s.split(',').map(v => parseFloat(v.trim()));
+  if (parts.length === 3) return [parts[0], parts[1], parts[2], 1.0];
+  if (parts.length >= 4) return [parts[0], parts[1], parts[2], parts[3]];
+  return [0.8, 0.8, 0.8, 1.0];
+}
+
+function showBlendResult(data, ok) {
+  const el = document.getElementById('blend-result');
+  if (!el) return;
+  el.className = 'blender-result ' + (ok ? 'ok' : 'error');
+  el.textContent = JSON.stringify(data, null, 2);
+}
+
+async function callBlendTool(toolId, params) {
+  const res = await fetch('/v1/tools/execute', {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ tool_id: toolId, params }),
+  });
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    showBlendResult({ error: txt || 'Tool call failed', status: 'error' }, false);
+    return;
+  }
+  const data = await res.json();
+  showBlendResult(data.result || data, true);
+}
+
+// Create Object
+document.getElementById('blend-btn-create')?.addEventListener('click', () => {
+  const params = {
+    object_type: document.getElementById('blend-obj-type').value,
+    name: document.getElementById('blend-obj-name').value,
+    location: parseVec3(document.getElementById('blend-obj-loc').value),
+    rotation: parseVec3(document.getElementById('blend-obj-loc').value, [0, 0, 0]),
+    scale: parseVec3(document.getElementById('blend-obj-size').value, [1, 1, 1]).map(v => v),
+    size: parseFloat(document.getElementById('blend-obj-size').value || 1),
+  };
+  // Use location for all three since we only have one input
+  callBlendTool('blender_create_object', params);
+});
+
+// Set Transform
+document.getElementById('blend-btn-transform')?.addEventListener('click', () => {
+  const params = {
+    object_name: document.getElementById('blend-xf-name').value,
+    location: parseVec3(document.getElementById('blend-xf-loc').value),
+    rotation: parseVec3(document.getElementById('blend-xf-rot').value),
+    scale: parseVec3(document.getElementById('blend-xf-scale').value, [1, 1, 1]),
+  };
+  callBlendTool('blender_set_transform', params);
+});
+
+// Set Material
+document.getElementById('blend-btn-material')?.addEventListener('click', () => {
+  const params = {
+    object_name: document.getElementById('blend-mat-name').value,
+    material_name: document.getElementById('blend-mat-matname').value,
+    color: parseColor(document.getElementById('blend-mat-color').value),
+    roughness: parseFloat(document.getElementById('blend-mat-rough').value || 0.5),
+    metallic: parseFloat(document.getElementById('blend-mat-metal').value || 0),
+  };
+  callBlendTool('blender_set_material', params);
+});
+
+// Physics Simulation
+document.getElementById('blend-btn-physics')?.addEventListener('click', () => {
+  const params = {
+    object_name: document.getElementById('blend-phys-name').value,
+    physics_type: document.getElementById('blend-phys-type').value,
+    frame_start: parseInt(document.getElementById('blend-phys-fstart').value || 1),
+    frame_end: parseInt(document.getElementById('blend-phys-fend').value || 250),
+    mass: parseFloat(document.getElementById('blend-phys-mass').value || 1),
+    bounciness: parseFloat(document.getElementById('blend-phys-bounce').value || 0.5),
+    friction: parseFloat(document.getElementById('blend-phys-fric').value || 0.5),
+  };
+  callBlendTool('blender_physics_sim', params);
+});
+
+// Render Scene
+document.getElementById('blend-btn-render')?.addEventListener('click', () => {
+  const params = {
+    output_path: document.getElementById('blend-render-path').value,
+    resolution_x: parseInt(document.getElementById('blend-render-resx').value || 1920),
+    resolution_y: parseInt(document.getElementById('blend-render-resy').value || 1080),
+    samples: parseInt(document.getElementById('blend-render-samples').value || 128),
+    engine: document.getElementById('blend-render-engine').value,
+  };
+  callBlendTool('blender_render_scene', params);
+});
+
+// Inspect .blend
+document.getElementById('blend-btn-inspect')?.addEventListener('click', () => {
+  const params = {
+    blend_path: document.getElementById('blend-inspect-path').value,
+  };
+  callBlendTool('blender_inspect_blend', params);
+});
 </script>
 </body>
 </html>

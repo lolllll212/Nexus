@@ -15,7 +15,11 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
 from nexus.domain.value_objects.identity import Identity
-from nexus.infrastructure.api.dependencies import require_identity
+from nexus.infrastructure.api.dependencies import (
+    get_container,
+    require_identity,
+)
+from nexus.infrastructure.di.container import Container
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent.parent.parent.parent / "backend"
 if str(BACKEND_DIR.parent) not in _sys.path:
@@ -42,6 +46,13 @@ REA_TOOLS: dict[str, str] = {
     "inspect_electron_fuses": "Electron fuse wire bytes + derived implications (fast)",
     "inspect_sqlite_database": "Offline SQLite schema + sampled rows (fast)",
     "analyze_javascript_application": "Execution-free JavaScript app graph (slow)",
+    # ── Blender / 3D asset analysis ──────────────────────────────────────
+    "blender_inspect_blend": "Inspect a .blend file: objects, materials, meshes, cameras, lights (fast)",
+    "blender_create_object": "Create a 3D object in Blender via bpy (mesh primitives)",
+    "blender_set_transform": "Set location, rotation, scale of a Blender object",
+    "blender_set_material": "Create/assign a material with base color to a Blender object",
+    "blender_physics_sim": "Add physics simulation (rigid body, soft body, cloth, collision)",
+    "blender_render_scene": "Render the Blender scene to a PNG image file",
 }
 
 
@@ -128,13 +139,43 @@ def _rea_mcp_call(tool: str, args: dict[str, Any], timeout: float = 120.0) -> tu
 
 
 @router.post("/api/rea/analyze")
-async def api_rea_analyze(req: ReaAnalyzeRequest, identity: Identity = Depends(require_identity)):
-    """Run one whitelisted REA analysis tool and return its evidence text."""
+async def api_rea_analyze(
+    req: ReaAnalyzeRequest,
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+):
+    """Run one whitelisted REA analysis tool and return its evidence text.
+
+    Blender tools (``blender_*``) are executed through the internal tool
+    executor; all other tools go through the vendored REA MCP server.
+    """
     if req.tool not in REA_TOOLS:
         return JSONResponse(
             {"ok": False, "error": f"Tool '{req.tool}' is not in the workbench whitelist"},
             status_code=400,
         )
+
+    # ── Blender tools: execute via the internal tool executor ──────────────
+    if req.tool.startswith("blender_"):
+        args = dict(req.extra_args or {})
+        try:
+            exec_result = await container.executor.execute(req.tool, args)
+        except Exception as exc:  # noqa: BLE001
+            return JSONResponse(
+                {"ok": False, "error": f"Blender tool '{req.tool}' failed: {exc}"},
+                status_code=502,
+            )
+        return JSONResponse(
+            {
+                "ok": True,
+                "tool": req.tool,
+                "path": req.path,
+                "result": exec_result,
+                "source": "nexus-internal",
+            }
+        )
+
+    # ── All other tools: run through the vendored REA MCP server ──────────
     args = dict(req.extra_args or {})
     if "path" not in args:
         target = Path(req.path)
