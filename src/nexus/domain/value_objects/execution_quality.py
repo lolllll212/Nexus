@@ -1439,6 +1439,30 @@ def assess_response_quality(
         35 if item.severity == "critical" else 16 if item.severity == "major" else 6 for item in issues
     )
     score = max(0, min(100, 100 - penalty))
+
+    # Confidence-weighted scoring: reduce score when source confidence is low
+    # for research-heavy tasks that cite sources.
+    if source_confidence < 0.5 and tool_set & _RESEARCH_TOOLS and citation_markers:
+        score = int(score * 0.85)  # 15% penalty for low citation confidence
+
+    # Repetition detection: penalize answers that repeat the same phrase
+    # more than twice (indicates model looping or stalling).
+    words = lower.split()
+    if len(words) > 20:
+        bigrams = [(words[i], words[i + 1]) for i in range(len(words) - 1)]
+        from collections import Counter
+
+        bigram_counts = Counter(bigrams)
+        repeated = sum(1 for c in bigram_counts.values() if c > 2)
+        if repeated > 3:
+            score = int(score * 0.9)  # 10% penalty for repetitive content
+            issue(
+                "repetitive_content",
+                "minor",
+                "The draft repeats the same phrases multiple times.",
+                "Vary wording and avoid restating the same point.",
+            )
+
     has_blocking = any(item.severity in {"critical", "major"} for item in issues)
     verdict_passed = not has_blocking and score >= profile.min_quality_score
     return ResponseQualityReport(
@@ -1467,9 +1491,13 @@ def build_quality_repair_prompt(
         "Preserve correct content. Never fabricate tool results, sources, dates, tests, mutations, or external actions. If genuinely blocked, state the blocker plainly.",
     ]
     for item in report.blocking_issues[:8]:
-        lines.append(f"- {item.code}: {item.repair_instruction}")
+        lines.append(f"- {item.code}: {item.detail} -> {item.repair_instruction}")
     if profile.expected_tools:
         lines.append("Relevant tools for this task include: " + ", ".join(profile.expected_tools[:10]) + ".")
+    if report.source_confidence < 0.5:
+        lines.append(
+            "Source confidence is low: add more specific citations or source URLs for any factual claims."
+        )
     lines.append(
         "Before the next FINAL ANSWER, silently re-audit every workstream, path, constraint, requested format, and success claim against observations."
     )

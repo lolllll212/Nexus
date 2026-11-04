@@ -4,6 +4,10 @@ Entry points:
     nexus serve                     Run the FastAPI server
     nexus dream                     Run a dreaming cycle (one-shot)
     nexus train <subcommand> ...    Coding-training CLI (add/list/search/...)
+    nexus eval                      Run the golden-set eval against the live LLM
+    nexus chat                      Chat with NEXUS in the terminal
+    nexus backup                    Snapshot Qdrant + dump Neo4j (DR)
+    nexus version                   Show version info
 
 Installed as the `nexus` console script (see pyproject.toml [project.scripts])
 and importable via `python -m nexus`.
@@ -15,6 +19,14 @@ import argparse
 import asyncio
 import json
 import sys
+from importlib.metadata import version as _dist_version
+
+
+def _version() -> str:
+    try:
+        return _dist_version("nexus")
+    except Exception:
+        return "unknown"
 
 
 def _cmd_serve(args: argparse.Namespace) -> None:
@@ -25,6 +37,7 @@ def _cmd_serve(args: argparse.Namespace) -> None:
         host=args.host,
         port=args.port,
         reload=args.reload,
+        log_level="debug" if getattr(args, "verbose", False) else "info",
     )
 
 
@@ -178,6 +191,10 @@ def _cmd_train(args: argparse.Namespace) -> None:
         training_cli.main(["--help"])
 
 
+def _cmd_version(args: argparse.Namespace) -> None:
+    print(f"nexus {_version()}")
+
+
 def _cmd_backup(args: argparse.Namespace) -> None:
     import asyncio
 
@@ -223,6 +240,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--host", default="127.0.0.1")
     p_serve.add_argument("--port", type=int, default=8000)
     p_serve.add_argument("--reload", action="store_true")
+    p_serve.add_argument("--verbose", action="store_true", help="Debug-level logging")
     p_serve.set_defaults(func=_cmd_serve)
 
     p_dream = sub.add_parser("dream", help="Run a single dreaming cycle")
@@ -265,6 +283,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_backup.add_argument("--retain", type=int, default=7, help="Qdrant snapshots to retain (newest N)")
     p_backup.add_argument("--tenant", default="", help="Comma-separated tenants (default: all/default)")
     p_backup.set_defaults(func=_cmd_backup)
+
+    p_version = sub.add_parser("version", help="Show NEXUS version")
+    p_version.set_defaults(func=_cmd_version)
 
     return parser
 

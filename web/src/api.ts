@@ -79,7 +79,14 @@ export async function nexusFetch(input: RequestInfo | URL, init: RequestInit = {
   const fallbackKey = getFallbackApiKey();
   const activeKey = storedKey || fallbackKey;
 
-  let response = await fetchWithApiKey(input, init, activeKey);
+  let response: Response;
+  try {
+    response = await fetchWithApiKey(input, init, activeKey);
+  } catch (err) {
+    throw new Error(
+      `NEXUS connection failed. Is the backend running at http://127.0.0.1:8000? (${err})`
+    );
+  }
 
   // A browser can outlive a sandbox/API-key rotation. If a saved key is stale,
   // clear it and retry once with the deployment-configured/default key so the

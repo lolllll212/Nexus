@@ -7,6 +7,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import base64
+import contextlib
 import contextvars
 import difflib
 import fnmatch
@@ -1733,6 +1734,144 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "matches": {"type": "array"},
             "total_matches": {"type": "integer"},
             "named_groups": {"type": "boolean"},
+        },
+    },
+    {
+        "id": "blender_create_object",
+        "name": "blender_create_object",
+        "description": "Create a 3D object in Blender using bpy mesh primitives (cube, sphere, cylinder, cone, torus, monkey, plane, circle, ico_sphere, empty).",
+        "input": {
+            "object_type": {
+                "type": "string",
+                "enum": [
+                    "cube",
+                    "sphere",
+                    "cylinder",
+                    "cone",
+                    "torus",
+                    "monkey",
+                    "plane",
+                    "circle",
+                    "ico_sphere",
+                    "empty",
+                ],
+            },
+            "name": {"type": "string"},
+            "location": {"type": "array"},
+            "rotation": {"type": "array"},
+            "scale": {"type": "array"},
+            "size": {"type": "number"},
+        },
+        "required": ["object_type"],
+        "output": {
+            "object_name": {"type": "string"},
+            "object_type": {"type": "string"},
+            "location": {"type": "array"},
+            "rotation": {"type": "array"},
+            "scale": {"type": "array"},
+            "status": {"type": "string"},
+        },
+    },
+    {
+        "id": "blender_set_transform",
+        "name": "blender_set_transform",
+        "description": "Set location, rotation, and scale of an existing Blender object by name.",
+        "input": {
+            "object_name": {"type": "string"},
+            "location": {"type": "array"},
+            "rotation": {"type": "array"},
+            "scale": {"type": "array"},
+        },
+        "required": ["object_name"],
+        "output": {
+            "object_name": {"type": "string"},
+            "location": {"type": "array"},
+            "rotation": {"type": "array"},
+            "scale": {"type": "array"},
+            "status": {"type": "string"},
+        },
+    },
+    {
+        "id": "blender_set_material",
+        "name": "blender_set_material",
+        "description": "Create or assign a material with a base color to a Blender object.",
+        "input": {
+            "object_name": {"type": "string"},
+            "material_name": {"type": "string"},
+            "color": {"type": "array"},
+            "roughness": {"type": "number"},
+            "metallic": {"type": "number"},
+        },
+        "required": ["object_name", "color"],
+        "output": {
+            "object_name": {"type": "string"},
+            "material_name": {"type": "string"},
+            "color": {"type": "array"},
+            "status": {"type": "string"},
+        },
+    },
+    {
+        "id": "blender_physics_sim",
+        "name": "blender_physics_sim",
+        "description": "Add physics simulation to Blender objects (rigid body, soft body, cloth, collision) with frame range.",
+        "input": {
+            "object_name": {"type": "string"},
+            "physics_type": {
+                "type": "string",
+                "enum": ["rigid_body", "soft_body", "cloth", "collision"],
+            },
+            "frame_start": {"type": "integer"},
+            "frame_end": {"type": "integer"},
+            "mass": {"type": "number"},
+            "bounciness": {"type": "number"},
+            "friction": {"type": "number"},
+        },
+        "required": ["object_name", "physics_type"],
+        "output": {
+            "object_name": {"type": "string"},
+            "physics_type": {"type": "string"},
+            "frame_start": {"type": "integer"},
+            "frame_end": {"type": "integer"},
+            "status": {"type": "string"},
+        },
+    },
+    {
+        "id": "blender_render_scene",
+        "name": "blender_render_scene",
+        "description": "Render the current Blender scene to a PNG image file.",
+        "input": {
+            "output_path": {"type": "string"},
+            "resolution_x": {"type": "integer"},
+            "resolution_y": {"type": "integer"},
+            "samples": {"type": "integer"},
+            "engine": {"type": "string", "enum": ["EEVEE", "CYCLES"]},
+        },
+        "required": ["output_path"],
+        "output": {
+            "output_path": {"type": "string"},
+            "resolution_x": {"type": "integer"},
+            "resolution_y": {"type": "integer"},
+            "engine": {"type": "string"},
+            "status": {"type": "string"},
+        },
+    },
+    {
+        "id": "blender_inspect_blend",
+        "name": "blender_inspect_blend",
+        "description": "Inspect a .blend file: list objects, materials, meshes, cameras, lights, and scene info.",
+        "input": {
+            "blend_path": {"type": "string"},
+        },
+        "required": ["blend_path"],
+        "output": {
+            "blend_path": {"type": "string"},
+            "objects": {"type": "array"},
+            "materials": {"type": "array"},
+            "meshes": {"type": "array"},
+            "cameras": {"type": "array"},
+            "lights": {"type": "array"},
+            "scene_count": {"type": "integer"},
+            "status": {"type": "string"},
         },
     },
 ]
@@ -10170,6 +10309,105 @@ async def _git_info(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+async def _git_commit(params: dict[str, Any]) -> dict[str, Any]:
+    """Commit staged changes in a Git repository (approval required)."""
+    repo_path_raw = params.get("repo_path", ".")
+    message = str(params.get("message") or "").strip()
+    if not message:
+        return {"committed": False, "error": "commit message is required"}
+    resolved, err = resolve_confined_path(repo_path_raw, must_exist=True)
+    if not resolved:
+        return {"committed": False, "error": err}
+    if not resolved.is_dir():
+        return {"error": f"Git repo path is not a directory: {repo_path_raw}"}
+
+    approval_error = await _require_file_tool_approval("git_commit", resolved)
+    if approval_error is not None:
+        return {**approval_error, "committed": False}
+
+    # Stage all changes first
+    add_result = await _run_confined_command(["git", "add", "-A"], cwd=resolved, timeout=30, max_chars=5000)
+    if not add_result.get("passed"):
+        return {
+            "committed": False,
+            "error": f"git add failed: {add_result.get('stderr') or add_result.get('output')}",
+        }
+
+    commit_result = await _run_confined_command(
+        ["git", "commit", "-m", message], cwd=resolved, timeout=30, max_chars=5000
+    )
+    if not commit_result.get("passed"):
+        return {
+            "committed": False,
+            "error": f"git commit failed: {commit_result.get('stderr') or commit_result.get('output')}",
+        }
+    return {
+        "committed": True,
+        "message": message,
+        "output": str(commit_result.get("stdout") or "").strip(),
+    }
+
+
+async def _git_push(params: dict[str, Any]) -> dict[str, Any]:
+    """Push committed changes to a remote (approval required)."""
+    repo_path_raw = params.get("repo_path", ".")
+    remote = str(params.get("remote") or "origin").strip()
+    branch = str(params.get("branch") or "").strip()
+    resolved, err = resolve_confined_path(repo_path_raw, must_exist=True)
+    if not resolved:
+        return {"pushed": False, "error": err}
+    if not resolved.is_dir():
+        return {"error": f"Git repo path is not a directory: {repo_path_raw}"}
+
+    approval_error = await _require_file_tool_approval("git_push", resolved)
+    if approval_error is not None:
+        return {**approval_error, "pushed": False}
+
+    cmd = ["git", "push", remote]
+    if branch:
+        cmd.append(branch)
+    result = await _run_confined_command(cmd, cwd=resolved, timeout=60, max_chars=5000)
+    if not result.get("passed"):
+        return {
+            "pushed": False,
+            "error": f"git push failed: {result.get('stderr') or result.get('output')}",
+        }
+    return {
+        "pushed": True,
+        "remote": remote,
+        "branch": branch or "current",
+        "output": str(result.get("stdout") or "").strip(),
+    }
+
+
+async def _git_pull(params: dict[str, Any]) -> dict[str, Any]:
+    """Pull changes from a remote into the local repository."""
+    repo_path_raw = params.get("repo_path", ".")
+    remote = str(params.get("remote") or "origin").strip()
+    branch = str(params.get("branch") or "").strip()
+    resolved, err = resolve_confined_path(repo_path_raw, must_exist=True)
+    if not resolved:
+        return {"pulled": False, "error": err}
+    if not resolved.is_dir():
+        return {"error": f"Git repo path is not a directory: {repo_path_raw}"}
+
+    cmd = ["git", "pull", remote]
+    if branch:
+        cmd.append(branch)
+    result = await _run_confined_command(cmd, cwd=resolved, timeout=60, max_chars=5000)
+    if not result.get("passed"):
+        return {
+            "pulled": False,
+            "error": f"git pull failed: {result.get('stderr') or result.get('output')}",
+        }
+    return {
+        "pulled": True,
+        "remote": remote,
+        "branch": branch or "current",
+        "output": str(result.get("stdout") or "").strip(),
+    }
+
+
 async def _http_request(params: dict[str, Any]) -> dict[str, Any]:
     url = str(params.get("url") or "").strip()
     if not url:
@@ -11612,6 +11850,494 @@ async def _regex_extract(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# ── Blender integration handlers ──────────────────────────────────────────────
+
+
+def _blender_available() -> bool:
+    """Check if the `blender` executable is available on PATH."""
+    import shutil
+
+    return shutil.which("blender") is not None
+
+
+async def _run_blender_script(script: str, timeout: float = 60.0) -> dict[str, Any]:
+    """Write a Python script to a temp file and run it with `blender --background --python`.
+
+    Returns a dict with `ok`, `stdout`, `stderr`, `returncode`.  Blender must be
+    installed; if it is not, a helpful error is returned.
+    """
+    import tempfile
+
+    if not _blender_available():
+        return {
+            "ok": False,
+            "error": "Blender is not installed or not on PATH. Install Blender from https://www.blender.org/download/",
+            "stderr": "",
+            "returncode": -1,
+        }
+
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False, encoding="utf-8") as f:
+            f.write(script)
+            script_path = f.name
+
+        proc = await asyncio.create_subprocess_exec(
+            "blender",
+            "--background",
+            "--python",
+            script_path,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            return {
+                "ok": False,
+                "error": f"Blender script timed out after {timeout:.0f}s",
+                "stderr": "",
+                "returncode": -1,
+            }
+        finally:
+            with contextlib.suppress(Exception):
+                os.unlink(script_path)
+
+        stdout_text = stdout.decode("utf-8", errors="replace") if stdout else ""
+        stderr_text = stderr.decode("utf-8", errors="replace") if stderr else ""
+
+        return {
+            "ok": proc.returncode == 0,
+            "stdout": stdout_text,
+            "stderr": stderr_text,
+            "returncode": proc.returncode,
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "ok": False,
+            "error": f"Failed to run Blender script: {exc}",
+            "stderr": "",
+            "returncode": -1,
+        }
+
+
+def _blender_parse_json_output(stdout: str) -> dict[str, Any] | None:
+    """Extract the last JSON object printed to stdout by a Blender script."""
+    import json as _json
+
+    lines = stdout.strip().splitlines()
+    for line in reversed(lines):
+        line = line.strip()
+        if line.startswith("{") and line.endswith("}"):
+            try:
+                return _json.loads(line)
+            except _json.JSONDecodeError:
+                continue
+    return None
+
+
+async def _blender_create_object(params: dict[str, Any]) -> dict[str, Any]:
+    object_type = str(params.get("object_type", "cube"))
+    name = str(params.get("name", object_type.capitalize()))
+    location = params.get("location", [0, 0, 0])
+    rotation = params.get("rotation", [0, 0, 0])
+    scale = params.get("scale", [1, 1, 1])
+    size = float(params.get("size", 1.0))
+
+    script = f"""
+import bpy
+import json
+import sys
+
+bpy.ops.object.select_all(action='DESELECT')
+
+obj_type = "{object_type}"
+name = "{name}"
+location = {list(location)}
+rotation = {list(rotation)}
+scale = {list(scale)}
+size = {size}
+
+if obj_type == "cube":
+    bpy.ops.mesh.primitive_cube_add(size=size, location=location, rotation=rotation)
+elif obj_type == "sphere":
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=size, location=location, rotation=rotation)
+elif obj_type == "cylinder":
+    bpy.ops.mesh.primitive_cylinder_add(radius=size, depth=size*2, location=location, rotation=rotation)
+elif obj_type == "cone":
+    bpy.ops.mesh.primitive_cone_add(radius1=size, depth=size*2, location=location, rotation=rotation)
+elif obj_type == "torus":
+    bpy.ops.mesh.primitive_torus_add(major_radius=size, minor_radius=size*0.25, location=location, rotation=rotation)
+elif obj_type == "monkey":
+    bpy.ops.mesh.primitive_monkey_add(size=size, location=location, rotation=rotation)
+elif obj_type == "plane":
+    bpy.ops.mesh.primitive_plane_add(size=size, location=location, rotation=rotation)
+elif obj_type == "circle":
+    bpy.ops.mesh.primitive_circle_add(radius=size, location=location, rotation=rotation)
+elif obj_type == "ico_sphere":
+    bpy.ops.mesh.primitive_ico_sphere_add(radius=size, location=location, rotation=rotation)
+elif obj_type == "empty":
+    bpy.ops.object.empty_add(type="PLAIN_AXES", location=location, rotation=rotation)
+
+obj = bpy.context.active_object
+obj.name = name
+obj.scale = scale
+
+print(json.dumps({{
+    "object_name": obj.name,
+    "object_type": obj_type,
+    "location": list(obj.location),
+    "rotation": list(obj.rotation_euler),
+    "scale": list(obj.scale),
+    "status": "created",
+}}))
+"""
+
+    result = await _run_blender_script(script)
+    if not result["ok"]:
+        return {
+            "object_name": name,
+            "object_type": object_type,
+            "status": "error",
+            "error": result.get("error", result.get("stderr", "Unknown error")),
+        }
+    parsed = _blender_parse_json_output(result["stdout"])
+    if parsed:
+        return parsed
+    return {
+        "object_name": name,
+        "object_type": object_type,
+        "status": "error",
+        "error": "Blender ran but produced no parseable output.",
+        "stdout": result.get("stdout", ""),
+    }
+
+
+async def _blender_set_transform(params: dict[str, Any]) -> dict[str, Any]:
+    object_name = str(params.get("object_name", ""))
+    location = params.get("location")
+    rotation = params.get("rotation")
+    scale = params.get("scale")
+
+    script = f"""
+import bpy
+import json
+
+name = "{object_name}"
+obj = bpy.data.objects.get(name)
+if obj is None:
+    print(json.dumps({{"object_name": name, "status": "error", "error": "object not found"}}))
+    sys.exit(1)
+
+location = {list(location) if location else None}
+rotation = {list(rotation) if rotation else None}
+scale = {list(scale) if scale else None}
+
+if location is not None:
+    obj.location = location
+if rotation is not None:
+    obj.rotation_euler = rotation
+if scale is not None:
+    obj.scale = scale
+
+print(json.dumps({{
+    "object_name": obj.name,
+    "location": list(obj.location),
+    "rotation": list(obj.rotation_euler),
+    "scale": list(obj.scale),
+    "status": "transform_set",
+}}))
+"""
+
+    result = await _run_blender_script(script)
+    if not result["ok"]:
+        return {
+            "object_name": object_name,
+            "status": "error",
+            "error": result.get("error", result.get("stderr", "Unknown error")),
+        }
+    parsed = _blender_parse_json_output(result["stdout"])
+    if parsed:
+        return parsed
+    return {
+        "object_name": object_name,
+        "status": "error",
+        "error": "Blender ran but produced no parseable output.",
+    }
+
+
+async def _blender_set_material(params: dict[str, Any]) -> dict[str, Any]:
+    object_name = str(params.get("object_name", ""))
+    material_name = str(params.get("material_name", "Material"))
+    color = params.get("color", [0.8, 0.8, 0.8, 1.0])
+    roughness = float(params.get("roughness", 0.5))
+    metallic = float(params.get("metallic", 0.0))
+
+    script = f"""
+import bpy
+import json
+
+obj_name = "{object_name}"
+mat_name = "{material_name}"
+color = {list(color)}
+roughness = {roughness}
+metallic = {metallic}
+
+obj = bpy.data.objects.get(obj_name)
+if obj is None:
+    print(json.dumps({{"object_name": obj_name, "status": "error", "error": "object not found"}}))
+    sys.exit(1)
+
+mat = bpy.data.materials.new(name=mat_name)
+mat.use_nodes = True
+bsdf = mat.node_tree.nodes.get("Principled BSDF")
+if bsdf:
+    bsdf.inputs["Base Color"].default_value = tuple(color)
+    bsdf.inputs["Roughness"].default_value = roughness
+    bsdf.inputs["Metallic"].default_value = metallic
+
+if obj.data.materials:
+    obj.data.materials[0] = mat
+else:
+    obj.data.materials.append(mat)
+
+print(json.dumps({{
+    "object_name": obj.name,
+    "material_name": mat.name,
+    "color": list(color),
+    "roughness": roughness,
+    "metallic": metallic,
+    "status": "material_set",
+}}))
+"""
+
+    result = await _run_blender_script(script)
+    if not result["ok"]:
+        return {
+            "object_name": object_name,
+            "status": "error",
+            "error": result.get("error", result.get("stderr", "Unknown error")),
+        }
+    parsed = _blender_parse_json_output(result["stdout"])
+    if parsed:
+        return parsed
+    return {
+        "object_name": object_name,
+        "status": "error",
+        "error": "Blender ran but produced no parseable output.",
+    }
+
+
+async def _blender_physics_sim(params: dict[str, Any]) -> dict[str, Any]:
+    object_name = str(params.get("object_name", ""))
+    physics_type = str(params.get("physics_type", "rigid_body"))
+    frame_start = int(params.get("frame_start", 1))
+    frame_end = int(params.get("frame_end", 250))
+    mass = float(params.get("mass", 1.0))
+    bounciness = float(params.get("bounciness", 0.5))
+    friction = float(params.get("friction", 0.5))
+
+    script = f"""
+import bpy
+import json
+
+name = "{object_name}"
+phys_type = "{physics_type}"
+frame_start = {frame_start}
+frame_end = {frame_end}
+mass = {mass}
+bounciness = {bounciness}
+friction = {friction}
+
+obj = bpy.data.objects.get(name)
+if obj is None:
+    print(json.dumps({{"object_name": name, "status": "error", "error": "object not found"}}))
+    sys.exit(1)
+
+if phys_type == "rigid_body":
+    bpy.ops.rigidbody.object_add()
+    obj.rigid_body.mass = mass
+    obj.rigid_body.restitution = bounciness
+    obj.rigid_body.friction = friction
+elif phys_type == "soft_body":
+    bpy.ops.object.modifier_add(type="SOFT_BODY")
+    obj.soft_body.mass = mass
+elif phys_type == "cloth":
+    bpy.ops.object.modifier_add(type="CLOTH")
+elif phys_type == "collision":
+    bpy.ops.object.modifier_add(type="COLLISION")
+
+bpy.context.scene.frame_start = frame_start
+bpy.context.scene.frame_end = frame_end
+
+print(json.dumps({{
+    "object_name": obj.name,
+    "physics_type": phys_type,
+    "frame_start": frame_start,
+    "frame_end": frame_end,
+    "status": "physics_added",
+}}))
+"""
+
+    result = await _run_blender_script(script)
+    if not result["ok"]:
+        return {
+            "object_name": object_name,
+            "status": "error",
+            "error": result.get("error", result.get("stderr", "Unknown error")),
+        }
+    parsed = _blender_parse_json_output(result["stdout"])
+    if parsed:
+        return parsed
+    return {
+        "object_name": object_name,
+        "status": "error",
+        "error": "Blender ran but produced no parseable output.",
+    }
+
+
+async def _blender_render_scene(params: dict[str, Any]) -> dict[str, Any]:
+    output_path = str(params.get("output_path", "/tmp/blender_render.png"))
+    resolution_x = int(params.get("resolution_x", 1920))
+    resolution_y = int(params.get("resolution_y", 1080))
+    samples = int(params.get("samples", 128))
+    engine = str(params.get("engine", "EEVEE"))
+
+    script = f"""
+import bpy
+import json
+import os
+
+output_path = "{output_path}"
+res_x = {resolution_x}
+res_y = {resolution_y}
+samples = {samples}
+engine = "{engine}"
+
+scene = bpy.context.scene
+scene.render.engine = engine
+scene.render.resolution_x = res_x
+scene.render.resolution_y = res_y
+scene.render.filepath = output_path
+
+if engine == "CYCLES":
+    scene.cycles.samples = samples
+
+os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
+
+bpy.ops.render.render(write_still=True)
+
+print(json.dumps({{
+    "output_path": output_path,
+    "resolution_x": res_x,
+    "resolution_y": res_y,
+    "engine": engine,
+    "status": "rendered",
+}}))
+"""
+
+    result = await _run_blender_script(script)
+    if not result["ok"]:
+        return {
+            "output_path": output_path,
+            "status": "error",
+            "error": result.get("error", result.get("stderr", "Unknown error")),
+        }
+    parsed = _blender_parse_json_output(result["stdout"])
+    if parsed:
+        return parsed
+    return {
+        "output_path": output_path,
+        "status": "error",
+        "error": "Blender ran but produced no parseable output.",
+    }
+
+
+async def _blender_inspect_blend(params: dict[str, Any]) -> dict[str, Any]:
+    blend_path = str(params.get("blend_path", ""))
+
+    script = f"""
+import bpy
+import json
+import os
+
+blend_path = "{blend_path}"
+
+if not os.path.exists(blend_path):
+    print(json.dumps({{"blend_path": blend_path, "status": "error", "error": "file not found"}}))
+    sys.exit(1)
+
+bpy.ops.wm.open_mainfile(filepath=blend_path)
+
+objects = []
+for obj in bpy.data.objects:
+    objects.append({{
+        "name": obj.name,
+        "type": obj.type,
+        "location": list(obj.location),
+        "rotation": list(obj.rotation_euler),
+        "scale": list(obj.scale),
+    }})
+
+materials = []
+for mat in bpy.data.materials:
+    materials.append({{
+        "name": mat.name,
+        "use_nodes": mat.use_nodes,
+    }})
+
+meshes = []
+for mesh in bpy.data.meshes:
+    meshes.append({{
+        "name": mesh.name,
+        "vertices": len(mesh.vertices),
+        "polygons": len(mesh.polygons),
+    }})
+
+cameras = []
+for cam in bpy.data.cameras:
+    cameras.append({{
+        "name": cam.name,
+        "type": cam.type,
+    }})
+
+lights = []
+for light in bpy.data.lights:
+    lights.append({{
+        "name": light.name,
+        "type": light.type,
+    }})
+
+print(json.dumps({{
+    "blend_path": blend_path,
+    "objects": objects,
+    "materials": materials,
+    "meshes": meshes,
+    "cameras": cameras,
+    "lights": lights,
+    "scene_count": len(bpy.data.scenes),
+    "status": "inspected",
+}}))
+"""
+
+    result = await _run_blender_script(script)
+    if not result["ok"]:
+        return {
+            "blend_path": blend_path,
+            "status": "error",
+            "error": result.get("error", result.get("stderr", "Unknown error")),
+        }
+    parsed = _blender_parse_json_output(result["stdout"])
+    if parsed:
+        return parsed
+    return {
+        "blend_path": blend_path,
+        "status": "error",
+        "error": "Blender ran but produced no parseable output.",
+    }
+
+
 EXTENDED_HANDLERS: dict[str, Any] = {
     "web_search": _web_search,
     "web_fetch": _web_fetch,
@@ -11635,7 +12361,6 @@ EXTENDED_HANDLERS: dict[str, Any] = {
     "file_outline": _file_outline,
     "find_symbol": _find_symbol,
     "code_diagnostics": _code_diagnostics,
-    "git_diff": _git_diff,
     "project_checks": _project_checks,
     "secret_scan": _secret_scan,
     "release_readiness": _release_readiness,
@@ -11652,6 +12377,9 @@ EXTENDED_HANDLERS: dict[str, Any] = {
     "hash_text": _hash_text,
     "base64_encode": _base64_encode,
     "git_info": _git_info,
+    "git_commit": _git_commit,
+    "git_push": _git_push,
+    "git_pull": _git_pull,
     "http_request": _http_request,
     "grep": _grep,
     "system_info": _system_info,
@@ -11664,4 +12392,10 @@ EXTENDED_HANDLERS: dict[str, Any] = {
     "code_search_semantic": _code_search_semantic,
     "dependency_audit": _dependency_audit,
     "regex_extract": _regex_extract,
+    "blender_create_object": _blender_create_object,
+    "blender_set_transform": _blender_set_transform,
+    "blender_set_material": _blender_set_material,
+    "blender_physics_sim": _blender_physics_sim,
+    "blender_render_scene": _blender_render_scene,
+    "blender_inspect_blend": _blender_inspect_blend,
 }

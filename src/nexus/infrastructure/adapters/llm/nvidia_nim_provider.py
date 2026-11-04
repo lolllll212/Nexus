@@ -11,13 +11,15 @@ from __future__ import annotations
 import ast
 import asyncio
 import csv
+import hashlib
 import io
 import json
 import logging
 import re
 from collections.abc import AsyncGenerator, Sequence
+from typing import Any
 
-from nexus.domain.exceptions import LLMUnavailableError
+from nexus.domain.exceptions import LLMRateLimitError, LLMUnavailableError
 from nexus.domain.ports.llm_provider import StreamingLLMProvider
 from nexus.domain.value_objects.schema import JSONSchema
 from nexus.domain.value_objects.solution_brief import (
@@ -27,8 +29,39 @@ from nexus.domain.value_objects.solution_brief import (
     detect_repository_request,
     detect_write_tool_call,
 )
+from nexus.domain.value_objects.token_usage import record_usage, usage_from_response
 
 logger = logging.getLogger("nexus.nim")
+
+
+def _is_rate_limit_error(exc: Exception) -> bool:
+    """True when a provider exception represents HTTP 429 throttling."""
+    if exc.__class__.__name__ == "RateLimitError":
+        return True
+    status = getattr(exc, "status_code", None)
+    if status == 429:
+        return True
+    text = str(exc).lower()
+    return "429" in text or "rate limit" in text or "too many requests" in text
+
+
+def _retry_after_seconds(exc: Exception) -> float | None:
+    """Extract the provider's Retry-After hint in seconds, if present."""
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", None)
+    if not headers:
+        return None
+    try:
+        raw = headers.get("retry-after") or headers.get("Retry-After")
+    except Exception:
+        return None
+    if raw is None:
+        return None
+    try:
+        return max(0.0, float(raw))
+    except (TypeError, ValueError):
+        return None
+
 
 DEFAULT_NIM_BASE_URL = "https://integrate.api.nvidia.com/v1"
 DEFAULT_NIM_MODEL = "meta/llama-3.3-70b-instruct"
@@ -125,6 +158,7 @@ class NvidiaNimProvider(StreamingLLMProvider):
     """
 
     supports_native_tool_calls = True
+    supports_json_mode = True
 
     def __init__(
         self,
@@ -139,6 +173,14 @@ class NvidiaNimProvider(StreamingLLMProvider):
         self._temperature = temperature
         self._base_url = (base_url or DEFAULT_NIM_BASE_URL).rstrip("/")
         self._default_max_tokens = default_max_tokens
+        # Connection pooling: reuse a single AsyncOpenAI client instance
+        # instead of creating a new one per request.
+        self._client_instance: Any | None = None
+        # Response cache: key = SHA-256 of serialized messages + params,
+        # value = response text. Caches exact-match repeat requests to avoid
+        # redundant LLM calls (saves tokens + latency on retries/repeats).
+        self._response_cache: dict[str, str] = {}
+        self._cache_max_entries = 256
 
     @property
     def model(self) -> str:
@@ -162,12 +204,67 @@ class NvidiaNimProvider(StreamingLLMProvider):
 
     def set_api_key(self, api_key: str) -> None:
         self._api_key = (api_key or "").strip()
+        # Invalidate cache when API key changes (different model context).
+        self._response_cache.clear()
+
+    def _cache_key(
+        self,
+        messages: list[dict[str, str]],
+        temperature: float,
+        max_tokens: int | None,
+        tools: list[dict] | None,
+        response_format: dict | None,
+    ) -> str:
+        """Build a stable cache key from the request parameters."""
+        h = hashlib.sha256()
+        h.update(self._model.encode())
+        h.update(str(temperature).encode())
+        h.update(str(max_tokens).encode())
+        h.update(json.dumps(messages, sort_keys=True).encode())
+        h.update(json.dumps(tools, sort_keys=True).encode() if tools else b"")
+        h.update(json.dumps(response_format, sort_keys=True).encode() if response_format else b"")
+        return h.hexdigest()
 
     def _client(self):
         from openai import AsyncOpenAI
 
         key = self._api_key if self.has_api_key else "nvapi-dummy"
-        return AsyncOpenAI(api_key=key, base_url=self._base_url)
+        # Connection pooling: reuse a single client instance instead of
+        # creating a new one per request (saves TLS handshake + auth overhead).
+        if self._client_instance is None:
+            self._client_instance = AsyncOpenAI(api_key=key, base_url=self._base_url, timeout=120.0)
+        return self._client_instance
+
+    async def _create_with_retry(self, **kwargs):
+        """Chat completion with bounded exponential backoff on HTTP 429.
+
+        Honors the provider's Retry-After when present. Raise the original
+        exception for anything that is not throttling so existing recovery
+        logic (simulation fallback, typed unavailable errors) still runs.
+        """
+        attempts = 3
+        for attempt in range(attempts):
+            try:
+                return await self._client().chat.completions.create(**kwargs)
+            except Exception as exc:
+                if not _is_rate_limit_error(exc):
+                    raise
+                retry_after = _retry_after_seconds(exc)
+                if attempt == attempts - 1:
+                    raise LLMRateLimitError(
+                        f"NVIDIA NIM rate limit exceeded: {exc}",
+                        retry_after=retry_after,
+                    ) from exc
+                delay = retry_after if retry_after is not None else min(2.0**attempt, 8.0)
+                delay = max(0.0, min(float(delay), 30.0))
+                logger.warning(
+                    "NVIDIA NIM rate limited (attempt %d/%d); retrying in %.1fs",
+                    attempt + 1,
+                    attempts,
+                    delay,
+                )
+                await asyncio.sleep(delay)
+        raise AssertionError("unreachable")
 
     @staticmethod
     def _message_text(content: object) -> str:
@@ -1382,12 +1479,19 @@ class NvidiaNimProvider(StreamingLLMProvider):
         temperature: float = 0.5,
         max_tokens: int | None = None,
         tools: list[dict] | None = None,
+        *,
+        response_format: dict | None = None,
     ) -> str:
         if not self.has_api_key:
             return self._simulated_response(messages)
 
+        # Response cache: return cached result for identical requests to avoid
+        # redundant LLM calls (saves tokens + latency on retries/repeats).
+        cache_key = self._cache_key(messages, temperature, max_tokens, tools, response_format)
+        if cache_key in self._response_cache:
+            return self._response_cache[cache_key]
+
         try:
-            client = self._client()
             kwargs: dict = {
                 "model": self._model,
                 "messages": messages,
@@ -1396,11 +1500,48 @@ class NvidiaNimProvider(StreamingLLMProvider):
             }
             if tools:
                 kwargs["tools"] = tools
-            resp = await client.chat.completions.create(**kwargs)
-            return resp.choices[0].message.content or ""
+            if response_format:
+                kwargs["response_format"] = response_format
+            resp = await self._create_with_retry(**kwargs)
+            usage = usage_from_response(resp, model=self._model, provider="nvidia-nim")
+            if usage is not None:
+                record_usage(usage)
+            message = resp.choices[0].message
+            content = message.content or ""
+            # Reasoning models (nemotron) can return the chain of thought in
+            # `reasoning_content` with an empty `content`. Never discard it.
+            if not content:
+                content = getattr(message, "reasoning_content", None) or ""
+            # Store in cache (bounded: evict oldest entry when full).
+            if len(self._response_cache) >= self._cache_max_entries:
+                self._response_cache.pop(next(iter(self._response_cache)))
+            self._response_cache[cache_key] = content
+            return content
+        except LLMRateLimitError:
+            raise
         except Exception as exc:
-            logger.warning("NVIDIA NIM completion error: %s. Falling back to simulated reply.", exc)
-            return self._simulated_response(messages)
+            err_str = str(exc).lower()
+            # Only fall back to simulation for known recoverable errors:
+            # auth failure, model EOL (410), server errors (5xx), network/timeout.
+            # For all other errors (including request too large, malformed, etc.)
+            # raise so the caller can handle it properly instead of silently
+            # returning a simulated response.
+            if (
+                "401" in err_str
+                or "410" in err_str
+                or "500" in err_str
+                or "502" in err_str
+                or "503" in err_str
+                or "504" in err_str
+                or "connection" in err_str
+                or "timeout" in err_str
+            ):
+                logger.warning(
+                    "NVIDIA NIM completion error (recoverable): %s. Falling back to simulated reply.", exc
+                )
+                return self._simulated_response(messages)
+            logger.error("NVIDIA NIM completion error (non-recoverable): %s", exc)
+            raise LLMUnavailableError(f"NVIDIA NIM completion failed: {exc}") from exc
 
     async def complete_with_tools(
         self,
@@ -1415,8 +1556,7 @@ class NvidiaNimProvider(StreamingLLMProvider):
             return {"type": "text", "content": text}
 
         try:
-            client = self._client()
-            resp = await client.chat.completions.create(
+            resp = await self._create_with_retry(
                 model=self._model,
                 messages=messages,
                 tools=tools,
@@ -1424,6 +1564,9 @@ class NvidiaNimProvider(StreamingLLMProvider):
                 max_tokens=max_tokens or self._default_max_tokens,
             )
             msg = resp.choices[0].message
+            usage = usage_from_response(resp, model=self._model, provider="nvidia-nim")
+            if usage is not None:
+                record_usage(usage)
             if msg.tool_calls:
                 tc = msg.tool_calls[0]
                 try:
@@ -1437,9 +1580,23 @@ class NvidiaNimProvider(StreamingLLMProvider):
                     "arguments": arguments,
                 }
             return {"type": "text", "content": msg.content or ""}
+        except LLMRateLimitError:
+            raise
         except Exception as exc:
             logger.warning("NVIDIA NIM complete_with_tools error: %s", exc)
-            if not self.has_api_key or "401" in str(exc):
+            err_str = str(exc).lower()
+            # Fall back to simulation for auth errors, model EOL (410), server errors (5xx), and network issues
+            if (
+                not self.has_api_key
+                or "401" in err_str
+                or "410" in err_str
+                or "500" in err_str
+                or "502" in err_str
+                or "503" in err_str
+                or "504" in err_str
+                or "connection" in err_str
+                or "timeout" in err_str
+            ):
                 return {"type": "text", "content": self._simulated_response(messages)}
             raise LLMUnavailableError(f"NVIDIA NIM tool call failed: {exc}") from exc
 
@@ -1460,14 +1617,20 @@ class NvidiaNimProvider(StreamingLLMProvider):
             return {"status": "ok", "summary": self._simulated_response(messages)}
 
         try:
-            client = self._client()
-            resp = await client.chat.completions.create(
+            resp = await self._create_with_retry(
                 model=self._model,
                 messages=messages,
                 response_format={"type": "json_object"},
             )
             text = resp.choices[0].message.content or "{}"
+            usage = usage_from_response(resp, model=self._model, provider="nvidia-nim")
+            if usage is not None:
+                record_usage(usage)
             return json.loads(text)
+        except LLMRateLimitError:
+            # Throttling is not a parse failure: callers must be able to back
+            # off instead of silently receiving a fabricated "fallback" body.
+            raise
         except Exception as exc:
             logger.warning("NVIDIA NIM extract_structured fallback: %s", exc)
             return {"raw": content, "note": "parsed_fallback"}
@@ -1477,10 +1640,11 @@ class NvidiaNimProvider(StreamingLLMProvider):
 
     def get_tier_model(self, tier: str) -> str:
         """Resolve model name for latency-tiered execution ('reflex', 'cortex', 'synthesis')."""
+        # Use only currently available models (meta/llama-3.3-70b-instruct was EOL 2026-08-26)
         tiers = {
-            "reflex": "meta/llama-3.1-8b-instruct",
-            "cortex": "meta/llama-3.3-70b-instruct",
-            "synthesis": "nvidia/nemotron-4-340b-instruct",
+            "reflex": "nvidia/nemotron-3.5-lightning-30b-a3b",  # Fast, available
+            "cortex": "nvidia/nemotron-3.5-lightning-30b-a3b",  # Fast, available
+            "synthesis": "nvidia/nemotron-3-ultra-550b-a55b",  # Deep reasoning, available
         }
         return tiers.get(tier.lower(), self._model)
 
