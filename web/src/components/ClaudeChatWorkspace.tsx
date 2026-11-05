@@ -23,6 +23,7 @@ import {
   FilePenLine,
   FilePlus2,
   FileText,
+  Film,
   FolderGit2,
   FolderKanban,
   FolderOpen,
@@ -102,11 +103,18 @@ type WorkspaceView = 'chat' | 'projects' | 'artifacts' | 'code' | 'customize';
 type ComposerMode = 'chat' | 'code';
 type ToolParamValue = string | boolean;
 
+interface MediaAttachment {
+  id: string;
+  file: File;
+  kind: 'image' | 'video' | 'audio' | 'doc';
+  previewUrl: string | null;
+}
+
 interface ClaudeChatWorkspaceProps {
   messages: ConversationalMessage[];
   isStreaming?: boolean;
   onClose: () => void;
-  onSendMessage: (message: string, actionType?: 'GRAPH' | 'CODE' | 'RESEARCH') => void;
+  onSendMessage: (message: string, actionType?: 'GRAPH' | 'CODE' | 'RESEARCH', files?: File[]) => void;
   onStopGeneration?: () => void;
   queuedCount?: number;
 
@@ -585,6 +593,8 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
   const [expandedThinkingIds, setExpandedThinkingIds] = useState<Set<string>>(() => new Set());
   const [workingOpen, setWorkingOpen] = useState(false);
   const [isDictating, setIsDictating] = useState(false);
+  const [attachments, setAttachments] = useState<MediaAttachment[]>([]);
+  const [attachError, setAttachError] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [rlMetrics, setRlMetrics] = useState<{
     improvement_score: number;
@@ -962,33 +972,59 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
     window.setTimeout(() => textareaRef.current?.focus(), 50);
   };
 
-  const handleSend = (event?: React.FormEvent) => {
+  const handleSend = async (event?: React.FormEvent) => {
     event?.preventDefault();
     const query = input.trim();
-    if (!query) return;
+    if (!query && !attachments.length) return;
     shouldStickToBottomRef.current = true;
     setIsNearBottom(true);
-    onSendMessage(query, composerMode === 'code' ? 'CODE' : 'GRAPH');
+    onSendMessage(query, composerMode === 'code' ? 'CODE' : 'GRAPH', attachments.map((a) => a.file));
     setInput('');
     setPlusOpen(false);
     setView('chat');
+    setAttachments([]);
   };
 
   const handleAttachFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+    const files = event.target.files;
     event.target.value = '';
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const truncated = text.length > 30000;
-      const content = truncated ? text.slice(0, 30000) : text;
-      setInput((current) => `${current ? `${current}\n\n` : ''}[Attached file: ${file.name}]\n\n\`\`\`\n${content}\n\`\`\``);
-      showNotice(truncated ? `${file.name} attached and truncated to 30,000 characters.` : `${file.name} attached to the message.`);
-      setPlusOpen(false);
-      window.setTimeout(() => textareaRef.current?.focus(), 50);
-    } catch {
-      showNotice('That file could not be read as text.');
+    if (!files || !files.length) return;
+    const filesArray = Array.from(files) as File[];
+    // Validate sizes
+    for (const f of filesArray) {
+      const sizeMB = f.size / (1024 * 1024);
+      if (sizeMB > 8) {
+        setAttachError(`${f.name} exceeds the 8 MB limit`);
+        return;
+      }
     }
+    const newAttachments: MediaAttachment[] = filesArray.map((f) => ({
+      id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      file: f,
+      kind: f.type.startsWith('image/')
+        ? 'image'
+        : f.type.startsWith('video/')
+          ? 'video'
+          : f.type.startsWith('audio/')
+            ? 'audio'
+            : 'doc',
+      previewUrl: f.type.startsWith('image/') || f.type.startsWith('video/')
+        ? URL.createObjectURL(f)
+        : null,
+    }));
+    setAttachments((prev) => [...prev, ...newAttachments]);
+    const names = filesArray.map((f) => f.name).join(', ');
+    showNotice(`${filesArray.length} file${filesArray.length > 1 ? 's' : ''} attached: ${names}`);
+    setPlusOpen(false);
+    window.setTimeout(() => textareaRef.current?.focus(), 50);
+  };
+
+  const onRemoveAttachment = (id: string) => {
+    setAttachments((prev) => {
+      const target = prev.find((a) => a.id === id);
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((a) => a.id !== id);
+    });
   };
 
   const toggleDictation = () => {
@@ -1744,6 +1780,30 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
           </div>
         )}
 
+      {attachments.length > 0 && (
+        <div className="mb-2 flex flex-wrap items-center gap-2 rounded-full border border-[#c9b8a5] bg-[#fdf8f2]/90 px-3 py-2 text-[10px] text-[#4a3f38] shadow-sm backdrop-blur">
+          {attachments.map((att) => (
+            <div key={att.id} className="inline-flex items-center gap-1.5 rounded-md bg-white px-2 py-1 border border-[#c9b8a5] shadow-sm">
+              {att.kind === 'image' && att.previewUrl ? (
+                <img src={att.previewUrl} alt={att.file.name} className="w-7 h-7 rounded-md object-cover border border-white" />
+              ) : att.kind === 'video' && att.previewUrl ? (
+                <video src={att.previewUrl} alt={att.file.name} className="w-7 h-7 rounded-md object-cover border border-white" muted preload="metadata" />
+              ) : (
+                <span className="w-7 h-7 rounded-md bg-[#262624]/20 flex items-center justify-center text-xs text-[#4a3f38]">
+                  {att.kind === 'audio' ? <Mic className="w-3 h-3" /> : att.kind === 'video' ? <Film className="w-3 h-3" /> : <FileText className="w-3 h-3" />}
+                </span>
+              )}
+              <span className="truncate max-w-[140px]">{att.file.name}</span>
+              <button type="button" onClick={() => onRemoveAttachment(att.id)} aria-label={"Remove " + att.file.name} className="w-5 h-5 rounded-full bg-[#262624]/10 text-[#625f58] hover:bg-[#d97757]/20 hover:text-[#d97757] transition-colors cursor-pointer flex items-center justify-center">
+                <X className="w-2.5 h-2.5" />
+              </button>
+            </div>
+          ))}
+          {attachError && (
+            <span className="text-[9px] text-[#d97757] font-medium">{attachError}</span>
+          )}
+        </div>
+      )}
         <div className="nexus-composer-glow rounded-[28px] border border-[#ddd8cc]/95 bg-white/[0.94] shadow-[0_14px_44px_rgba(61,57,47,0.11)] backdrop-blur-xl transition-shadow focus-within:border-[#c9b8a5] focus-within:shadow-[0_18px_52px_rgba(61,57,47,0.15)]">
           <textarea
             ref={textareaRef}
@@ -1860,7 +1920,8 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".txt,.md,.py,.js,.jsx,.ts,.tsx,.json,.csv,.html,.css,.xml,.yaml,.yml,.toml,.sql,.sh,text/*"
+        multiple
+        accept="image/*,video/*,audio/*,.txt,.md,.py,.js,.jsx,.ts,.tsx,.json,.csv,.html,.css,.xml,.yaml,.yml,.toml,.sql,.sh,text/*"
         className="hidden"
         onChange={handleAttachFile}
       />

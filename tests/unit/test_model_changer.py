@@ -50,8 +50,8 @@ def test_model_catalog_lists_auto_and_nim_capabilities(client_and_fake):
     assert SELECTED_MODEL in models
     assert models[SELECTED_MODEL]["source"] == "nvidia-nim"
     assert "reasoning" in models[SELECTED_MODEL]["capabilities"]
-    assert models["meta/llama-3.2-90b-vision-instruct"]["capabilities"]
-    assert "vision" in models["meta/llama-3.2-90b-vision-instruct"]["capabilities"]
+    vision_models = [m for m in payload["models"] if "vision" in m["capabilities"]]
+    assert vision_models, "model catalog must expose at least one vision-capable model"
 
 
 def test_auto_chat_uses_configured_llm_and_gates_thinking(client_and_fake):

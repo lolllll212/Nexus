@@ -177,6 +177,7 @@ export interface ChatStreamEvent {
   response_id?: string;
   guardrail?: Record<string, unknown>;
   context_sources?: Array<Record<string, unknown>>;
+  image_urls?: string[];
   usage?: Array<{
     prompt_tokens: number;
     completion_tokens: number;
@@ -211,6 +212,8 @@ export interface NexusChatOptions {
   artifacts?: boolean;
   /** Tool choice control: auto (default), required, none, or any. */
   toolChoice?: "auto" | "required" | "none" | "any";
+  /** Image URLs for multimodal vision input */
+  image_urls?: string[];
   /** Aborts the HTTP request and its event-stream reader (Stop generating). */
   signal?: AbortSignal;
 }
@@ -230,6 +233,7 @@ export async function nexusChatStream(
   if (options.deepResearch !== undefined) payload.deep_research = options.deepResearch;
   if (options.artifacts !== undefined) payload.artifacts = options.artifacts;
   if (options.toolChoice) payload.tool_choice = options.toolChoice;
+  if (options.image_urls?.length) payload.image_urls = options.image_urls;
 
   const response = await nexusFetch('/v1/chat/stream', {
     method: 'POST',

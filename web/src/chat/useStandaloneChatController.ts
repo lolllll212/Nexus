@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { nexusChatStream, type ChatStreamEvent, undoFileOperation, editSystemPrompt } from '../api';
+import { nexusChatStream, nexusJson, type ChatStreamEvent, undoFileOperation, editSystemPrompt } from '../api';
 import {
+  AUTO_MODEL_ID,
   FALLBACK_CATALOG,
   fetchModelCatalog,
+  getModelById,
   getStoredCapabilities,
   getStoredModelId,
+  modelSupports,
   resolveSelectedModelId,
   saveCapabilities,
   saveStoredModelId,
 } from '../data/modelCatalog';
+import type { MediaAttachment } from '../components/workspace/QueryConsole';
 import type {
   AgentStatus,
   ChatCapabilities,
@@ -103,6 +107,75 @@ function sanitizeThinking(text: string): string {
     .trim();
 }
 
+const DEFAULT_MEDIA_QUESTION = 'Describe this visual scene and identify key elements';
+
+/** Response of POST /api/multimodal/facts — measured values only. */
+interface MediaFacts {
+  ok: boolean;
+  kind: 'image' | 'video' | 'audio' | 'text' | 'binary';
+  filename: string;
+  mime: string;
+  size_bytes: number;
+  sha256: string;
+  notes: string[];
+  image?: {
+    width: number;
+    height: number;
+    format: string | null;
+    mode: string;
+    aspect_ratio: string;
+    average_luminance: number;
+    contrast: number;
+    palette: Array<{ hex: string; rgb: number[]; percentage: number; name: string }>;
+    grid_average_colors: Record<string, { average_hex: string; average_luminance: number }>;
+  };
+  video?: {
+    container: string;
+    duration_seconds?: number;
+    width?: number;
+    height?: number;
+    aspect_ratio?: string;
+  };
+  text?: { characters: number; lines: number; preview: string; truncated: boolean };
+  prompt_context: string;
+}
+
+/** Encode an image file as a JPEG data URL for native vision models.
+ *  Downscales to 1568px so the request stays inside provider limits — the
+ *  pixels themselves are untouched apart from scaling. */
+async function fileToVisionDataUrl(file: File, maxDimension = 1568): Promise<string> {
+  const readAsDataUrl = () =>
+    new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result ?? ''));
+      reader.onerror = () => reject(reader.error ?? new Error('FileReader failed'));
+      reader.readAsDataURL(file);
+    });
+
+  if (typeof createImageBitmap !== 'function') return readAsDataUrl();
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      bitmap.close?.();
+      return readAsDataUrl();
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close?.();
+    return canvas.toDataURL('image/jpeg', 0.85);
+  } catch {
+    return readAsDataUrl();
+  }
+}
+
 function difficultyForQuery(query: string): TaskDifficulty {
   const q = query.toLowerCase();
   if (q.includes('security') || q.includes('critical') || q.includes('threat') || q.includes('hardening')) {
@@ -142,6 +215,8 @@ export function useStandaloneChatController() {
   const [turnTokens, setTurnTokens] = useState<number>(0);
   const [turnElapsed, setTurnElapsed] = useState<string>('0.0');
   const [animatingTool, setAnimatingTool] = useState<{ toolId: string; toolName: string; target: string | null } | null>(null);
+  const [attachments, setAttachments] = useState<MediaAttachment[]>([]);
+  const [attachError, setAttachError] = useState<string>('');
 
   const commandQueueRef = useRef<QueuedChatCommand[]>([]);
   const startTimeRef = useRef<number>(0);
@@ -149,6 +224,7 @@ export function useStandaloneChatController() {
   const activeControllerRef = useRef<AbortController | null>(null);
   const speechGatesQueueRef = useRef(false);
   const selectedModelIdRef = useRef(selectedModelId);
+  const modelCatalogRef = useRef(modelCatalog);
   const capabilitiesRef = useRef(capabilities);
   const voicePreferencesRef = useRef(voicePreferences);
   const currentSessionIdRef = useRef(currentSessionId);
@@ -158,6 +234,10 @@ export function useStandaloneChatController() {
   useEffect(() => {
     selectedModelIdRef.current = selectedModelId;
   }, [selectedModelId]);
+
+  useEffect(() => {
+    modelCatalogRef.current = modelCatalog;
+  }, [modelCatalog]);
 
   useEffect(() => {
     capabilitiesRef.current = capabilities;
@@ -508,6 +588,7 @@ export function useStandaloneChatController() {
             deepResearch: next.capabilities.deepResearch,
             artifacts: next.capabilities.artifacts,
             toolChoice: next.capabilities.toolChoice,
+            image_urls: next.imageUrls,
             signal: generationController.signal,
           },
         );
@@ -611,31 +692,113 @@ export function useStandaloneChatController() {
   }, [upsertSessionSummary]);
 
   const sendMessage = useCallback(
-    (message: string, actionType: StandaloneChatAction = 'GRAPH') => {
+    async (message: string, actionType: StandaloneChatAction = 'GRAPH', files: File[] = []) => {
       const cleanQuery = message.trim();
-      if (!cleanQuery) return;
+
+      // Attachments: upload each file to the facts route and build the prompt
+      // from measurements only. Binary bytes never enter the prompt, and the
+      // image pixels are handed to the model as a data-URL vision block when
+      // the selected model can actually see them.
+      let mediaContext = '';
+      const imageUrls: string[] = [];
+      if (files.length > 0) {
+        setAttachError('');
+        const oversized = files.find((f) => f.size > 8 * 1024 * 1024);
+        if (oversized) {
+          setAttachError(`${oversized.name} exceeds the 8 MB limit`);
+          return;
+        }
+
+        const errors: string[] = [];
+        const factsList: MediaFacts[] = [];
+        for (const file of files) {
+          try {
+            const fd = new FormData();
+            fd.append('file', file, file.name);
+            factsList.push(
+              await nexusJson<MediaFacts>('/api/multimodal/facts', { method: 'POST', body: fd }),
+            );
+          } catch (err: any) {
+            errors.push(`${file.name}: ${err?.message ?? 'upload failed'}`);
+          }
+        }
+
+        if (factsList.length) {
+          mediaContext =
+            'Attached files — measurements taken from the uploaded bytes:\n\n' +
+            factsList.map((facts) => facts.prompt_context).join('\n\n');
+        }
+
+        const images = files.filter((f) => f.type.startsWith('image/'));
+        const selectedModel = getModelById(modelCatalogRef.current.models, selectedModelIdRef.current);
+        const visionEnabled =
+          selectedModelIdRef.current === AUTO_MODEL_ID || modelSupports(selectedModel, 'vision');
+        if (images.length && visionEnabled) {
+          for (const image of images) {
+            try {
+              imageUrls.push(await fileToVisionDataUrl(image));
+            } catch {
+              errors.push(`${image.name}: could not be encoded for vision`);
+            }
+          }
+        } else if (images.length) {
+          mediaContext +=
+            '\n\nNote: the selected model cannot see images, so the pixels were not inspected. ' +
+            'Do not invent visual details; answer from the measurements above and say what is unknown.';
+        }
+
+        if (errors.length) {
+          setAttachError(errors.join('; '));
+          mediaContext += `\n\nAttachments that could not be read: ${errors.join('; ')}`;
+        }
+
+        setAttachments(
+          files.map((f) => ({
+            id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            file: f,
+            kind: f.type.startsWith('image/')
+              ? 'image'
+              : f.type.startsWith('video/')
+                ? 'video'
+                : f.type.startsWith('audio/')
+                  ? 'audio'
+                  : 'doc',
+            previewUrl: f.type.startsWith('image/') || f.type.startsWith('video/') ? URL.createObjectURL(f) : null,
+          })),
+        );
+      }
+
+      const fullMessage = mediaContext ? `${mediaContext}\n\n---\n\nUser question: ${cleanQuery}` : cleanQuery;
+
+      if (!fullMessage.trim()) return;
 
       const capabilitySnapshot: ChatCapabilities = {
         ...capabilitiesRef.current,
         deepResearch: capabilitiesRef.current.deepResearch || actionType === 'RESEARCH',
       };
       const commandId = `cmd-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+      // The model receives the measured context; the transcript shows what the
+      // operator actually typed (plus the attached file names).
+      const displayQuery =
+        cleanQuery ||
+        (files.length ? `Attached: ${files.map((f) => f.name).join(', ')}` : 'Attached files');
       const userMessage: ConversationalMessage = {
         id: `usr-${commandId}`,
         role: 'user',
-        content: cleanQuery,
+        content: displayQuery,
         timestamp: new Date().toLocaleTimeString(),
       };
 
       setMessages((prev) => [...prev, userMessage]);
       commandQueueRef.current.push({
         id: commandId,
-        query: cleanQuery,
+        query: fullMessage,
         actionType,
         userMessage,
         model: selectedModelIdRef.current,
         capabilities: capabilitySnapshot,
         sessionId: currentSessionIdRef.current,
+        imageUrls,
       });
       setQueuedCount(commandQueueRef.current.length);
 
@@ -670,6 +833,52 @@ export function useStandaloneChatController() {
     } catch {
       // Edit-prompt failures are surfaced by the backend error response.
     }
+  }, []);
+
+  const handleAttachFiles = useCallback((files: File[]) => {
+    if (!files.length) return;
+    setAttachError('');
+    const valid: File[] = [];
+    for (const f of files) {
+      const sizeMB = f.size / (1024 * 1024);
+      if (sizeMB > 8) {
+        setAttachError(`${f.name} exceeds the 8 MB limit`);
+        return;
+      }
+      valid.push(f);
+    }
+    setAttachments(
+      valid.map((f) => ({
+        id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        file: f,
+        kind: f.type.startsWith('image/')
+          ? 'image'
+          : f.type.startsWith('video/')
+            ? 'video'
+            : f.type.startsWith('audio/')
+              ? 'audio'
+              : 'doc',
+        previewUrl: URL.createObjectURL(f),
+      }))
+    );
+  }, []);
+
+  const removeAttachment = useCallback((id: string) => {
+    setAttachments((prev) => {
+      const target = prev.find((a) => a.id === id);
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((a) => a.id !== id);
+    });
+  }, []);
+
+  const clearAttachments = useCallback(() => {
+    setAttachments((prev) => {
+      prev.forEach((a) => {
+        if (a.previewUrl) URL.revokeObjectURL(a.previewUrl);
+      });
+      return [];
+    });
+    setAttachError('');
   }, []);
 
   const stopSpeaking = useCallback(() => {
@@ -746,5 +955,10 @@ export function useStandaloneChatController() {
     onRenameSession: handleRenameSession,
     onDeleteSession: handleDeleteSession,
     onClearHistory: handleClearHistory,
+    attachments,
+    attachError,
+    onAttachFiles: handleAttachFiles,
+    onRemoveAttachment: removeAttachment,
+    onClearAttachments: clearAttachments,
   };
 }

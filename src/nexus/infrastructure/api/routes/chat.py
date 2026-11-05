@@ -59,6 +59,12 @@ from nexus.infrastructure.api.dependencies import (
 )
 from nexus.infrastructure.di.container import Container
 
+#: Vision routing for image turns. Verified against the live NIM key: this
+#: model answers an image prompt in ~2.6 s, while the Llama 3.2 90B vision
+#: model needs ~46 s and overruns the provider's 120 s timeout once the ReAct
+#: loop adds context.
+VISION_NIM_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+
 router = APIRouter(
     prefix="/v1/chat",
     tags=["chat"],
@@ -669,6 +675,11 @@ def _fresh_nim_provider(nim: NvidiaNimProvider, model: str) -> NvidiaNimProvider
 
 def _select_auto_nim_model(profile: ExecutionProfile, current_model: str | None) -> str | None:
     """Select the best NIM model for the given execution profile."""
+    # Image turns must land on a model that can actually see them.  The text
+    # models in the catalog silently drop image blocks, so route to the
+    # vision entry before any effort-based choice.
+    if profile.has_images:
+        return VISION_NIM_MODEL
     if profile.effective_effort in ("fast", "balanced"):
         return "nvidia/nemotron-3.5-lightning-30b-a3b"
     return "nvidia/nemotron-3-ultra-550b-a55b"
