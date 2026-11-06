@@ -210,3 +210,98 @@ audit and only then invokes the policy-gated `SelfHealUseCase` when a DI
 container is attached. `python scripts/heal_loop.py --dry-run --deep-audit`
 adds the same read-only findings to patch proposals, which still require
 consensus review.
+
+---
+
+## 9. Using the knowledge nexus (human-like, verifiable, offline)
+
+Sections 1-8 describe how NEXUS *builds* knowledge. This section describes how
+a person, the cortex ReAct loop, MCP or a swarm actually *uses* it. The entry
+point is `KnowledgeNexus` in `src/nexus/application/knowledge/nexus.py`: one
+natural-language question in, one `KnowledgeAnswer` out.
+
+### What "better than a human" means here
+
+A human recalls a handful of facts and often cannot show their work. The nexus
+searches all 109 corpus records and all 110 curriculum entries, follows typed
+cross-epoch links (including rejected and superseded frameworks), re-derives
+historical identities with exact integer arithmetic, solves invented paradigms
+against an independent reference, grades its own answer with the shared
+execution-quality contract and cites every claim. It returns a reasoning trace,
+a confidence value, explicit limitations and a checksum so the same question
+reproduces the same answer. It never declares P vs NP, ETH or SETH resolved:
+generated candidates stay `unverified` and the ETH timing probe stays
+`suggestive_only`. No LLM, network call, crawl, training run or theorem proof
+is involved.
+
+### Ten new tools
+
+The `plugins/knowledge_nexus` plugin registers ten `nexus_*` tools into the
+live DI tool registry. `PluginLoader` now registers plugin `Tool` definitions
+via `BuiltinToolRegistry.register_sync`, so `RegistryBackedToolExecutor` can
+find them, `ProcessMessageUseCase` lists them in the ReAct tool catalog and MCP
+can expose them. Previously the loader only merged handlers, which left plugin
+tool IDs unknown to the registry.
+
+| Tool | Purpose |
+| --- | --- |
+| `nexus_ask` | Natural-language question to cited answer with trace and limitations. |
+| `nexus_search` | Exhaustive corpus + curriculum search with cross-epoch links. |
+| `nexus_cross_epoch` | Term genealogy and typed bridges between eras. |
+| `nexus_verify_identity` | Exact integer re-derivation of one or all six identities. |
+| `nexus_solve_paradigm` | Verified demonstrations of invented algebra families. |
+| `nexus_curriculum` | Look up passively indexed repositories by track or query. |
+| `nexus_simulate` | Invariant-checked simulations, refused while the phase gate is closed. |
+| `nexus_phase_status` | Live board-exam phase, allowed/gated capabilities, eval threshold. |
+| `nexus_agents` | The eight specialist agents and their allowlists. |
+| `nexus_audit` | Bounded, read-only defensive audit with a quality verdict. |
+
+All ten are offline. Rollouts remain gated by `PhaseGate` and post-board
+capabilities additionally require a passing golden-set eval gate.
+
+### Eight new agents
+
+`src/nexus/application/knowledge/agents.py` defines eight real
+`nexus.domain.entities.agent.Agent` personas: `Nexus Oracle` (leader),
+`Cross-Epoch Curator`, `Identity Verifier`, `Paradigm Synthesizer`,
+`Curriculum Navigator`, `World Simulator`, `Defensive Auditor` and
+`Continuous Learner`. Each has a system prompt and an allowlist of the new
+`nexus_*` tools.
+
+`KnowledgeAgentRunner` implements the existing `AgentRunner` protocol by asking
+the shared nexus with that persona's specialty as the intent hint, so the
+agents work without an LLM. `KnowledgeAgentFactory.bootstrap` idempotently
+persists them into the existing `AgentRepository`; the container also exposes
+`knowledge_swarm_coordinator`, which uses the deterministic runner with
+`SwarmCoordinatorUseCase`. `KnowledgeCouncil.deliberate` fans a question out to
+all specialists and has the leader synthesise a grounded final answer.
+
+### HTTP surface
+
+These read-only endpoints live in the existing `backend/routers/holo.py`
+module, so no new route module is needed:
+
+- `GET /api/nexus/status` - corpus/curriculum counts, validation problems,
+  tool and agent counts, supported intents.
+- `GET /api/nexus/capabilities` - intents, tools, agents and the verifiable
+  checks.
+- `GET /api/nexus/tools` - the ten tool IDs and whether they reached the live
+  DI registry.
+- `POST /api/nexus/ask` - body `{"question": "...", "depth": 5}`; returns the
+  full `KnowledgeAnswer` including citations and `checksum`.
+- `GET /api/nexus/agents` - the agent catalogue.
+- `POST /api/nexus/council` - body `{"question": "..."}`; returns every
+  specialist report plus the leader synthesis.
+- `POST /api/nexus/agents/bootstrap` - identity-gated, idempotent persistence
+  of the eight agents into the tenant's swarm repository.
+
+Example:
+
+```bash
+curl -s -X POST http://localhost:8000/api/nexus/ask \
+  -H 'Content-Type: application/json' \
+  -d '{"question": "How did the eight-square identity reach modern algebra?"}'
+```
+
+The response names the records it used, the eras it bridged, the exact checks
+that passed and anything it refused to claim.

@@ -125,3 +125,161 @@ async def api_robot_training_simulate(req: RobotTrainingRequest):
             "note": "Virtual episode only - no physical robot was controlled.",
         }
     )
+
+
+# ── Knowledge Nexus: one human-facing surface over everything committed ────
+# These endpoints are read-only, offline and deterministic. They make the
+# corpus, curriculum, exact identities, invented paradigms, phase gate,
+# simulators, defensive audit and specialist agents usable "like a human",
+# but with exhaustive recall, citations and explicit uncertainty.
+
+from functools import lru_cache  # noqa: E402
+from typing import Any  # noqa: E402
+
+from fastapi import Depends, Request  # noqa: E402
+
+
+def _ensure_src() -> None:
+    """Make the src/ package importable when this router is loaded standalone."""
+    import sys
+
+    src = str(ROOT_DIR / "src")
+    if src not in sys.path:
+        sys.path.insert(0, src)
+
+
+@lru_cache(maxsize=1)
+def _knowledge_nexus() -> Any:
+    _ensure_src()
+    from nexus.application.knowledge import KnowledgeNexus
+
+    return KnowledgeNexus()
+
+
+@lru_cache(maxsize=1)
+def _knowledge_council() -> Any:
+    _ensure_src()
+    from nexus.application.knowledge import KnowledgeCouncil
+
+    return KnowledgeCouncil(_knowledge_nexus())
+
+
+async def _knowledge_identity(request: Request) -> Any:
+    """Lazy identity dependency: keeps src/ importable for standalone loads."""
+    _ensure_src()
+    from nexus.infrastructure.api.dependencies import require_identity
+
+    return await require_identity(request)
+
+
+def _knowledge_container(request: Request) -> Any:
+    _ensure_src()
+    from nexus.infrastructure.api.dependencies import get_container
+
+    return get_container(request)
+
+
+class NexusAskRequest(BaseModel):
+    question: str
+    depth: int = 5
+    tenant_id: str = "default"
+
+
+class NexusCouncilRequest(BaseModel):
+    question: str
+    tenant_id: str = "default"
+
+
+class NexusBootstrapRequest(BaseModel):
+    tenant_id: str = "default"
+
+
+@router.get("/api/nexus/status")
+async def api_nexus_status():
+    """Counts and validation problems for the knowledge base and its agents."""
+    return JSONResponse(_knowledge_nexus().status())
+
+
+@router.get("/api/nexus/capabilities")
+async def api_nexus_capabilities():
+    """Intents, tools, agents and the checks that make answers verifiable."""
+    return JSONResponse(_knowledge_nexus().capabilities())
+
+
+@router.get("/api/nexus/tools")
+async def api_nexus_tools(container: Any = Depends(_knowledge_container)):
+    """The ten new tools, plus whether they reached the live DI registry."""
+    _ensure_src()
+    from nexus.application.knowledge.agents import KNOWLEDGE_TOOL_IDS
+
+    registered: list[str] = []
+    try:
+        tools = await container.tool_registry.list_all()
+        registered = sorted(tool.id for tool in tools if tool.id.startswith("nexus_"))
+    except Exception:
+        registered = []
+    return JSONResponse(
+        {
+            "tools": list(KNOWLEDGE_TOOL_IDS),
+            "registered": registered,
+            "all_registered": set(KNOWLEDGE_TOOL_IDS) <= set(registered),
+        }
+    )
+
+
+@router.post("/api/nexus/ask")
+async def api_nexus_ask(req: NexusAskRequest):
+    """Ask anything; get a cited answer, reasoning trace and limitations."""
+    if not req.question.strip():
+        return JSONResponse({"error": "question must not be empty"}, status_code=400)
+    answer = await _knowledge_nexus().ask(
+        req.question,
+        tenant_id=req.tenant_id,
+        max_evidence=max(1, min(req.depth, 20)),
+    )
+    return JSONResponse(answer.to_dict())
+
+
+@router.get("/api/nexus/agents")
+async def api_nexus_agents():
+    """Catalogue of the eight deterministic specialist knowledge agents."""
+    _ensure_src()
+    from nexus.application.knowledge import KnowledgeAgentFactory
+
+    agents = KnowledgeAgentFactory.catalog()
+    return JSONResponse({"count": len(agents), "agents": agents})
+
+
+@router.post("/api/nexus/council")
+async def api_nexus_council(req: NexusCouncilRequest):
+    """Fan a question out to every specialist, then synthesise with the leader."""
+    if not req.question.strip():
+        return JSONResponse({"error": "question must not be empty"}, status_code=400)
+    return JSONResponse(await _knowledge_council().deliberate(req.question, tenant_id=req.tenant_id))
+
+
+@router.post("/api/nexus/agents/bootstrap")
+async def api_nexus_bootstrap(
+    req: NexusBootstrapRequest,
+    identity: Any = Depends(_knowledge_identity),
+    container: Any = Depends(_knowledge_container),
+):
+    """Persist the specialist agents into the tenant's swarm repository.
+
+    Requires identity so an unauthenticated caller cannot write agent state.
+    Bootstrap is idempotent: agents already present are reused, not duplicated.
+    """
+    _ensure_src()
+    from nexus.application.knowledge import KnowledgeAgentFactory
+
+    factory = KnowledgeAgentFactory(container.agent_repo)
+    agents = await factory.bootstrap(tenant_id=identity.tenant_id, owner_id=identity.user_id)
+    return JSONResponse(
+        {
+            "count": len(agents),
+            "tenant_id": identity.tenant_id,
+            "requested_tenant_id": req.tenant_id,
+            "agents": [{"id": agent.id, "name": agent.name, "role": agent.role} for agent in agents],
+            "idempotent": True,
+        }
+    )

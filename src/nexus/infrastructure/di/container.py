@@ -406,6 +406,27 @@ class Container:
             max_workers=self.config.swarm_max_workers,
         )
 
+        # ---- Knowledge Nexus: deterministic reasoning + specialist agents ----
+        from nexus.application.knowledge import (
+            KnowledgeAgentFactory,
+            KnowledgeAgentRunner,
+            KnowledgeCouncil,
+            KnowledgeNexus,
+        )
+
+        self.knowledge_nexus = KnowledgeNexus()
+        self.knowledge_agent_factory = KnowledgeAgentFactory(self.agent_repo)
+        self.knowledge_agent_runner = KnowledgeAgentRunner(self.knowledge_nexus)
+        self.knowledge_council = KnowledgeCouncil(self.knowledge_nexus, self.knowledge_agent_runner)
+        # A second coordinator lets a persisted knowledge swarm use the
+        # deterministic runner instead of the LLM-backed cortex executor.
+        self.knowledge_swarm_coordinator = SwarmCoordinatorUseCase(
+            self.swarm_repo,
+            self.agent_repo,
+            self.knowledge_agent_runner,
+            max_workers=self.config.swarm_max_workers,
+        )
+
         # ---- Subcortex control loops ----
         self.thalamus = ThalamicGatingUseCase(self.column_registry, self.event_bus)
         self.basal_ganglia = BasalGangliaUseCase(self.column_registry, self.policy_store, self.event_bus)

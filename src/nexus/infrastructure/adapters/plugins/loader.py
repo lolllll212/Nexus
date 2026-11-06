@@ -101,14 +101,31 @@ class PluginLoader:
             tools: list[Tool] = getattr(module, "TOOLS", [])
             handlers: dict[str, Callable] = getattr(module, "HANDLERS", {})
 
+            # A handler alone is not enough: RegistryBackedToolExecutor looks
+            # the tool up in the registry before dispatching. Register the
+            # plugin's Tool definitions during synchronous startup so ReAct,
+            # MCP and the swarm can actually call them.
+            register_sync = getattr(self._registry, "register_sync", None)
+            errors: list[str] = []
             tool_ids = []
             for tool in tools:
                 if tool.status == ToolStatus.READY:
                     tool.status = ToolStatus.READY
+                if callable(register_sync):
+                    try:
+                        register_sync(tool, allow_override=True)
+                    except Exception as exc:  # one bad tool must not hide the others
+                        errors.append(f"{tool.id}: {exc}")
+                        continue
                 self._handlers[tool.id] = handlers.get(tool.id, self._make_sandbox_handler(tool))
                 tool_ids.append(tool.id)
 
-            info = PluginInfo(file_path.parent.name, str(file_path), tool_ids)
+            info = PluginInfo(
+                file_path.parent.name,
+                str(file_path),
+                tool_ids,
+                error="; ".join(errors) or None,
+            )
             self._loaded[file_path.parent.name] = info
             return info
         except Exception as e:

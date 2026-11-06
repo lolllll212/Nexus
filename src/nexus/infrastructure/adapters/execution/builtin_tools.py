@@ -49,6 +49,16 @@ class BuiltinToolRegistry(ToolRegistry):
         self._tools[tool.id] = tool
         self._index[tool.name] = tool.id
 
+    def register_sync(self, tool: Tool, allow_override: bool = True) -> None:
+        """Register a tool during synchronous startup (plugin discovery).
+
+        ``ToolRegistry.register`` is a coroutine, but the DI container builds the
+        tool registry and the executor synchronously. This explicit, idempotent
+        adapter method lets the plugin loader make plugin tools *executable*
+        instead of merely adding handlers for tool IDs the registry never knew.
+        """
+        self._register_sync(tool, allow_override=allow_override)
+
     async def register(self, tool: Tool, allow_override: bool = False) -> None:
         self._register_sync(tool, allow_override=allow_override)
 
