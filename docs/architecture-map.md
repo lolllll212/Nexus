@@ -375,6 +375,11 @@ mentions a variable the code never reads.
 | `NEXUS_AI_NATIVE_TOOL_CALLING_ENABLED` | Enables provider-native tool calls (`true` by default); textual ReAct remains the per-request fallback. |
 | `NEXUS_AI_QUALITY_MAX_REPAIRS` | Deployment-wide quality-repair ceiling (`3`, clamped to 0–5), further capped by the effective effort profile. |
 | `NEXUS_AI_DEFAULT_EFFORT` | Operator chat effort default (`auto`), normalized to Auto/Fast/Balanced/Deep/Max for requests that do not select a non-Auto effort. |
+| `NEXUS_BOARD_EXAM_END` | ISO date (default `2027-04-01`); the exclusive end of the pre-board phase. Full training, simulation rollouts and autonomous theorem synthesis remain gated until it passes *and* the golden-set eval clears. |
+| `NEXUS_PHASE_OVERRIDE` | `pre_board` or `post_board` for rehearsals and CI. It changes the phase label only; it never bypasses the eval gate in `unlock_training()`. |
+| `NEXUS_EVAL_MIN_PASS_RATE` | Nightly golden-set pass-rate threshold (default `0.0` = gate disabled) shared by `nexus eval` and `PhaseGate`. |
+| `NEXUS_DISCOVERY_CORPUS` | Override path for the cross-epoch corpus manifest (default `data/discovery/corpus.json`). |
+| `NEXUS_CURRICULUM_MANIFEST` | Override path for the 110-repository curriculum manifest (default `data/curriculum/repositories.json`). |
 
 ### Models and providers
 

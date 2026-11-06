@@ -80,3 +80,19 @@ class ThalamicGatingUseCase:
             )
         )
         return GatingResult(urgency=urgency, columns_gated=len(columns), top_columns=top_names)
+
+
+NEURAL_MODULE = "thalamus"
+
+
+def module_signature() -> dict:
+    return {
+        "name": NEURAL_MODULE,
+        "role": "attention gating of cortical columns",
+        "input": "message + urgency signals",
+        "output": "GatingResult",
+        "fast_learning": True,
+    }
+
+
+setattr(ThalamicGatingUseCase, "module_signature", staticmethod(module_signature))

@@ -66,6 +66,21 @@ class Neo4jConceptRepository(ConceptRepository):
     async def close(self) -> None:
         await self._driver.close()
 
+    async def seed_corpus(self, index, tenant_id: str = "default") -> dict:
+        """Populate the synaptic graph from the curated cross-epoch corpus.
+
+        Nodes are citable ``ConceptRecord``s; edges are typed cross-epoch bridges
+        (generalizes / supersedes / reinterprets / ...). Ids are deterministic,
+        so this is safe to re-run nightly during the pre-board preparation phase.
+        The body of the planner lives in ``application.discovery.seeding`` so
+        the Neo4j and Qdrant stores cannot disagree about the corpus.
+        """
+        from nexus.application.discovery.seeding import CorpusSeeder
+
+        report = await CorpusSeeder(index).seed_graph(self, tenant_id=tenant_id)
+        await self.ensure_constraints()
+        return report.to_dict()
+
     async def upsert(self, concept: Concept, tenant_id: str = "default") -> None:
         cypher = """
         MERGE (c:Concept {id: $id, tenant: $tenant})

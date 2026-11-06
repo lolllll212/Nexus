@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import re
 import subprocess
@@ -39,6 +40,7 @@ from agent_comm import main_root  # noqa: E402
 
 PYTEST_TIMEOUT = int(os.environ.get("NEXUS_HEAL_PYTEST_TIMEOUT", "900"))
 MAX_PATCHES_PER_ITERATION = 3
+DEEP_AUDIT_ENABLED = False  # set by --deep-audit; keeps heal_once's signature stable
 
 _FAILURE_RE = re.compile(r"^FAILED (tests/[^\s]+)::([^\s]+)", re.MULTILINE)
 _NODE_RE = re.compile(r"^(?P<mods>[\w./\\-]+?)::(?P<cls>[\w]+::)?(?P<func>[\w]+)")
@@ -170,6 +172,22 @@ def _get_router(agent: str):
     return budget, budget
 
 
+def audit_findings_for_failures(failures: list[tuple[str, str]]) -> list[dict]:
+    """Bounded, read-only defensive audit of the failing test files.
+
+    Uses the same ``DeepAuditUseCase`` static scan as the REA workbench, so a
+    heal proposal can mention concrete bugs/loopholes without dumping history.
+    Returns JSON-serialisable findings; never executes code or writes patches.
+    """
+    from nexus.application.tools.deep_audit import DeepAuditUseCase
+
+    findings: list[dict] = []
+    for test_file, _node in failures[:MAX_PATCHES_PER_ITERATION]:
+        for finding in DeepAuditUseCase.local_scan(str(test_file), max_files=1):
+            findings.append(finding.to_dict())
+    return findings[:40]
+
+
 def heal_once(dry_run: bool, target: str, author: str) -> int:
     """One heal iteration. Returns the number of patch proposals created."""
     code, failures, out = run_pytest(target)
@@ -190,6 +208,10 @@ def heal_once(dry_run: bool, target: str, author: str) -> int:
             )
         return 0
     print(f"[heal] {len(failures)} failing test(s)")
+    audit_findings: list[dict] = []
+    if DEEP_AUDIT_ENABLED:
+        audit_findings = audit_findings_for_failures(failures)
+        print(f"[heal] defensive deep audit: {len(audit_findings)} finding(s); no code executed")
     router = None
     if not dry_run:
         router, _ = _get_router(author)
@@ -206,6 +228,13 @@ def heal_once(dry_run: bool, target: str, author: str) -> int:
         if instruction is None:
             print("[heal]  could not map to source files - skipped")
             continue
+        if audit_findings:
+            related = [f for f in audit_findings if f["target"].startswith(str(test_file))]
+            instruction += (
+                "\n\n--- defensive deep-audit findings (read-only, no exploit) ---\n"
+                + json.dumps(related, indent=2)[:2000]
+                + "\nAddress any blocking finding with a minimal, reviewable patch.\n"
+            )
         if dry_run:
             print(f"[heal]  (dry-run) would send {len(instruction)} chars of targeted context")
             continue
@@ -280,7 +309,14 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--author", default="heal")
     parser.add_argument("--cooldown", type=float, default=30.0, help="seconds between iterations")
+    parser.add_argument(
+        "--deep-audit",
+        action="store_true",
+        help="add bounded defensive deep-audit findings to each patch proposal",
+    )
     args = parser.parse_args()
+    global DEEP_AUDIT_ENABLED
+    DEEP_AUDIT_ENABLED = args.deep_audit
     for i in range(1, args.max_iterations + 1):
         print(f"[heal] === iteration {i}/{args.max_iterations} ===")
         created = heal_iteration(args.dry_run, args.target, args.author, iteration=i)

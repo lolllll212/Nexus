@@ -170,3 +170,60 @@ async def api_save_blueprint(req: BlueprintSaveRequest):
     text = _compose_blueprint(req.title, req.goal, req.steps, req.files, req.verify, req.tools)
     chunk, created = store.put(agent="holo", kind="blueprint", text=text, tags=tags or ["blueprint"])
     return JSONResponse({"ok": True, "id": chunk.id, "created": created})
+
+
+# ── Defensive deep audit (REA MCP + security adapters + quality contract) ──
+
+from pydantic import BaseModel  # noqa: E402
+
+
+class ReaDeepAuditRequest(BaseModel):
+    target: str = "frontend/holo.html"
+    max_files: int = 60
+
+
+def _rea_audit_plan(target: str) -> dict:
+    """Load scripts/rea_mcp.py's plan without making ``scripts`` a package."""
+    import importlib.util
+
+    module_path = ROOT_DIR / "scripts" / "rea_mcp.py"
+    spec = importlib.util.spec_from_file_location("nexus_rea_mcp_plan", module_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("cannot load scripts/rea_mcp.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.audit_plan(target)
+
+
+@router.post("/api/rea/deep-audit")
+async def api_rea_deep_audit(req: ReaDeepAuditRequest):
+    """Deep bug/loophole audit: passive REA bridges + static scan + OSINT posture.
+
+    No exploit is executed and no patch is applied. Every finding is annotated
+    with evidence and remediation; self-healing only ever produces a review
+    proposal (see ``scripts/heal_loop.py``).
+    """
+    import asyncio
+
+    from nexus.application.tools.deep_audit import DeepAuditUseCase
+    from nexus.infrastructure.adapters.security.defensive_monitor import DefensiveSecurityMonitor
+
+    try:
+        plan = _rea_audit_plan(req.target)
+    except Exception as exc:
+        return JSONResponse({"error": f"audit plan unavailable: {exc}"}, status_code=500)
+
+    async def bridge(tool: str, args: dict) -> dict:
+        payload = dict(args or {})
+        payload.setdefault("path", req.target)
+        text, err = await asyncio.to_thread(_rea_mcp_call, tool, payload)
+        return {"output": (text or "")[:2000], "error": err}
+
+    use_case = DeepAuditUseCase(
+        rea_bridge=bridge,
+        security_monitor=DefensiveSecurityMonitor(),
+    )
+    report = await use_case.run(
+        req.target, tools=plan["tools"], max_files=max(1, min(int(req.max_files), 200))
+    )
+    return JSONResponse({"plan": plan, "report": report.to_dict()})

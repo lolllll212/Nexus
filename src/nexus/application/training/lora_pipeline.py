@@ -62,6 +62,8 @@ class PipelineResult:
     eval_gate: EvalGate | None = None
     swapped: bool = False
     blocked_reason: str = ""  # "" | no_pairs | train_failed | eval_regressed
+    # Background-dreaming adapter consolidation report (None = no deltas supplied).
+    adapter_report: dict | None = None
 
 
 def _slug(title: str) -> str:
@@ -98,6 +100,8 @@ class LoRAPipeline:
         baseline_pass_rate: float,
         swap_model: Callable[[str], bool],
         min_pass_rate: float = 0.0,
+        adapter_deltas: Callable[[], list] | None = None,
+        adapter_consolidator: Callable[[list], dict] | None = None,
     ) -> None:
         self._pairs_source = pairs_source
         self._train = train
@@ -105,14 +109,37 @@ class LoRAPipeline:
         self._baseline = baseline_pass_rate
         self._swap_model = swap_model
         self._min_pass_rate = min_pass_rate
+        # Optional background-dreaming wiring: the neural mini-architecture's
+        # fast weights are merged/pruned before a LoRA warm-start. Leaving these
+        # as None preserves the original pipeline exactly (and its eval tests).
+        self._adapter_deltas = adapter_deltas
+        self._adapter_consolidator = adapter_consolidator
+
+    def _consolidate(self) -> dict | None:
+        if self._adapter_deltas is None:
+            return None
+        deltas = self._adapter_deltas()
+        if self._adapter_consolidator is not None:
+            return self._adapter_consolidator(deltas)
+        from nexus.application.subcortex.dreaming.compress import consolidate_adapters
+        from nexus.application.subcortex.dreaming.prune import prune_adapters
+
+        _, pruning = prune_adapters(deltas)
+        report = consolidate_adapters(deltas).to_dict()
+        report["pruning"] = pruning.to_dict()
+        return report
 
     def run(self, output_dir: str = "lora_out") -> PipelineResult:
+        # Adapter consolidation is independent of preference-pair availability:
+        # background dreaming may still have fast weights to merge and prune.
+        adapter_report = self._consolidate()
         pairs = self._pairs_source()
         if not pairs:
-            return PipelineResult(pairs=0, blocked_reason="no_pairs")
-
+            return PipelineResult(pairs=0, blocked_reason="no_pairs", adapter_report=adapter_report)
         if not self._train(pairs, output_dir):
-            return PipelineResult(pairs=len(pairs), blocked_reason="train_failed")
+            return PipelineResult(
+                pairs=len(pairs), blocked_reason="train_failed", adapter_report=adapter_report
+            )
 
         candidate = self._evaluate(output_dir)
         regressed = candidate < self._baseline or candidate < self._min_pass_rate
@@ -124,8 +151,18 @@ class LoRAPipeline:
         if regressed:
             # AC: the swap is blocked when the golden-set pass rate regresses.
             return PipelineResult(
-                pairs=len(pairs), trained=True, eval_gate=gate, blocked_reason="eval_regressed"
+                pairs=len(pairs),
+                trained=True,
+                eval_gate=gate,
+                blocked_reason="eval_regressed",
+                adapter_report=adapter_report,
             )
 
         swapped = self._swap_model(output_dir)
-        return PipelineResult(pairs=len(pairs), trained=True, eval_gate=gate, swapped=swapped)
+        return PipelineResult(
+            pairs=len(pairs),
+            trained=True,
+            eval_gate=gate,
+            swapped=swapped,
+            adapter_report=adapter_report,
+        )

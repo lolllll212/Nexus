@@ -5,15 +5,20 @@ Sequences the four phases in order:
     Phase 1  Compression    (episodic -> semantic)
     Phase 2  Pruning        (vector decay + synaptic pruning)
     Phase 3  Simulation     (sandboxed future problem solving)
+    Phase 0  Passive continuous learning (optional, pre-board safe)
     Phase 4  Consolidation  (reinforce core clusters)
+    Phase 4b Adapter merge/prune (optional neural mini-architecture deltas)
+    Phase 5  Recall re-measurement
 
 Emits events so the cortex can be notified of new knowledge at dawn.
 """
 
 from __future__ import annotations
 
+import inspect
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import Any, Callable
 
 from nexus.application.subcortex.dreaming.compress import CompressionResult, CompressionUseCase
 from nexus.application.subcortex.dreaming.consolidate import ConsolidationResult, ConsolidationUseCase
@@ -38,6 +43,12 @@ class DreamSessionResult:
     pruning: PruningResult | None = None
     simulation: SimulationResult | None = None
     consolidation: ConsolidationResult | None = None
+    # Optional phase 4b: merged/pruned fast-learning adapter deltas supplied by
+    # the subcortical neural mini-architecture (None when no core is wired).
+    adapter_consolidation: dict | None = None
+    # Optional phase 0: one passive continuous-learning cycle (syllabus +
+    # curriculum indexing). Never training, never a network fetch.
+    passive_learning: dict | None = None
     recall_probes: int = 0
     recall_hit_rate_before: float | None = None
     recall_hit_rate_after: float | None = None
@@ -73,6 +84,8 @@ class DreamSessionUseCase:
         event_bus: EventBus,
         tracer: Tracer | None = None,
         metrics: Metrics | None = None,
+        adapter_consolidator: Callable[[], Any] | None = None,
+        continuous_learner: Callable[[], Any] | None = None,
     ) -> None:
         self._compression = CompressionUseCase(llm, memory_repo)
         self._pruning = PruningUseCase(memory_repo, concept_repo, synapse)
@@ -82,6 +95,11 @@ class DreamSessionUseCase:
         self._memory_repo = memory_repo
         self._tracer = tracer or NoopTracer()
         self._metrics = metrics or NoopMetrics()
+        # Callable returning a consolidation report (or a plain dict). Optional
+        # so every existing caller keeps the original four-phase cycle.
+        self._adapter_consolidator = adapter_consolidator
+        # Callable returning a ContinuousLearningReport dict (or awaitable).
+        self._continuous_learner = continuous_learner
 
     async def run(self, emotional_intensity: float = 0.0, tenant_id: str = "default") -> DreamSessionResult:
         async with self._tracer.span("dream_session", {"tenant_id": tenant_id}):
@@ -91,7 +109,24 @@ class DreamSessionUseCase:
                 Event(topic=EventTopic.DREAM_TRIGGERED, payload={"session_id": result.session_id})
             )
 
-            # --- Phase 0: sample recall probes from today's episodic memories ---
+            # --- Phase 0: passive continuous learning (optional) ---
+            # Index syllabus topics and validate the 110-repo curriculum before
+            # any memory work. This is explicitly NOT training or a crawl.
+            if self._continuous_learner is not None:
+                try:
+                    report = self._continuous_learner()
+                    if inspect.isawaitable(report):
+                        report = await report
+                    if hasattr(report, "to_dict"):
+                        report = report.to_dict()
+                    if isinstance(report, dict):
+                        result.passive_learning = report
+                    else:
+                        result.passive_learning = {"report": str(report)}
+                except Exception as exc:
+                    result.passive_learning = {"error": str(exc)}
+
+            # --- Recall baseline: sample probes from today's episodic memories ---
             episodes = await self._memory_repo.retrieve("", limit=1000, tenant_id=tenant_id)
             unconsolidated = [e for e in episodes if not e.consolidated]
             probes = [e.content for e in unconsolidated[: self.RECALL_PROBES]]
@@ -114,6 +149,20 @@ class DreamSessionUseCase:
             result.consolidation = await self._consolidation.run(
                 emotional_intensity=emotional_intensity, tenant_id=tenant_id
             )
+
+            # --- Phase 4b: background adapter consolidation (optional) ---
+            if self._adapter_consolidator is not None:
+                try:
+                    report = self._adapter_consolidator()
+                    if inspect.isawaitable(report):
+                        report = await report
+                    if hasattr(report, "to_dict"):
+                        report = report.to_dict()
+                    result.adapter_consolidation = (
+                        report if isinstance(report, dict) else {"report": str(report)}
+                    )
+                except Exception as exc:  # dreaming must never fail on an adapter
+                    result.adapter_consolidation = {"error": str(exc)}
 
             # --- Phase 5: re-measure recall (did dreaming make memory more retrievable?) ---
             result.recall_hit_rate_after = await self._measure_recall(probes, tenant_id=tenant_id)
@@ -155,6 +204,8 @@ class DreamSessionUseCase:
                             "verified_solutions": len(result.simulation.solutions_verified),
                         },
                         "consolidation": result.consolidation.__dict__,
+                        "adapter_consolidation": result.adapter_consolidation,
+                        "passive_learning": result.passive_learning,
                     },
                 )
             )

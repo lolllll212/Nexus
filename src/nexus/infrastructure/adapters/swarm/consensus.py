@@ -518,3 +518,103 @@ class ConsensusProtocol:
                 out.append(p)
         out.sort(key=lambda p: (p.tick, p.id))
         return out
+
+
+# ── Discovery-candidate review ──────────────────────────────────────────────
+#
+# Code patches go through propose/review/vote above. Scientific ideas go through
+# the deterministic reviewers below instead: a discovery candidate is approved
+# only when it is falsifiable, sourced, novel, machine-checked where it claims
+# to be, and allowed by the phased execution gate. Unlike a patch review there
+# is no CEO vote: evidence is the deciding factor, and nothing is applied to
+# disk by this function.
+
+DISCOVERY_REVIEWERS = (
+    "evidence-auditor",
+    "identity-verifier",
+    "claim-auditor",
+    "novelty-reviewer",
+    "phase-gate",
+)
+
+_UNSUPPORTED_CLAIM_WORDS = (
+    "proved",
+    "proof of p",
+    "solved p vs np",
+    "downgraded eth",
+    "breakthrough",
+    "theorem established",
+)
+
+
+def review_discovery_candidate(
+    candidate: dict[str, Any],
+    seen_hashes: set[str] | None = None,
+) -> dict[str, Any]:
+    """Deterministic, order-independent review of one generated discovery idea.
+
+    Returns ``{"verdict": "approve" | "request_changes", "reviews": {...},
+    "issues": [...]}``. A candidate that asserts a resolved open conjecture is
+    rejected even if all its checks pass - see ``domain.discovery.complexity``.
+    """
+    seen = seen_hashes or set()
+    reviews: dict[str, dict[str, str]] = {}
+    issues: list[str] = []
+
+    # 1. Falsifiability + provenance.
+    has_prediction = bool(str(candidate.get("falsifiable_prediction", "")).strip())
+    has_plan = bool(candidate.get("verification_plan"))
+    has_refs = bool(candidate.get("corpus_refs"))
+    if has_prediction and has_plan and has_refs:
+        reviews["evidence-auditor"] = {"verdict": "approve", "note": "falsifiable, planned, sourced"}
+    else:
+        reviews["evidence-auditor"] = {"verdict": "request_changes", "note": "missing prediction/plan/refs"}
+        issues.append("evidence-auditor: candidate is not falsifiable or lacks corpus references")
+
+    # 2. Machine checks.
+    checks = candidate.get("identity_checks") or {}
+    passed = [k for k, v in checks.items() if v is True]
+    if passed and not any(v is False for v in checks.values()):
+        reviews["identity-verifier"] = {"verdict": "approve", "note": f"{len(passed)} exact checks passed"}
+    else:
+        reviews["identity-verifier"] = {
+            "verdict": "request_changes",
+            "note": "no exact verification evidence",
+        }
+        issues.append("identity-verifier: no passing exact-arithmetic checks attached")
+
+    # 3. No unsupported breakthrough claims.
+    haystack = " ".join(
+        str(candidate.get(k, "")) for k in ("title", "falsifiable_prediction", "status", "summary")
+    ).lower()
+    overclaim = [word for word in _UNSUPPORTED_CLAIM_WORDS if word in haystack]
+    status = str(candidate.get("status", "candidate"))
+    if overclaim or status in ("proven", "verified_theorem", "resolved"):
+        reviews["claim-auditor"] = {
+            "verdict": "request_changes",
+            "note": f"unsupported claim: {overclaim or status}",
+        }
+        issues.append("claim-auditor: candidate asserts a resolution without a checked proof")
+    else:
+        reviews["claim-auditor"] = {"verdict": "approve", "note": "status is candidate/conjecture"}
+
+    # 4. Novelty.
+    novelty = str(candidate.get("novelty_hash", ""))
+    if novelty and novelty not in seen:
+        reviews["novelty-reviewer"] = {"verdict": "approve", "note": f"new hash {novelty}"}
+    else:
+        reviews["novelty-reviewer"] = {
+            "verdict": "request_changes",
+            "note": "duplicate or missing novelty hash",
+        }
+        issues.append("novelty-reviewer: duplicate candidate or missing hash")
+
+    # 5. Phase gate (advisory when no gate decision was attached).
+    if candidate.get("phase_allowed") is False:
+        reviews["phase-gate"] = {"verdict": "request_changes", "note": "capability gated in this phase"}
+        issues.append("phase-gate: rollout capability not allowed in the current phase")
+    else:
+        reviews["phase-gate"] = {"verdict": "approve", "note": "passive candidate generation is allowed"}
+
+    verdict = "approve" if not issues else "request_changes"
+    return {"verdict": verdict, "reviews": reviews, "issues": issues}

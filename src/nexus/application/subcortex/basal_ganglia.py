@@ -99,3 +99,19 @@ class BasalGangliaUseCase:
         reward = float(payload.get("reward", payload.get("success", 0.0)))
         if action_id is not None:
             await self.apply_reward(state_key, action_id, reward)
+
+
+NEURAL_MODULE = "basal_ganglia"
+
+
+def module_signature() -> dict:
+    return {
+        "name": NEURAL_MODULE,
+        "role": "competitive action selection and Q-learning reward update",
+        "input": "state key + candidate actions + urgency",
+        "output": "BiddingResult",
+        "fast_learning": True,
+    }
+
+
+setattr(BasalGangliaUseCase, "module_signature", staticmethod(module_signature))

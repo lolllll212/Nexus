@@ -456,3 +456,98 @@ export function bootRobot() {
     return null;
   }
 }
+
+
+/* ── Virtual robot training (offline, deterministic) ────────────────────────
+ * Mirrors the Python ``WorldSimulation`` robotics solver so the holographic UI
+ * can preview an embodied-learning episode without a backend, a GPU or Isaac
+ * Sim. Full rollouts remain phase-gated server-side; this is a *preview* only.
+ * ------------------------------------------------------------------------- */
+export const ROBOT_TRAINING_SCENARIOS = [
+  {
+    id: 'goal_seeking',
+    name: 'Differential-drive goal seeking',
+    description: 'A two-wheel robot drives to a target with a bounded PD controller.',
+    params: { goal_x: 5.0, goal_y: 3.0, kp: 0.8, kd: 0.25, max_speed: 1.5 }
+  },
+  {
+    id: 'obstacle_course',
+    name: 'Curved approach to a distant goal',
+    description: 'Longer, curved path with a tighter speed cap for curriculum hardening.',
+    params: { goal_x: -6.0, goal_y: 8.0, kp: 0.6, kd: 0.35, max_speed: 1.0 }
+  },
+  {
+    id: 'precision_dock',
+    name: 'Precision docking',
+    description: 'Short, high-gain approach that tests controller stability near a dock.',
+    params: { goal_x: 1.2, goal_y: 0.4, kp: 1.1, kd: 0.4, max_speed: 0.6 }
+  }
+];
+
+/**
+ * Run one deterministic differential-drive episode.
+ * @param {object} scenario  Scenario object (or {params}) from the curriculum.
+ * @param {object} options   {steps, dt, tolerance}
+ * @returns {object} episode report with a downsampled trajectory.
+ */
+export function runVirtualTraining(scenario = {}, options = {}) {
+  const p = Object.assign(
+    { goal_x: 5.0, goal_y: 3.0, kp: 0.8, kd: 0.25, max_speed: 1.5, wheelbase: 0.5 },
+    scenario && scenario.params ? scenario.params : scenario
+  );
+  const steps = Math.max(10, Math.min(2000, Number(options.steps) || 200));
+  const dt = Number(options.dt) || 0.02;
+  const tolerance = Number(options.tolerance) || 1e-3;
+  let x = 0, y = 0, heading = 0, velocity = 0, previousError = null;
+  const initialDistance = Math.hypot(p.goal_x, p.goal_y);
+  const trajectory = [];
+  let maxSpeed = 0, reward = 0;
+  const stride = Math.max(1, Math.floor(steps / 20));
+
+  for (let step = 0; step < steps; step += 1) {
+    const distance = Math.hypot(p.goal_x - x, p.goal_y - y);
+    const desired = Math.atan2(p.goal_y - y, p.goal_x - x);
+    const headingError = Math.atan2(Math.sin(desired - heading), Math.cos(desired - heading));
+    const derivative = previousError === null ? 0 : headingError - previousError;
+    previousError = headingError;
+    const steering = Math.max(-1, Math.min(1, p.kp * headingError + p.kd * derivative));
+    velocity = Math.max(-p.max_speed, Math.min(p.max_speed, velocity + 0.1 * (distance - velocity)));
+    heading += steering * velocity * dt / p.wheelbase;
+    x += velocity * Math.cos(heading) * dt;
+    y += velocity * Math.sin(heading) * dt;
+    maxSpeed = Math.max(maxSpeed, Math.abs(velocity));
+    reward -= distance * dt;
+    if (step % stride === 0) {
+      trajectory.push({
+        step,
+        x: Number(x.toFixed(4)),
+        y: Number(y.toFixed(4)),
+        heading: Number(heading.toFixed(4)),
+        distance: Number(distance.toFixed(4))
+      });
+    }
+  }
+  const finalDistance = Math.hypot(p.goal_x - x, p.goal_y - y);
+  const finite = [x, y, heading, velocity].every(Number.isFinite);
+  return {
+    scenario: scenario.id || 'goal_seeking',
+    mode: 'offline-preview',
+    steps,
+    dt,
+    verified: finalDistance < initialDistance && maxSpeed <= p.max_speed + tolerance && finite,
+    invariant: 'distance-to-goal decreases with bounded actuator velocity',
+    initial_distance: Number(initialDistance.toFixed(4)),
+    final_distance: Number(finalDistance.toFixed(4)),
+    max_speed: Number(maxSpeed.toFixed(4)),
+    reward: Number(reward.toFixed(4)),
+    trajectory,
+    note: 'Virtual episode only - no physical robot was controlled.'
+  };
+}
+
+if (typeof window !== 'undefined') {
+  window.NexusRobot = Object.assign(window.NexusRobot || {}, {
+    runVirtualTraining,
+    ROBOT_TRAINING_SCENARIOS
+  });
+}

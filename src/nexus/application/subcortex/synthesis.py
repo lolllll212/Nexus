@@ -13,7 +13,7 @@ This runs in the subcortex. It never blocks the cortex.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from nexus.domain.entities.concept import Concept
 from nexus.domain.entities.memory import Memory, MemoryType
@@ -148,3 +148,128 @@ _ENTITY_SCHEMA = __import__("nexus.domain.value_objects.schema", fromlist=["JSON
     },
     required=["entities"],
 )
+
+
+# ── Scientific cross-epoch synthesis ────────────────────────────────────────
+
+
+@dataclass
+class ScientificInsight:
+    """A candidate connection between eras, always labelled with its status."""
+
+    source_id: str
+    target_id: str
+    relation: str
+    statement: str
+    confidence: float
+    status: str = "conjecture"  # conjecture | verified_identity | rejected
+    verification: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {
+            "source_id": self.source_id,
+            "target_id": self.target_id,
+            "relation": self.relation,
+            "statement": self.statement,
+            "confidence": round(self.confidence, 3),
+            "status": self.status,
+            "verification": list(self.verification),
+        }
+
+
+class ScientificSynthesisUseCase:
+    """Quietly combine cross-epoch concepts into *candidate* research insights.
+
+    EntitySynthesisUseCase (above) extracts entities from conversation text.
+    This use case works on the curated scientific corpus instead: it walks
+    cross-epoch bridges, attaches exact identity checks where the bridge mentions
+    a composition law, and injects the result into the conscious loop as a
+    clearly-labelled conjecture. It never upgrades a conjecture to a theorem;
+    that requires the proof-artifact firewall in domain.discovery.complexity.
+    """
+
+    IDENTITY_RECORDS = {
+        "degen_eight_square": "degen_eight_square",
+        "euler_four_square": "euler_four_square",
+        "brahmagupta_identity": "brahmagupta_two_square",
+        "sophie_germain_identity": "sophie_germain",
+        "lagrange_identity": "lagrange",
+        "hurwitz_theorem": "hurwitz_bound",
+    }
+
+    def __init__(self, index, event_bus: EventBus, concept_repo=None, phase_gate=None) -> None:
+        self._index = index
+        self._event_bus = event_bus
+        self._concept_repo = concept_repo
+        self._phase_gate = phase_gate
+
+    async def synthesize(self, limit: int = 5) -> list[ScientificInsight]:
+        """Generate cross-epoch insights (always allowed: passive graph work)."""
+        from nexus.domain.discovery.identities import verify_identity
+
+        insights: list[ScientificInsight] = []
+        for src, dst, link in self._index.cross_epoch_pairs(min_confidence=0.6)[:limit]:
+            checks: list[str] = []
+            status = "conjecture"
+            for record in (src, dst):
+                identity_id = self.IDENTITY_RECORDS.get(record.id)
+                if identity_id:
+                    result = verify_identity(identity_id, samples=12)
+                    checks.append(f"{identity_id}:{'passed' if result.passed else 'FAILED'}")
+                    if not result.passed:
+                        status = "rejected"
+            insight = ScientificInsight(
+                source_id=src.id,
+                target_id=dst.id,
+                relation=link.relation,
+                statement=(
+                    f"{src.label} ({src.era}) {link.relation} {dst.label} ({dst.era}). "
+                    f"{link.rationale} Falsifiable prediction: the shared terms "
+                    f"{sorted(set(src.terms) & set(dst.terms)) or 'none'} should "
+                    "support a checkable identity or simulation."
+                ),
+                confidence=link.confidence,
+                status=status,
+                verification=checks,
+            )
+            insights.append(insight)
+            await self._event_bus.publish(
+                Event(
+                    topic=EventTopic.CONTEXT_INJECTION,
+                    payload={
+                        "insight": f"[conjecture] {insight.statement}",
+                        "origin": "scientific_synthesis",
+                        "status": status,
+                        "verification": checks,
+                    },
+                    priority=EventPriority.NORMAL,
+                )
+            )
+        return insights
+
+    async def synthesize_novel_theorems(self, count: int = 3, seed: int = 1818) -> dict:
+        """Post-board-only autonomous theorem synthesis.
+
+        Returns a gated decision rather than silently running heavy work. When
+        permitted, the output is still a set of *candidates* with verification
+        artifacts, never a claimed proof.
+        """
+        if self._phase_gate is not None:
+            decision = self._phase_gate.allow("autonomous_theorem_synthesis")
+            if not decision.allowed:
+                return {"allowed": False, "reason": decision.reason, "candidates": []}
+        from nexus.domain.discovery.complexity import assess, make_candidate
+        from nexus.domain.discovery.paradigms import demonstrate, paradigm_catalog
+
+        candidates = []
+        for spec in paradigm_catalog(seed)[:count]:
+            solution = demonstrate(spec)
+            candidate = make_candidate(
+                "p_vs_np",
+                spec.id,
+                f"Investigate whether {spec.name} admits a polynomial-time encoding of SAT",
+                technique=", ".join(spec.deviations),
+                evidence=[f"paradigm check: {spec.family} verified={solution.verified}"],
+            )
+            candidates.append({"candidate": candidate.to_dict(), "assessment": assess(candidate).to_dict()})
+        return {"allowed": True, "candidates": candidates, "note": "all candidates remain unverified"}

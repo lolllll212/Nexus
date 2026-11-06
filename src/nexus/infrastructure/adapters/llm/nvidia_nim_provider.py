@@ -116,6 +116,69 @@ SUPPORTED_NIM_MODELS = [
 ]
 
 
+# ── Virtual robot training (NVIDIA-style embodied simulation) ───────────────
+# Jensen Huang's oft-quoted vision: train robots in physically grounded virtual
+# worlds before deploying them in the real one. NEXUS implements the *offline*
+# half here: deterministic scenario definitions plus a prompt builder for a NIM
+# model. The physics runs in WorldSimulation (Python) and in the browser
+# (frontend/workspace/robot.js); no Isaac Sim / GPU claim is made.
+ROBOT_TRAINING_SCENARIOS: list[dict] = [
+    {
+        "id": "goal_seeking",
+        "name": "Differential-drive goal seeking",
+        "description": "A two-wheel robot drives to a target with a bounded PD controller.",
+        "params": {"goal_x": 5.0, "goal_y": 3.0, "kp": 0.8, "kd": 0.25, "max_speed": 1.5},
+        "domain": "robotics",
+    },
+    {
+        "id": "obstacle_course",
+        "name": "Curved approach to a distant goal",
+        "description": "Longer, curved path with a tighter speed cap for curriculum hardening.",
+        "params": {"goal_x": -6.0, "goal_y": 8.0, "kp": 0.6, "kd": 0.35, "max_speed": 1.0},
+        "domain": "robotics",
+    },
+    {
+        "id": "precision_dock",
+        "name": "Precision docking",
+        "description": "Short, high-gain approach that tests controller stability near a dock.",
+        "params": {"goal_x": 1.2, "goal_y": 0.4, "kp": 1.1, "kd": 0.4, "max_speed": 0.6},
+        "domain": "robotics",
+    },
+]
+
+
+def robot_training_scenarios() -> list[dict]:
+    """Return a fresh copy of the virtual robotics curriculum."""
+    return [dict(s, params=dict(s["params"])) for s in ROBOT_TRAINING_SCENARIOS]
+
+
+def robot_training_plan(scenario_id: str) -> dict:
+    """Resolve a scenario id into deterministic simulation parameters."""
+    for scenario in ROBOT_TRAINING_SCENARIOS:
+        if scenario["id"] == scenario_id:
+            return dict(scenario, params=dict(scenario["params"]))
+    raise KeyError(f"unknown robot training scenario: {scenario_id!r}")
+
+
+def build_robot_training_prompt(scenario_id: str, telemetry: dict | None = None) -> str:
+    """Build a NIM-ready coaching prompt from a scenario and its episode telemetry.
+
+    The prompt asks the model to critique a *recorded* episode; it never asks the
+    model to fabricate sensor data or claim a real robot was trained.
+    """
+    scenario = robot_training_plan(scenario_id)
+    lines = [
+        "You are coaching a virtual differential-drive robot in a deterministic simulator.",
+        f"Scenario: {scenario['name']} - {scenario['description']}",
+        f"Controller parameters: {scenario['params']}",
+        "Explain which controller change would reduce the distance-to-goal fastest,",
+        "and state clearly that this is a virtual episode, not a physical robot deployment.",
+    ]
+    if telemetry:
+        lines.append(f"Recorded episode telemetry: {telemetry}")
+    return "\n".join(lines)
+
+
 class NvidiaNimProvider(StreamingLLMProvider):
     """
     Implements LLMProvider + StreamingLLMProvider targeting NVIDIA NIM.
@@ -1466,3 +1529,10 @@ class NvidiaNimProvider(StreamingLLMProvider):
                 "model": self._model,
                 "base_url": self._base_url,
             }
+
+
+# Expose the virtual-robotics curriculum on the provider itself so API callers
+# that already hold an LLM adapter can discover scenarios without a second
+# import path. Kept as staticmethods to avoid changing the constructor contract.
+NvidiaNimProvider.robot_training_scenarios = staticmethod(robot_training_scenarios)
+NvidiaNimProvider.build_robot_training_prompt = staticmethod(build_robot_training_prompt)

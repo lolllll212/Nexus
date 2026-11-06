@@ -241,3 +241,87 @@ class SimulationUseCase:
             "main.py": _MAIN_TEMPLATE.format(problem=problem, slug=slug),
             "tests/test_main.py": _TEST_TEMPLATE.format(problem=problem, sample_input=repr(sample_input)),
         }
+
+
+# ── Multi-physics / quantum / robotics rollouts ─────────────────────────────
+
+
+class WorldSimulationUseCase:
+    """Phase-gated rollouts across coding, biology, physics, math, chemistry,
+    quantum computing and embodied robotics.
+
+    ``SimulationUseCase`` above solves *code* problems overnight in a sandbox.
+    This use case runs the deterministic ``WorldSimulation`` suite, optionally
+    hands coding scaffolds to ``DockerSandbox.run_simulation_bundle`` for real
+    isolated execution, persists verified results as procedural memory, and
+    refuses to launch in the pre-board phase.
+    """
+
+    def __init__(self, memory_repo: MemoryRepository, phase_gate=None, sandbox=None) -> None:
+        self._memory_repo = memory_repo
+        self._phase_gate = phase_gate
+        self._sandbox = sandbox
+
+    async def run(
+        self,
+        specs: list | None = None,
+        *,
+        tenant_id: str = "default",
+        persist: bool = True,
+    ) -> dict:
+        from nexus.application.subcortex.dreaming.multi_physics import (
+            WorldSimulation,
+            WorldSimulationResult,
+        )
+
+        specs = specs or WorldSimulation.default_suite()
+        if self._phase_gate is not None:
+            decision = self._phase_gate.allow("simulation_rollout")
+            if not decision.allowed:
+                return WorldSimulationResult(
+                    phase=decision.phase.value, allowed=False, reason=decision.reason
+                ).to_dict()
+
+        engine = WorldSimulation()
+        result = engine.run_many(specs)
+        result.phase = self._phase_gate.phase.value if self._phase_gate is not None else "post_board"
+        result.allowed = True
+
+        # Coding scaffolds get *real* isolated execution when a sandbox is wired.
+        if self._sandbox is not None:
+            for spec, report in zip(specs, result.reports):
+                if report.domain != "coding":
+                    continue
+                code = str(spec.params.get("code", "")) if hasattr(spec, "params") else ""
+                if not code:
+                    continue
+                try:
+                    bundle = await self._sandbox.run_simulation_bundle({"simulate.py": code})
+                except Exception as exc:
+                    bundle = {"error": str(exc)}
+                report.notes = f"{report.notes}; sandbox: {bundle.get('error') or 'passed'}"
+                report.verified = report.verified and not bundle.get("error")
+                result.reports[result.reports.index(report)] = report
+
+        if persist:
+            for report in result.reports:
+                if report.verified:
+                    await self._memory_repo.store(
+                        Memory(
+                            content=(
+                                f"SIMULATION [{report.domain}] {report.name}: "
+                                f"{report.invariant}. max_error={report.max_error:.8f}"
+                            ),
+                            memory_type=MemoryType.PROCEDURAL,
+                            metadata={
+                                "origin": "world_simulation",
+                                "domain": report.domain,
+                                "checksum": report.checksum,
+                                "verified": True,
+                            },
+                        ),
+                        tenant_id=tenant_id,
+                    )
+        payload = result.to_dict()
+        payload["verified_reports"] = sum(1 for r in result.reports if r.verified)
+        return payload

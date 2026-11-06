@@ -53,6 +53,7 @@ class DaemonResult:
     heal_iterations: int = 0
     patches_applied: int = 0
     dreams_run: int = 0
+    learning_cycles: int = 0  # passive continuous-learning cycles (no training)
     stopped_reason: str = "completed"  # completed | kill_switch | blackout | budget
 
 
@@ -94,6 +95,7 @@ class OvernightDaemon:
         blackout_windows: list[tuple[int, int]] | None = None,
         default_target: str = "tests/unit",
         max_cycles: int = 50,
+        learn: Callable[[], dict] | None = None,
     ) -> None:
         self._clock = clock
         self._kill_switch = kill_switch
@@ -109,6 +111,9 @@ class OvernightDaemon:
         self._blackout_windows = blackout_windows or []
         self._default_target = default_target
         self._max_cycles = max_cycles
+        # Optional passive continuous learner (ContinuousLearner.run_cycle).
+        # It runs only after all stop conditions, never during an apply.
+        self._learn = learn
 
     def run(self) -> DaemonResult:
         result = DaemonResult()
@@ -117,6 +122,16 @@ class OvernightDaemon:
             if stop:
                 result.stopped_reason = stop
                 return result
+
+            # Continuous passive learning (syllabus + curriculum indexing).
+            # Gated by PhaseGate inside ContinuousLearner; failures never stop
+            # the daemon and never trigger a patch or a training run.
+            if self._learn is not None:
+                try:
+                    self._learn()
+                    result.learning_cycles += 1
+                except Exception:
+                    pass
 
             # Task queue + bridge events -> heal targets. The heal step proposes
             # to consensus internally; the daemon never re-proposes.

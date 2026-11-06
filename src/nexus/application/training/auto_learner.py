@@ -88,6 +88,78 @@ class AutoLearner:
         self._store.update(ex)
         return True
 
+    def learn_reference(
+        self,
+        entry: dict,
+        *,
+        seed: CodingExample | None = None,
+        track: str = "",
+        repo_id: str = "",
+    ) -> CodingExample | None:
+        """Passively index one citable internet-syllabus topic as a coding example.
+
+        This is *not* a crawl and not training: ``entry`` is a local, reviewed
+        syllabus record (topic + canonical reference). When a verified ``seed``
+        exists for the same domain, its executable solution and test cases are
+        reused so the stored example is checkable. Duplicates are skipped.
+        """
+        topic = str(entry.get("topic", "")).strip()
+        domain = str(entry.get("domain", "general")).strip()
+        reference = str(entry.get("reference", "")).strip()
+        if not topic:
+            return None
+
+        task = f"[passive/{domain}] {topic}"
+        existing = self._store.search(task, limit=5)
+        # Passive indexing is idempotent: a topic that is already stored is a
+        # no-op, so continuous cycles never grow the store without bound.
+        if any(ex.task == task and ex.source == "passive-syllabus" for ex in existing):
+            return None
+        if existing and existing[0].success_rate > 0.9 and existing[0].use_count > 5:
+            return None
+
+        if seed is not None:
+            solution = seed.solution
+            test_cases = seed.test_cases
+            tags = list(seed.tags)
+            language = seed.language
+            difficulty = seed.difficulty
+        else:
+            # A stub is still a valid *index* record: it carries the citation and
+            # explicitly says no code has been fetched from the internet.
+            solution = (
+                "def reference_topic():\n"
+                '    """Passive syllabus index entry; no internet fetch performed.\n\n'
+                f"    Topic: {topic}\n    Canonical reference: {reference}\n"
+                "    Enable an approved feed and the post-board learner to attach\n"
+                "    executable material to this topic.\n"
+                '    """\n'
+                f'    return {{"topic": {topic!r}, "reference": {reference!r}}}'
+            )
+            test_cases = ""
+            tags = [domain, "passive-index", "internet-syllabus"]
+            language = "python"
+            difficulty = "easy"
+        if len(solution) < self._min_solution_length:
+            return None
+
+        example = CodingExample(
+            task=task,
+            solution=solution,
+            language=language,
+            category=domain,
+            tags=sorted(set(tags + [domain, "passive-index"])),
+            explanation=f"Passive indexing of {topic}. Reference: {reference}. No network call was made.",
+            test_cases=test_cases,
+            difficulty=difficulty,
+            source="passive-syllabus",
+            domain=domain,
+            repo_id=repo_id,
+            curriculum_track=track,
+        )
+        self._store.add(example)
+        return example
+
     def _extract_tags(self, task: str) -> list[str]:
         tags = []
         task_lower = task.lower()

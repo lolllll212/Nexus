@@ -1,0 +1,3340 @@
+{
+  "schema_version": 1,
+  "title": "NEXUS cross-epoch theorem, text and rejected-theory corpus",
+  "scope": "A curated, citable seed corpus - not 'all' ancient texts. Every record carries a source and an epistemic status; rejected/superseded frameworks are retained deliberately as cross-era bridges. Verification is machine-checked only where marked symbolic/numeric.",
+  "records": [
+    {
+      "id": "sulba_baudhayana",
+      "label": "Baudhayana Sulba Sutra right-triangle rule",
+      "aliases": [
+        "shulba sutra",
+        "sulbasutra",
+        "vedic pythagorean theorem"
+      ],
+      "era": "ancient",
+      "tradition": "vedic",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Baudhayana",
+      "year": -800,
+      "statement": "The diagonal of a rectangle produces both areas that its length and breadth produce separately: an early explicit statement of the Pythagorean relation, in the context of altar geometry.",
+      "source": "Baudhayana Sulba Sutra i.48 (c. 8th century BCE)",
+      "terms": [
+        "right triangle",
+        "diagonal",
+        "square on hypotenuse",
+        "altar geometry",
+        "geometry"
+      ],
+      "verification": "literature",
+      "notes": "Ritual geometry, not a claim of later physics; the statement is equivalent to Euclid I.47."
+    },
+    {
+      "id": "sulba_sqrt2",
+      "label": "Sulba Sutra approximation of the square root of two",
+      "aliases": [
+        "sqrt 2 approximation",
+        "dvikarani"
+      ],
+      "era": "ancient",
+      "tradition": "vedic",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Apastamba / Katyayana",
+      "year": -600,
+      "statement": "Increase the measure by a third, then by a fourth of that third, less a thirty-fourth part of that fourth: 1 + 1/3 + 1/12 - 1/408 approximates sqrt(2) to five decimals.",
+      "source": "Apastamba Sulba Sutra; Katyayana Sulba Sutra",
+      "terms": [
+        "irrational",
+        "square root",
+        "approximation",
+        "diagonal",
+        "rational approximation"
+      ],
+      "verification": "numeric",
+      "notes": ""
+    },
+    {
+      "id": "vedanga_jyotisha",
+      "label": "Vedanga Jyotisha",
+      "aliases": [
+        "jyotisha",
+        "vedic astronomy"
+      ],
+      "era": "ancient",
+      "tradition": "vedic",
+      "domain": "astronomy",
+      "status": "superseded",
+      "thinker": "Lagadha",
+      "year": -1200,
+      "statement": "A concise calendrical astronomy text fixing a five-year yuga, lunar/solar intercalation and seasonal reckoning for ritual timing.",
+      "source": "Vedanga Jyotisha (c. 12th century BCE, date debated)",
+      "terms": [
+        "calendar",
+        "intercalation",
+        "lunar month",
+        "solstice",
+        "timekeeping"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "surya_siddhanta",
+      "label": "Surya Siddhanta",
+      "aliases": [
+        "siddhantic astronomy"
+      ],
+      "era": "classical",
+      "tradition": "indian",
+      "domain": "astronomy",
+      "status": "superseded",
+      "thinker": "unknown (siddhantic tradition)",
+      "year": 500,
+      "statement": "A mathematical astronomy treatise giving planetary mean motions, epicyclic corrections, trigonometric sine tables and eclipse computation.",
+      "source": "Surya Siddhanta (c. 4th-10th century CE, layered text)",
+      "terms": [
+        "epicycle",
+        "sine table",
+        "planetary model",
+        "eclipse",
+        "trigonometry"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "panini_grammar",
+      "label": "Panini's Ashtadhyayi",
+      "aliases": [
+        "astadhyayi",
+        "sanskrit grammar",
+        "formal grammar"
+      ],
+      "era": "ancient",
+      "tradition": "vedic",
+      "domain": "logic",
+      "status": "accepted",
+      "thinker": "Panini",
+      "year": -400,
+      "statement": "A rule-based generative grammar of Sanskrit: about four thousand compact sutras with meta-rules, ordered rule application and recursion-like devices - an early formal system.",
+      "source": "Panini, Ashtadhyayi (c. 4th century BCE)",
+      "terms": [
+        "formal language",
+        "rewrite rule",
+        "grammar",
+        "meta-rule",
+        "syntax"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "pingala_meru",
+      "label": "Pingala's meru-prastara and binary metres",
+      "aliases": [
+        "chandahsastra",
+        "meru prastara",
+        "binary enumeration"
+      ],
+      "era": "ancient",
+      "tradition": "vedic",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Pingala",
+      "year": -300,
+      "statement": "Enumeration of long/short syllable metres yields a two-symbol combinatorial system and the meru-prastara triangle, the binomial-coefficient array later called Pascal's triangle.",
+      "source": "Pingala, Chandaḥśāstra (c. 3rd century BCE); commentary by Halayudha (10th c. CE)",
+      "terms": [
+        "binary",
+        "combinatorics",
+        "binomial coefficient",
+        "pascal triangle",
+        "enumeration"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "halayudha",
+      "label": "Halayudha's commentary on meru-prastara",
+      "aliases": [
+        "mrtasanjivani"
+      ],
+      "era": "medieval",
+      "tradition": "indian",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Halayudha",
+      "year": 950,
+      "statement": "Explicitly describes construction of the meru-prastara (binomial triangle) by summing two entries above, centuries before Pascal's treatise.",
+      "source": "Halayudha, Mrita-sanjivani commentary on Chandaḥśāstra",
+      "terms": [
+        "binomial coefficient",
+        "pascal triangle",
+        "recurrence",
+        "combinatorics"
+      ],
+      "verification": "literature",
+      "notes": "Frequently omitted from Western histories of the binomial triangle."
+    },
+    {
+      "id": "kanada_vaisheshika",
+      "label": "Kanada's Vaisheshika atomism and padarthas",
+      "aliases": [
+        "vaisheshika sutra",
+        "anu",
+        "padartha"
+      ],
+      "era": "ancient",
+      "tradition": "vedic",
+      "domain": "physics",
+      "status": "superseded",
+      "thinker": "Kanada (Kashyapa)",
+      "year": -200,
+      "statement": "A pluralistic ontology with indivisible atoms (anu/parmanu) and categories of substance, quality, motion, universal, particular and inherence; motion explained by impulsion and adrishta.",
+      "source": "Vaisheshika Sutra (c. 2nd century BCE - 2nd century CE)",
+      "terms": [
+        "atom",
+        "ontology",
+        "categories",
+        "motion",
+        "inherence",
+        "matter"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "nyaya_logic",
+      "label": "Nyaya syllogistic and pramana logic",
+      "aliases": [
+        "nyaya sutra",
+        "anumana",
+        "five-membered syllogism"
+      ],
+      "era": "ancient",
+      "tradition": "vedic",
+      "domain": "logic",
+      "status": "accepted",
+      "thinker": "Aksapada Gautama",
+      "year": -100,
+      "statement": "A five-step inference schema (proposition, reason, example, application, conclusion) with a theory of valid knowledge sources and fallacies of inference.",
+      "source": "Nyaya Sutra (c. 1st-2nd century CE)",
+      "terms": [
+        "inference",
+        "syllogism",
+        "epistemology",
+        "fallacy",
+        "reason",
+        "logic"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "charaka_samhita",
+      "label": "Charaka Samhita",
+      "aliases": [
+        "caraka samhita",
+        "ayurveda"
+      ],
+      "era": "classical",
+      "tradition": "indian",
+      "domain": "medicine",
+      "status": "superseded",
+      "thinker": "Charaka",
+      "year": 100,
+      "statement": "A medical compendium systematising diagnosis, humoral (dosha) physiology, materia medica and clinical reasoning; an early empirical tradition whose humoral framework is obsolete.",
+      "source": "Charaka Samhita (c. 1st-3rd century CE)",
+      "terms": [
+        "medicine",
+        "diagnosis",
+        "humour",
+        "dosha",
+        "clinical reasoning"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "sushruta_samhita",
+      "label": "Sushruta Samhita",
+      "aliases": [
+        "susruta samhita",
+        "ancient surgery"
+      ],
+      "era": "classical",
+      "tradition": "indian",
+      "domain": "medicine",
+      "status": "accepted",
+      "thinker": "Sushruta",
+      "year": 100,
+      "statement": "Surgical compendium describing instruments, dissection, rhinoplasty, fracture management and wound care; anatomical technique that survives, with obsolete physiology.",
+      "source": "Sushruta Samhita (c. 1st-4th century CE, layered)",
+      "terms": [
+        "surgery",
+        "anatomy",
+        "instrument",
+        "wound",
+        "clinical technique"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "aryabhata",
+      "label": "Aryabhatiya",
+      "aliases": [
+        "aryabhata's sine table",
+        "kuttaka"
+      ],
+      "era": "classical",
+      "tradition": "indian",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Aryabhata",
+      "year": 499,
+      "statement": "Versified astronomy/maths: sine difference table, pi approximation 3.1416, place-value notation, rules for quadratic and indeterminate (kuttaka) equations, and a rotating-earth explanation of day/night.",
+      "source": "Aryabhata, Aryabhatiya (499 CE)",
+      "terms": [
+        "sine",
+        "pi",
+        "place value",
+        "indeterminate equation",
+        "rotation",
+        "trigonometry"
+      ],
+      "verification": "numeric",
+      "notes": ""
+    },
+    {
+      "id": "brahmagupta_zero",
+      "label": "Brahmagupta's rules for zero and negatives",
+      "aliases": [
+        "shunya",
+        "brahmasphutasiddhanta"
+      ],
+      "era": "classical",
+      "tradition": "indian",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Brahmagupta",
+      "year": 628,
+      "statement": "First explicit arithmetic rules for zero as a number and for negative quantities (fortune/debt), including the (then unresolved) rule for division by zero.",
+      "source": "Brahmagupta, Brahmasphutasiddhanta (628 CE)",
+      "terms": [
+        "zero",
+        "negative number",
+        "additive identity",
+        "arithmetic",
+        "debt"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "brahmagupta_identity",
+      "label": "Brahmagupta-Fibonacci two-square identity",
+      "aliases": [
+        "norm composition"
+      ],
+      "era": "classical",
+      "tradition": "indian",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Brahmagupta",
+      "year": 628,
+      "statement": "(a^2+b^2)(c^2+d^2) = (ac-bd)^2 + (ad+bc)^2: the product of two sums of two squares is a sum of two squares - the norm of complex multiplication.",
+      "source": "Brahmagupta, Brahmasphutasiddhanta (628); Fibonacci, Liber Quadratorum (1225)",
+      "terms": [
+        "two squares",
+        "identity",
+        "complex norm",
+        "composition",
+        "bilinear form"
+      ],
+      "verification": "symbolic",
+      "notes": ""
+    },
+    {
+      "id": "brahmagupta_quadratic",
+      "label": "Brahmagupta's quadratic rule",
+      "aliases": [
+        "quadratic formula"
+      ],
+      "era": "classical",
+      "tradition": "indian",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Brahmagupta",
+      "year": 628,
+      "statement": "A verbal rule equivalent to the quadratic formula for x^2 - px - q = 0 using the 'middle number' and the square root of the discriminant.",
+      "source": "Brahmasphutasiddhanta (628 CE)",
+      "terms": [
+        "quadratic",
+        "discriminant",
+        "root",
+        "algebra"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "mahavira_ganitasara",
+      "label": "Mahavira's Ganita-sara-samgraha",
+      "aliases": [
+        "ganitasarasamgraha"
+      ],
+      "era": "medieval",
+      "tradition": "indian",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Mahavira",
+      "year": 850,
+      "statement": "A Jaina mathematics compendium: arithmetic, fractions, permutations/combinations, series, and early generalised binomial-coefficient problems.",
+      "source": "Mahavira, Ganita-sara-samgraha (850 CE)",
+      "terms": [
+        "combinatorics",
+        "fraction",
+        "series",
+        "permutation"
+      ],
+      "verification": "literature",
+      "notes": "A comparatively under-cited source for combinatorics."
+    },
+    {
+      "id": "sridhara",
+      "label": "Sridhara's Patiganita and Trisatika",
+      "aliases": [
+        "patiganita"
+      ],
+      "era": "medieval",
+      "tradition": "indian",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Sridhara",
+      "year": 900,
+      "statement": "Systematic treatment of arithmetic operations, zero, and a quoted rule for solving quadratics; cited by Bhaskara II.",
+      "source": "Sridhara, Patiganita / Trisatika (c. 9th-10th c. CE)",
+      "terms": [
+        "arithmetic",
+        "zero",
+        "quadratic"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "bhaskara_chakravala",
+      "label": "Bhaskara II's chakravala method",
+      "aliases": [
+        "chakravala",
+        "pell equation"
+      ],
+      "era": "medieval",
+      "tradition": "indian",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Bhaskara II",
+      "year": 1150,
+      "statement": "An iterative 'cyclic' composition algorithm solving x^2 - Ny^2 = 1 (Pell's equation) centuries before European rediscovery, including N=61 and N=67.",
+      "source": "Bhaskara II, Bijaganita / Lilavati (1150 CE)",
+      "terms": [
+        "pell equation",
+        "continued fraction",
+        "diophantine",
+        "composition",
+        "algorithm"
+      ],
+      "verification": "numeric",
+      "notes": ""
+    },
+    {
+      "id": "bhaskara_calculus",
+      "label": "Bhaskara II's instantaneous motion and stationary points",
+      "aliases": [
+        "tatkalika gati"
+      ],
+      "era": "medieval",
+      "tradition": "indian",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Bhaskara II",
+      "year": 1150,
+      "statement": "Discusses instantaneous velocity of planets and observes that when a planet's velocity vanishes at two moments a stationary point lies between - an anticipation of differential reasoning.",
+      "source": "Bhaskara II, Siddhanta Shiromani / Goladhyaya (1150 CE)",
+      "terms": [
+        "derivative",
+        "instantaneous velocity",
+        "stationary point",
+        "calculus"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "madhava_series",
+      "label": "Madhava's infinite series for pi and trigonometric functions",
+      "aliases": [
+        "kerala school",
+        "madhava-leibniz series"
+      ],
+      "era": "medieval",
+      "tradition": "indian",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Madhava of Sangamagrama",
+      "year": 1400,
+      "statement": "Discovered power series for arctan (hence pi/4 = 1 - 1/3 + 1/5 - ...), sine and cosine, with remainder corrections; transmitted in Kerala-school verses.",
+      "source": "Madhava (c. 1340-1425); cited in Jyeshtadeva's Yuktibhasa and Nilakantha's Aryabhatiya-bhasya",
+      "terms": [
+        "infinite series",
+        "arctan",
+        "pi",
+        "taylor series",
+        "convergence",
+        "remainder"
+      ],
+      "verification": "numeric",
+      "notes": "A non-famous thinker in most standard curricula; the series predate Newton and Leibniz by roughly two centuries."
+    },
+    {
+      "id": "nilakantha_planetary",
+      "label": "Nilakantha's quasi-heliocentric planetary model",
+      "aliases": [
+        "tantrasamgraha"
+      ],
+      "era": "medieval",
+      "tradition": "indian",
+      "domain": "astronomy",
+      "status": "superseded",
+      "thinker": "Nilakantha Somayaji",
+      "year": 1501,
+      "statement": "A model in which Mercury, Venus, Mars, Jupiter and Saturn orbit the Sun, which orbits the Earth - mathematically comparable to a Tychonic arrangement, arrived at independently.",
+      "source": "Nilakantha, Tantrasamgraha (1501); Aryabhatiya-bhasya",
+      "terms": [
+        "heliocentrism",
+        "planetary model",
+        "epicycle",
+        "geocentric"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "jyeshtadeva_yuktibhasa",
+      "label": "Jyeshtadeva's Yuktibhasa",
+      "aliases": [
+        "yuktibhasa",
+        "kerala proofs"
+      ],
+      "era": "early_modern",
+      "tradition": "indian",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Jyeshtadeva",
+      "year": 1530,
+      "statement": "A Malayalam prose work giving reasoned derivations (yukti) and justifications for the Kerala school's infinite series, integration-like limits and sine tables - unusual for its era.",
+      "source": "Jyeshtadeva, Yuktibhasa (c. 1530)",
+      "terms": [
+        "proof",
+        "infinite series",
+        "integration",
+        "justification",
+        "limit"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "narayana_pandita",
+      "label": "Narayana Pandita's Ganita Kaumudi",
+      "aliases": [
+        "ganita kaumudi"
+      ],
+      "era": "medieval",
+      "tradition": "indian",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Narayana Pandita",
+      "year": 1356,
+      "statement": "Combinatorial identities, magic squares, number sequences (later called Narayana's cows) and systematic permutation-like constructions.",
+      "source": "Narayana Pandita, Ganita Kaumudi (1356)",
+      "terms": [
+        "recurrence",
+        "combinatorics",
+        "magic square",
+        "sequence"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "plimpton322",
+      "label": "Plimpton 322 Pythagorean triples",
+      "aliases": [
+        "babylonian triples"
+      ],
+      "era": "ancient",
+      "tradition": "babylonian",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "unknown Babylonian scribe",
+      "year": -1800,
+      "statement": "A cuneiform tablet tabulating Pythagorean triples a millennium before Pythagoras; interpretation as a trigonometric table is contested.",
+      "source": "Plimpton 322 (c. 1800 BCE, Columbia University)",
+      "terms": [
+        "pythagorean triple",
+        "right triangle",
+        "table",
+        "number theory"
+      ],
+      "verification": "numeric",
+      "notes": ""
+    },
+    {
+      "id": "rhind_papyrus",
+      "label": "Rhind Mathematical Papyrus",
+      "aliases": [
+        "ahmes papyrus"
+      ],
+      "era": "ancient",
+      "tradition": "egyptian",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Ahmes (scribe)",
+      "year": -1650,
+      "statement": "Worked problems on unit fractions, linear equations, areas and a circle-area rule equivalent to pi about 3.16, presented as algorithms with verification.",
+      "source": "Rhind Mathematical Papyrus (c. 1650 BCE)",
+      "terms": [
+        "unit fraction",
+        "linear equation",
+        "area",
+        "pi",
+        "algorithm"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "euclid_elements",
+      "label": "Euclid's Elements",
+      "aliases": [
+        "euclid i.47",
+        "elements"
+      ],
+      "era": "ancient",
+      "tradition": "greek",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Euclid",
+      "year": -300,
+      "statement": "Axiomatic geometry and number theory: definitions, postulates, common notions, proofs; Book I Proposition 47 proves the Pythagorean relation from the parallel postulate.",
+      "source": "Euclid, Elements (c. 300 BCE)",
+      "terms": [
+        "axiom",
+        "proof",
+        "geometry",
+        "parallel postulate",
+        "pythagorean theorem"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "archimedes_exhaustion",
+      "label": "Archimedes' method of exhaustion",
+      "aliases": [
+        "method of exhaustion"
+      ],
+      "era": "ancient",
+      "tradition": "greek",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Archimedes",
+      "year": -250,
+      "statement": "Bounding a curved area/volume between inscribed and circumscribed polygons to derive the area of a circle, quadrature of the parabola and bounds 223/71 < pi < 22/7.",
+      "source": "Archimedes, Measurement of a Circle; Quadrature of the Parabola; The Method",
+      "terms": [
+        "limit",
+        "integration",
+        "pi",
+        "bounding",
+        "area"
+      ],
+      "verification": "numeric",
+      "notes": ""
+    },
+    {
+      "id": "eratosthenes_sieve",
+      "label": "Sieve of Eratosthenes and Earth's circumference",
+      "aliases": [
+        "sieve"
+      ],
+      "era": "ancient",
+      "tradition": "greek",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Eratosthenes",
+      "year": -240,
+      "statement": "An incremental algorithm for primes by striking out multiples, and a geometric estimate of the Earth's circumference from shadow angles at Syene and Alexandria.",
+      "source": "Eratosthenes (c. 240 BCE); described by Nicomachus",
+      "terms": [
+        "prime",
+        "sieve",
+        "algorithm",
+        "geodesy",
+        "angle"
+      ],
+      "verification": "numeric",
+      "notes": ""
+    },
+    {
+      "id": "diophantus",
+      "label": "Diophantus' Arithmetica",
+      "aliases": [
+        "arithmetica"
+      ],
+      "era": "ancient",
+      "tradition": "greek",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Diophantus",
+      "year": 250,
+      "statement": "Syncopated algebra with symbolic abbreviations and methods for indeterminate polynomial equations; the source of 'Diophantine equation' and a spur to Fermat.",
+      "source": "Diophantus, Arithmetica (c. 250 CE)",
+      "terms": [
+        "indeterminate equation",
+        "algebra",
+        "number theory",
+        "symbolism"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "zeno_paradoxes",
+      "label": "Zeno's paradoxes of motion",
+      "aliases": [
+        "achilles and the tortoise"
+      ],
+      "era": "ancient",
+      "tradition": "greek",
+      "domain": "logic",
+      "status": "superseded",
+      "thinker": "Zeno of Elea",
+      "year": -450,
+      "statement": "Arguments that infinite divisibility makes motion impossible; their resolution requires a theory of convergent series and limits.",
+      "source": "Zeno of Elea, via Aristotle's Physics (c. 450 BCE)",
+      "terms": [
+        "infinite series",
+        "limit",
+        "continuum",
+        "paradox"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "democritus_atomism",
+      "label": "Leucippus and Democritus' atomism",
+      "aliases": [
+        "atomos"
+      ],
+      "era": "ancient",
+      "tradition": "greek",
+      "domain": "physics",
+      "status": "superseded",
+      "thinker": "Democritus / Leucippus",
+      "year": -420,
+      "statement": "Matter composed of indivisible atoms moving in void; qualitative differences arise from shape, arrangement and motion - a philosophical precursor, not an experimental atomic theory.",
+      "source": "Democritus (c. 420 BCE), via later doxography",
+      "terms": [
+        "atom",
+        "void",
+        "matter",
+        "reductionism"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "aristotle_physics",
+      "label": "Aristotle's Physics and four causes",
+      "aliases": [
+        "natural place",
+        "four elements"
+      ],
+      "era": "ancient",
+      "tradition": "greek",
+      "domain": "physics",
+      "status": "superseded",
+      "thinker": "Aristotle",
+      "year": -350,
+      "statement": "Qualitative physics: terrestrial bodies seek natural place, motion needs a mover, and matter is earth/water/air/fire; dominant until the 17th century.",
+      "source": "Aristotle, Physics; On the Heavens (c. 350 BCE)",
+      "terms": [
+        "motion",
+        "natural place",
+        "element",
+        "cause",
+        "teleology"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "aristotle_syllogism",
+      "label": "Aristotelian syllogistic",
+      "aliases": [
+        "organon",
+        "prior analytics"
+      ],
+      "era": "ancient",
+      "tradition": "greek",
+      "domain": "logic",
+      "status": "accepted",
+      "thinker": "Aristotle",
+      "year": -350,
+      "statement": "The first formal deductive logic: quantified categorical propositions and valid syllogistic moods.",
+      "source": "Aristotle, Prior Analytics (c. 350 BCE)",
+      "terms": [
+        "syllogism",
+        "quantifier",
+        "deduction",
+        "formal logic"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "ptolemy_epicycles",
+      "label": "Ptolemaic epicycles and equant",
+      "aliases": [
+        "almagest"
+      ],
+      "era": "ancient",
+      "tradition": "greek",
+      "domain": "astronomy",
+      "status": "superseded",
+      "thinker": "Ptolemy",
+      "year": 150,
+      "statement": "A predictive geocentric kinematic model combining deferents, epicycles and the equant; accurate for its instruments, later replaced by heliocentric mechanics.",
+      "source": "Ptolemy, Almagest (c. 150 CE)",
+      "terms": [
+        "epicycle",
+        "deferent",
+        "equant",
+        "geocentric",
+        "harmonic",
+        "fourier"
+      ],
+      "verification": "literature",
+      "notes": "Epicyclic superposition is mathematically a Fourier-style decomposition of periodic motion."
+    },
+    {
+      "id": "hipparchus_trig",
+      "label": "Hipparchus' chord table",
+      "aliases": [
+        "chord trigonometry"
+      ],
+      "era": "ancient",
+      "tradition": "greek",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Hipparchus",
+      "year": -140,
+      "statement": "An early trigonometric table of chords and a systematic treatment of spherical astronomy and precession.",
+      "source": "Hipparchus (c. 140 BCE), via Ptolemy",
+      "terms": [
+        "chord",
+        "trigonometry",
+        "precession",
+        "spherical astronomy"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "hypatia",
+      "label": "Hypatia's mathematical commentaries",
+      "aliases": [
+        "hypatia of alexandria"
+      ],
+      "era": "ancient",
+      "tradition": "greek",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Hypatia",
+      "year": 400,
+      "statement": "Edited/commented on Diophantus' Arithmetica, Ptolemy's Almagest and Apollonius' Conics, preserving and clarifying advanced mathematics in late antiquity.",
+      "source": "Hypatia of Alexandria (c. 370-415 CE), via later testimony",
+      "terms": [
+        "commentary",
+        "conics",
+        "diophantine",
+        "transmission"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "nine_chapters",
+      "label": "The Nine Chapters on the Mathematical Art",
+      "aliases": [
+        "jiuzhang suanshu",
+        "fangcheng"
+      ],
+      "era": "ancient",
+      "tradition": "chinese",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "unknown Han compilers",
+      "year": -100,
+      "statement": "Algorithmic mathematics: fangcheng elimination (equivalent to Gaussian elimination), negative numbers (red/black rods), area/volume rules, and systems of linear equations.",
+      "source": "Jiuzhang Suanshu (c. 1st century BCE - 1st c. CE) with Liu Hui's 263 CE commentary",
+      "terms": [
+        "linear system",
+        "gaussian elimination",
+        "negative number",
+        "algorithm",
+        "matrix"
+      ],
+      "verification": "numeric",
+      "notes": ""
+    },
+    {
+      "id": "liu_hui_pi",
+      "label": "Liu Hui's pi algorithm and infinitesimal slicing",
+      "aliases": [
+        "liu hui",
+        "cutting the circle"
+      ],
+      "era": "classical",
+      "tradition": "chinese",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Liu Hui",
+      "year": 263,
+      "statement": "Inscribed regular polygons doubled repeatedly to bound pi (3.14159) and a 'cut-and-rearrange' limit argument for volumes.",
+      "source": "Liu Hui, commentary on the Nine Chapters (263 CE)",
+      "terms": [
+        "pi",
+        "limit",
+        "exhaustion",
+        "volume",
+        "polygon"
+      ],
+      "verification": "numeric",
+      "notes": ""
+    },
+    {
+      "id": "zu_chongzhi",
+      "label": "Zu Chongzhi's 355/113",
+      "aliases": [
+        "milu"
+      ],
+      "era": "classical",
+      "tradition": "chinese",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Zu Chongzhi",
+      "year": 480,
+      "statement": "The rational approximation 355/113 for pi, accurate to six decimals, and a refined value between 3.1415926 and 3.1415927.",
+      "source": "Zu Chongzhi (429-500 CE), Zhui Shu",
+      "terms": [
+        "pi",
+        "rational approximation",
+        "continued fraction"
+      ],
+      "verification": "numeric",
+      "notes": ""
+    },
+    {
+      "id": "qin_jiushao_crt",
+      "label": "Qin Jiushao's Chinese remainder algorithm",
+      "aliases": [
+        "dayan qiu yi shu"
+      ],
+      "era": "medieval",
+      "tradition": "chinese",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Qin Jiushao",
+      "year": 1247,
+      "statement": "A general algorithm ('great extension seeking unity') solving simultaneous congruences with non-coprime moduli, and numerical solution of polynomial equations (Horner-like).",
+      "source": "Qin Jiushao, Shushu Jiuzhang (1247)",
+      "terms": [
+        "chinese remainder theorem",
+        "congruence",
+        "modular arithmetic",
+        "algorithm"
+      ],
+      "verification": "numeric",
+      "notes": ""
+    },
+    {
+      "id": "yang_hui_triangle",
+      "label": "Yang Hui's binomial triangle",
+      "aliases": [
+        "yanghui triangle"
+      ],
+      "era": "medieval",
+      "tradition": "chinese",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Yang Hui",
+      "year": 1261,
+      "statement": "A diagram of binomial coefficients with rules for expansion, attributed by Yang Hui to Jia Xian; independent of the Indian and later European traditions.",
+      "source": "Yang Hui, Xiangjie Jiuzhang Suanfa (1261)",
+      "terms": [
+        "binomial coefficient",
+        "pascal triangle",
+        "combinatorics"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "al_khwarizmi",
+      "label": "Al-Khwarizmi's al-jabr",
+      "aliases": [
+        "algebra",
+        "algoritmi",
+        "hisab al-jabr"
+      ],
+      "era": "medieval",
+      "tradition": "islamic",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Muhammad ibn Musa al-Khwarizmi",
+      "year": 825,
+      "statement": "Systematic rhetorical algebra: classification and solution of linear/quadratic equations by completing the square, with geometric justifications; 'algorithm' derives from his Latinised name.",
+      "source": "Al-Khwarizmi, Kitab al-Mukhtasar fi Hisab al-Jabr wal-Muqabala (c. 820 CE)",
+      "terms": [
+        "algebra",
+        "quadratic",
+        "algorithm",
+        "completing the square"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "thabit_amicable",
+      "label": "Thabit ibn Qurra's amicable-number rule",
+      "aliases": [
+        "thabit ibn qurra"
+      ],
+      "era": "medieval",
+      "tradition": "islamic",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Thabit ibn Qurra",
+      "year": 850,
+      "statement": "A rule generating amicable pairs from primes of the forms 3*2^n - 1, 3*2^(n-1) - 1 and 9*2^(2n-1) - 1; also work on parabolas and statics.",
+      "source": "Thabit ibn Qurra (836-901 CE)",
+      "terms": [
+        "amicable number",
+        "prime",
+        "number theory"
+      ],
+      "verification": "numeric",
+      "notes": "An under-cited precursor of later Euler amicable-number work."
+    },
+    {
+      "id": "al_biruni",
+      "label": "Al-Biruni's geodesy and density measurements",
+      "aliases": [
+        "al-biruni"
+      ],
+      "era": "medieval",
+      "tradition": "islamic",
+      "domain": "physics",
+      "status": "accepted",
+      "thinker": "Al-Biruni",
+      "year": 1030,
+      "statement": "Measured specific gravities with a hydrostatic balance, computed the Earth's radius from a mountain horizon dip, and compared calendrical/astronomical systems critically.",
+      "source": "Al-Biruni, Kitab al-Qanun al-Mas'udi; Tahdid Nihayat al-Amakin (c. 1030)",
+      "terms": [
+        "density",
+        "geodesy",
+        "measurement",
+        "experiment",
+        "error analysis"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "ibn_haytham",
+      "label": "Ibn al-Haytham's optics and experimental method",
+      "aliases": [
+        "alhazen",
+        "kitab al-manazir"
+      ],
+      "era": "medieval",
+      "tradition": "islamic",
+      "domain": "physics",
+      "status": "accepted",
+      "thinker": "Ibn al-Haytham",
+      "year": 1021,
+      "statement": "Refuted the extramission theory of vision with controlled experiments; formulated 'Alhazen's problem' (reflection from a spherical mirror), solvable by a quartic equation.",
+      "source": "Ibn al-Haytham, Book of Optics (c. 1021 CE)",
+      "terms": [
+        "optics",
+        "experiment",
+        "reflection",
+        "quartic",
+        "vision"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "omar_khayyam_cubic",
+      "label": "Omar Khayyam's geometric solution of cubics",
+      "aliases": [
+        "khayyam"
+      ],
+      "era": "medieval",
+      "tradition": "islamic",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Omar Khayyam",
+      "year": 1070,
+      "statement": "Classified cubic equations and solved them via intersections of conics, noting that a purely algebraic (radical) solution was not yet available.",
+      "source": "Omar Khayyam, Treatise on Demonstration of Problems of Algebra (c. 1070)",
+      "terms": [
+        "cubic",
+        "conic",
+        "algebra",
+        "geometry"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "al_samawal",
+      "label": "Al-Samawal's algebraic powers and induction",
+      "aliases": [
+        "al-samawal"
+      ],
+      "era": "medieval",
+      "tradition": "islamic",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Al-Samawal al-Maghribi",
+      "year": 1172,
+      "statement": "Extended the algebra of polynomials to negative powers, tabulated coefficients of (a+b)^n (the binomial triangle) and used an inductive style of argument.",
+      "source": "Al-Samawal, Al-Bahir fi'l-Jabr (c. 1172)",
+      "terms": [
+        "binomial coefficient",
+        "polynomial",
+        "negative exponent",
+        "induction"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "tusi_couple",
+      "label": "Nasir al-Din al-Tusi's couple",
+      "aliases": [
+        "tusi couple"
+      ],
+      "era": "medieval",
+      "tradition": "islamic",
+      "domain": "astronomy",
+      "status": "accepted",
+      "thinker": "Nasir al-Din al-Tusi",
+      "year": 1247,
+      "statement": "A small circle rotating inside a twice-larger circle produces exact linear oscillation, used to remove the equant from planetary models; a precursor of Fourier-style epicycle decomposition.",
+      "source": "Al-Tusi, Tahrir al-Majisti (1247); later used by Copernicus and Ibn al-Shatir",
+      "terms": [
+        "epicycle",
+        "linear motion",
+        "fourier",
+        "planetary model",
+        "trigonometry"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "al_kashi",
+      "label": "Al-Kashi's decimal fractions and pi",
+      "aliases": [
+        "jamshid al-kashi",
+        "miftah al-hisab"
+      ],
+      "era": "medieval",
+      "tradition": "islamic",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Al-Kashi",
+      "year": 1427,
+      "statement": "Computed pi to 16 decimal places by polygon doubling, introduced systematic decimal fractions, and gave the law of cosines in a form suitable for astronomical triangulation.",
+      "source": "Al-Kashi, Miftah al-Hisab; al-Risala al-Muhitiyya (1427)",
+      "terms": [
+        "pi",
+        "decimal fraction",
+        "law of cosines",
+        "precision",
+        "polygon"
+      ],
+      "verification": "numeric",
+      "notes": ""
+    },
+    {
+      "id": "fibonacci_identity",
+      "label": "Fibonacci's Liber Quadratorum",
+      "aliases": [
+        "liber quadratorum"
+      ],
+      "era": "medieval",
+      "tradition": "european",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Leonardo of Pisa (Fibonacci)",
+      "year": 1225,
+      "statement": "Rediscovered and proved the two-square composition identity and explored congruent numbers and square-sum problems in Europe.",
+      "source": "Fibonacci, Liber Quadratorum (1225)",
+      "terms": [
+        "two squares",
+        "identity",
+        "congruent number"
+      ],
+      "verification": "symbolic",
+      "notes": ""
+    },
+    {
+      "id": "oresme_graph",
+      "label": "Oresme's graphical representation of qualities",
+      "aliases": [
+        "latitude of forms"
+      ],
+      "era": "medieval",
+      "tradition": "european",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Nicole Oresme",
+      "year": 1350,
+      "statement": "Represented varying intensity by a geometric figure (a precursor of graphs and coordinates) and stated the mean-speed theorem for uniformly accelerated motion.",
+      "source": "Nicole Oresme, Tractatus de configurationibus qualitatum (c. 1350)",
+      "terms": [
+        "graph",
+        "coordinate",
+        "mean speed theorem",
+        "integration",
+        "velocity"
+      ],
+      "verification": "literature",
+      "notes": "Rarely credited in standard calculus histories."
+    },
+    {
+      "id": "bradwardine",
+      "label": "Bradwardine's rule of proportion of velocities",
+      "aliases": [
+        "tractatus de proportionibus"
+      ],
+      "era": "medieval",
+      "tradition": "european",
+      "domain": "physics",
+      "status": "superseded",
+      "thinker": "Thomas Bradwardine",
+      "year": 1328,
+      "statement": "Proposed a (wrong) exponential relation between force/resistance and velocity, but formalised the mathematical treatment of ratios in mechanics.",
+      "source": "Thomas Bradwardine, Tractatus de proportionibus velocitatum (1328)",
+      "terms": [
+        "velocity",
+        "force",
+        "proportion",
+        "mechanics"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "copernicus",
+      "label": "Copernican heliocentrism",
+      "aliases": [
+        "de revolutionibus"
+      ],
+      "era": "early_modern",
+      "tradition": "european",
+      "domain": "astronomy",
+      "status": "superseded",
+      "thinker": "Nicolaus Copernicus",
+      "year": 1543,
+      "statement": "Moved the Sun to the centre, explaining retrograde motion geometrically, but retained circular orbits and epicycles.",
+      "source": "Copernicus, De revolutionibus orbium coelestium (1543)",
+      "terms": [
+        "heliocentrism",
+        "epicycle",
+        "retrograde motion"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "cardano_cubic",
+      "label": "Cardano-Tartaglia-Ferrari solution of cubics and quartics",
+      "aliases": [
+        "ars magna"
+      ],
+      "era": "early_modern",
+      "tradition": "european",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Gerolamo Cardano / Tartaglia / Ferrari",
+      "year": 1545,
+      "statement": "Radical formulas for general cubic and quartic equations; introduced complex intermediates even when all roots are real.",
+      "source": "Cardano, Ars Magna (1545)",
+      "terms": [
+        "cubic",
+        "quartic",
+        "complex number",
+        "radical"
+      ],
+      "verification": "symbolic",
+      "notes": ""
+    },
+    {
+      "id": "viete",
+      "label": "Viète's symbolic algebra",
+      "aliases": [
+        "in artem analyticem isagoge"
+      ],
+      "era": "early_modern",
+      "tradition": "european",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "François Viète",
+      "year": 1591,
+      "statement": "Introduced systematic letters for known and unknown quantities, turning algebra from rhetorical procedures into manipulable symbolic form.",
+      "source": "Viète, In artem analyticem isagoge (1591)",
+      "terms": [
+        "symbol",
+        "algebra",
+        "notation",
+        "polynomial"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "kepler_mysterium",
+      "label": "Kepler's Mysterium Cosmographicum",
+      "aliases": [
+        "platonic solid orbits"
+      ],
+      "era": "early_modern",
+      "tradition": "european",
+      "domain": "astronomy",
+      "status": "rejected",
+      "thinker": "Johannes Kepler",
+      "year": 1596,
+      "statement": "A speculative model nesting the five Platonic solids between planetary spheres; falsified by precision data, yet it drove the work that produced Kepler's laws.",
+      "source": "Kepler, Mysterium Cosmographicum (1596)",
+      "terms": [
+        "platonic solid",
+        "symmetry",
+        "planetary distance",
+        "falsification"
+      ],
+      "verification": "literature",
+      "notes": "An instructive rejected framework: a wrong symmetry hypothesis generated a productive research programme."
+    },
+    {
+      "id": "galileo",
+      "label": "Galileo's kinematics and telescopic evidence",
+      "aliases": [
+        "two new sciences"
+      ],
+      "era": "early_modern",
+      "tradition": "european",
+      "domain": "physics",
+      "status": "accepted",
+      "thinker": "Galileo Galilei",
+      "year": 1638,
+      "statement": "Constant-acceleration laws, projectile parabolas, relativity of uniform motion, and telescopic observations undermining Aristotelian cosmology.",
+      "source": "Galilei, Discorsi sopra due nuove scienze (1638); Sidereus Nuncius (1610)",
+      "terms": [
+        "acceleration",
+        "projectile",
+        "inertia",
+        "experiment",
+        "telescope"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "descartes_coordinates",
+      "label": "Descartes' analytic geometry",
+      "aliases": [
+        "la geometrie"
+      ],
+      "era": "early_modern",
+      "tradition": "european",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "René Descartes",
+      "year": 1637,
+      "statement": "United algebra and geometry by coordinates, allowing curves to be studied as equations.",
+      "source": "Descartes, La Géométrie (1637)",
+      "terms": [
+        "coordinate",
+        "analytic geometry",
+        "equation",
+        "curve"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "fermat",
+      "label": "Fermat's number theory and adequality",
+      "aliases": [
+        "fermat's last theorem",
+        "method of adequality"
+      ],
+      "era": "early_modern",
+      "tradition": "european",
+      "domain": "mathematics",
+      "status": "open",
+      "thinker": "Pierre de Fermat",
+      "year": 1636,
+      "statement": "A method of 'adequality' for tangents and extrema anticipating differential calculus, plus number-theoretic conjectures including the claim later proved by Wiles.",
+      "source": "Fermat's letters and marginalia (1630s-1660s)",
+      "terms": [
+        "tangent",
+        "extremum",
+        "derivative",
+        "number theory",
+        "conjecture"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "newton_fluxions",
+      "label": "Newton's method of fluxions",
+      "aliases": [
+        "principia",
+        "calculus"
+      ],
+      "era": "early_modern",
+      "tradition": "european",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Isaac Newton",
+      "year": 1687,
+      "statement": "A general calculus of rates and a unified mechanics of motion and gravitation formulated with limits of vanishing quantities.",
+      "source": "Newton, Philosophiæ Naturalis Principia Mathematica (1687); De Methodis Serierum et Fluxionum",
+      "terms": [
+        "derivative",
+        "integral",
+        "limit",
+        "gravitation",
+        "mechanics"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "leibniz_calculus",
+      "label": "Leibniz's differential calculus and notation",
+      "aliases": [
+        "differential calculus"
+      ],
+      "era": "early_modern",
+      "tradition": "european",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Gottfried Wilhelm Leibniz",
+      "year": 1684,
+      "statement": "Differentials, the product/chain rules and a durable notation; also a vision of a universal characteristic (formal symbolic reasoning).",
+      "source": "Leibniz, Nova Methodus pro Maximis et Minimis (1684)",
+      "terms": [
+        "derivative",
+        "notation",
+        "chain rule",
+        "formal system",
+        "series"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "pascal_triangle",
+      "label": "Pascal's Treatise on the Arithmetical Triangle",
+      "aliases": [
+        "traite du triangle arithmetique"
+      ],
+      "era": "early_modern",
+      "tradition": "european",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Blaise Pascal",
+      "year": 1654,
+      "statement": "A systematic treatment of binomial coefficients, recurrences and their use in probability and combinatorics in Europe.",
+      "source": "Pascal, Traité du triangle arithmétique (written 1654, pub. 1665)",
+      "terms": [
+        "binomial coefficient",
+        "pascal triangle",
+        "probability",
+        "recurrence"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "boolean_algebra",
+      "label": "Boole's algebra of logic",
+      "aliases": [
+        "laws of thought"
+      ],
+      "era": "modern",
+      "tradition": "european",
+      "domain": "logic",
+      "status": "accepted",
+      "thinker": "George Boole",
+      "year": 1854,
+      "statement": "Recast logical inference as algebra over a two-valued domain, the foundation of digital circuit design and propositional logic.",
+      "source": "Boole, An Investigation of the Laws of Thought (1854)",
+      "terms": [
+        "binary",
+        "boolean algebra",
+        "proposition",
+        "logic gate",
+        "two-valued"
+      ],
+      "verification": "symbolic",
+      "notes": ""
+    },
+    {
+      "id": "degen_eight_square",
+      "label": "Degen's eight-square identity (1818)",
+      "aliases": [
+        "degen identity",
+        "eight squares identity"
+      ],
+      "era": "modern",
+      "tradition": "european",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Carl Ferdinand Degen",
+      "year": 1818,
+      "statement": "An explicit bilinear identity proving the product of two sums of eight squares is a sum of eight squares; an early hint of the octonion norm, published before Graves and Cayley.",
+      "source": "C. F. Degen (1818); rediscovered by J. T. Graves (1843) and A. Cayley (1845)",
+      "terms": [
+        "eight squares",
+        "identity",
+        "octonion",
+        "norm",
+        "composition algebra",
+        "bilinear form"
+      ],
+      "verification": "symbolic",
+      "notes": "One example among many composition identities; Nexus verifies it exactly via Cayley-Dickson doubling."
+    },
+    {
+      "id": "euler_four_square",
+      "label": "Euler's four-square identity",
+      "aliases": [
+        "euler identity"
+      ],
+      "era": "modern",
+      "tradition": "european",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Leonhard Euler",
+      "year": 1748,
+      "statement": "(a^2+b^2+c^2+d^2)(e^2+f^2+g^2+h^2) is a sum of four squares; the quaternion norm, later used by Lagrange for his four-square theorem.",
+      "source": "Euler, letter to Goldbach (1748) / algebra texts",
+      "terms": [
+        "four squares",
+        "identity",
+        "quaternion",
+        "norm",
+        "bilinear form"
+      ],
+      "verification": "symbolic",
+      "notes": ""
+    },
+    {
+      "id": "sophie_germain_identity",
+      "label": "Sophie Germain identity",
+      "aliases": [
+        "germain identity"
+      ],
+      "era": "modern",
+      "tradition": "european",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Sophie Germain",
+      "year": 1800,
+      "statement": "a^4 + 4b^4 = (a^2 - 2ab + 2b^2)(a^2 + 2ab + 2b^2): a factorisation used in her work on Fermat's Last Theorem for a class of exponents.",
+      "source": "Sophie Germain, manuscripts and letters (c. 1800s)",
+      "terms": [
+        "factorisation",
+        "quartic",
+        "number theory",
+        "identity"
+      ],
+      "verification": "symbolic",
+      "notes": ""
+    },
+    {
+      "id": "lagrange_identity",
+      "label": "Lagrange's identity",
+      "aliases": [
+        "binet-cauchy identity"
+      ],
+      "era": "modern",
+      "tradition": "european",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Joseph-Louis Lagrange",
+      "year": 1773,
+      "statement": "(sum a_i^2)(sum b_i^2) - (sum a_i b_i)^2 = sum over i<j of (a_i b_j - a_j b_i)^2; underlies Cauchy-Schwarz and exterior algebra.",
+      "source": "Lagrange, 1773; Binet/Cauchy generalisations",
+      "terms": [
+        "inner product",
+        "cauchy schwarz",
+        "exterior algebra",
+        "identity",
+        "determinant"
+      ],
+      "verification": "symbolic",
+      "notes": ""
+    },
+    {
+      "id": "abel_galois",
+      "label": "Abel-Ruffini and Galois theory",
+      "aliases": [
+        "galois theory"
+      ],
+      "era": "modern",
+      "tradition": "european",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Niels Henrik Abel / Évariste Galois",
+      "year": 1832,
+      "statement": "No radical formula exists for general quintics; solvability of polynomial equations is governed by the symmetry (group) of their roots.",
+      "source": "Abel (1824); Galois (1832, published 1846)",
+      "terms": [
+        "group",
+        "symmetry",
+        "solvability",
+        "quintic",
+        "field"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "riemann_geometry",
+      "label": "Riemann's manifold geometry",
+      "aliases": [
+        "riemannian geometry"
+      ],
+      "era": "modern",
+      "tradition": "european",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Bernhard Riemann",
+      "year": 1854,
+      "statement": "Intrinsic geometry of n-dimensional manifolds with a metric tensor; the mathematical language of general relativity.",
+      "source": "Riemann, Über die Hypothesen, welche der Geometrie zu Grunde liegen (1854/1868)",
+      "terms": [
+        "manifold",
+        "metric",
+        "curvature",
+        "tensor",
+        "geometry"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "cantor_sets",
+      "label": "Cantor's set theory and infinities",
+      "aliases": [
+        "transfinite"
+      ],
+      "era": "modern",
+      "tradition": "european",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Georg Cantor",
+      "year": 1874,
+      "statement": "Uncountability of the reals, transfinite cardinals and the diagonal argument; a rigorous theory of completed infinity.",
+      "source": "Cantor, 1874 / 1891 papers",
+      "terms": [
+        "infinity",
+        "diagonalisation",
+        "set",
+        "cardinality",
+        "uncountable"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "hilbert_program",
+      "label": "Hilbert's programme and his problems",
+      "aliases": [
+        "hilbert's 23 problems"
+      ],
+      "era": "modern",
+      "tradition": "european",
+      "domain": "mathematics",
+      "status": "open",
+      "thinker": "David Hilbert",
+      "year": 1900,
+      "statement": "A call for complete, consistent, decidable axiomatisations of mathematics, reshaped by Gödel's incompleteness theorems and Turing's undecidability.",
+      "source": "Hilbert, 1900 ICM address; Grundlagen der Mathematik",
+      "terms": [
+        "axiom",
+        "consistency",
+        "decidability",
+        "formal system",
+        "proof"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "noether",
+      "label": "Noether's theorem and abstract algebra",
+      "aliases": [
+        "noether theorem"
+      ],
+      "era": "modern",
+      "tradition": "european",
+      "domain": "physics",
+      "status": "accepted",
+      "thinker": "Emmy Noether",
+      "year": 1918,
+      "statement": "Every continuous symmetry of an action corresponds to a conserved quantity; foundational work on rings, ideals and modules.",
+      "source": "Noether, Invariante Variationsprobleme (1918)",
+      "terms": [
+        "symmetry",
+        "conservation",
+        "invariant",
+        "ring",
+        "ideal"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "ramanujan",
+      "label": "Ramanujan's identities and modular forms",
+      "aliases": [
+        "ramanujan"
+      ],
+      "era": "modern",
+      "tradition": "indian",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Srinivasa Ramanujan",
+      "year": 1915,
+      "statement": "Extraordinary series, continued fractions, partition congruences and near-integer constants, many later proved via the theory of modular forms.",
+      "source": "Ramanujan, notebooks (1910s); Hardy (ed.)",
+      "terms": [
+        "modular form",
+        "partition",
+        "series",
+        "continued fraction",
+        "identity"
+      ],
+      "verification": "numeric",
+      "notes": ""
+    },
+    {
+      "id": "godel_incompleteness",
+      "label": "Gödel's incompleteness theorems",
+      "aliases": [
+        "incompleteness"
+      ],
+      "era": "contemporary",
+      "tradition": "european",
+      "domain": "logic",
+      "status": "accepted",
+      "thinker": "Kurt Gödel",
+      "year": 1931,
+      "statement": "Any sufficiently strong consistent formal system contains undecidable statements and cannot prove its own consistency.",
+      "source": "Gödel, Über formal unentscheidbare Sätze (1931)",
+      "terms": [
+        "formal system",
+        "undecidability",
+        "proof",
+        "arithmetic"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "hurwitz_theorem",
+      "label": "Hurwitz's theorem on normed division algebras",
+      "aliases": [
+        "1 2 4 8 theorem"
+      ],
+      "era": "modern",
+      "tradition": "european",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Adolf Hurwitz",
+      "year": 1898,
+      "statement": "The only finite-dimensional real normed division algebras with a multiplicative norm have dimension 1, 2, 4 or 8. Composition of n-square identities therefore stops at 8.",
+      "source": "Hurwitz, Über die Composition der quadratischen Formen (1898)",
+      "terms": [
+        "hurwitz",
+        "octonion",
+        "quaternion",
+        "norm",
+        "composition algebra",
+        "eight squares"
+      ],
+      "verification": "symbolic",
+      "notes": ""
+    },
+    {
+      "id": "robinson_nonstandard",
+      "label": "Robinson's nonstandard analysis",
+      "aliases": [
+        "hyperreal",
+        "infinitesimal"
+      ],
+      "era": "contemporary",
+      "tradition": "european",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Abraham Robinson",
+      "year": 1961,
+      "statement": "A rigorous model-theoretic foundation for infinitesimals, vindicating the intuition behind exhaustion and fluxions.",
+      "source": "Robinson, Non-standard Analysis (1961/1966)",
+      "terms": [
+        "infinitesimal",
+        "limit",
+        "hyperreal",
+        "model theory"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "category_theory",
+      "label": "Eilenberg-Mac Lane category theory",
+      "aliases": [
+        "categories",
+        "functor"
+      ],
+      "era": "contemporary",
+      "tradition": "european",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "Samuel Eilenberg / Saunders Mac Lane",
+      "year": 1945,
+      "statement": "A language of objects, morphisms, functors and natural transformations that unifies algebraic topology, algebra, logic and theoretical computer science.",
+      "source": "Eilenberg & Mac Lane, General Theory of Natural Equivalences (1945)",
+      "terms": [
+        "category",
+        "functor",
+        "natural transformation",
+        "universal property"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "tropical_geometry",
+      "label": "Tropical (min-plus) semiring",
+      "aliases": [
+        "min-plus algebra",
+        "idempotent analysis"
+      ],
+      "era": "contemporary",
+      "tradition": "european",
+      "domain": "mathematics",
+      "status": "accepted",
+      "thinker": "various (Imre Simon, G. Mikhalkin et al.)",
+      "year": 1980,
+      "statement": "Replace (+, x) with (min, +): piecewise-linear algebra where shortest paths are matrix powers and polynomial roots become Newton polygon slopes.",
+      "source": "Simon (1978/1980s); Mikhalkin, tropical geometry (2000s)",
+      "terms": [
+        "tropical",
+        "min-plus",
+        "semiring",
+        "shortest path",
+        "idempotent"
+      ],
+      "verification": "symbolic",
+      "notes": ""
+    },
+    {
+      "id": "post_ternary",
+      "label": "Post's and Łukasiewicz's many-valued logics",
+      "aliases": [
+        "post logic",
+        "three-valued logic"
+      ],
+      "era": "contemporary",
+      "tradition": "european",
+      "domain": "logic",
+      "status": "accepted",
+      "thinker": "Emil Post / Jan Łukasiewicz / Stephen Kleene",
+      "year": 1920,
+      "statement": "Three-valued and n-valued truth tables with cyclic negation; Kleene's strong three-valued logic and Łukasiewicz's logic model unknown/indeterminate states beyond binary.",
+      "source": "Post (1921); Łukasiewicz (1920); Kleene (1938)",
+      "terms": [
+        "ternary",
+        "three-valued",
+        "kleene",
+        "logic gate",
+        "unknown",
+        "truth table"
+      ],
+      "verification": "symbolic",
+      "notes": ""
+    },
+    {
+      "id": "balanced_ternary",
+      "label": "Balanced ternary and the Setun computer",
+      "aliases": [
+        "setun",
+        "trit"
+      ],
+      "era": "contemporary",
+      "tradition": "european",
+      "domain": "computer_science",
+      "status": "accepted",
+      "thinker": "Nikolay Brusentsov / Sergei Sobolev",
+      "year": 1958,
+      "statement": "Digits {-1, 0, +1} give a symmetric trit representation with rounding-free arithmetic; the Setun was a working ternary computer built at Moscow State University.",
+      "source": "Setun (1958-1965), Moscow State University",
+      "terms": [
+        "ternary",
+        "trit",
+        "balanced ternary",
+        "computer arithmetic",
+        "non-binary"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "turing_machine",
+      "label": "Turing's computability model",
+      "aliases": [
+        "on computable numbers"
+      ],
+      "era": "contemporary",
+      "tradition": "european",
+      "domain": "computer_science",
+      "status": "accepted",
+      "thinker": "Alan Turing",
+      "year": 1936,
+      "statement": "A formal machine model defining algorithmic computability and proving the undecidability of the halting problem.",
+      "source": "Turing, On Computable Numbers (1936)",
+      "terms": [
+        "computability",
+        "halting problem",
+        "undecidability",
+        "algorithm"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "shannon_info",
+      "label": "Shannon's information theory",
+      "aliases": [
+        "entropy"
+      ],
+      "era": "contemporary",
+      "tradition": "european",
+      "domain": "computer_science",
+      "status": "accepted",
+      "thinker": "Claude Shannon",
+      "year": 1948,
+      "statement": "Entropy as a measure of information and the noisy-channel coding theorem; also the application of Boolean algebra to switching circuits.",
+      "source": "Shannon, A Mathematical Theory of Communication (1948)",
+      "terms": [
+        "entropy",
+        "information",
+        "channel",
+        "boolean",
+        "bit"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "cook_levin",
+      "label": "Cook-Levin theorem",
+      "aliases": [
+        "np-completeness",
+        "sat"
+      ],
+      "era": "contemporary",
+      "tradition": "european",
+      "domain": "computer_science",
+      "status": "accepted",
+      "thinker": "Stephen Cook / Leonid Levin",
+      "year": 1971,
+      "statement": "Boolean satisfiability is NP-complete: every nondeterministic polynomial-time computation reduces to SAT.",
+      "source": "Cook, The Complexity of Theorem-Proving Procedures (1971); Levin (1973)",
+      "terms": [
+        "np-complete",
+        "sat",
+        "reduction",
+        "p vs np"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "karp_reductions",
+      "label": "Karp's 21 NP-complete problems",
+      "aliases": [
+        "karp reductions"
+      ],
+      "era": "contemporary",
+      "tradition": "european",
+      "domain": "computer_science",
+      "status": "accepted",
+      "thinker": "Richard Karp",
+      "year": 1972,
+      "statement": "Showed a broad family of combinatorial problems NP-complete by polynomial-time reductions, making P vs NP a central question.",
+      "source": "Karp, Reducibility Among Combinatorial Problems (1972)",
+      "terms": [
+        "np-complete",
+        "reduction",
+        "combinatorics",
+        "p vs np"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "p_vs_np",
+      "label": "P versus NP",
+      "aliases": [
+        "p=?np",
+        "polynomial versus nondeterministic polynomial"
+      ],
+      "era": "contemporary",
+      "tradition": "european",
+      "domain": "computer_science",
+      "status": "open",
+      "thinker": "open problem (Cook, Karp, Levin and many others)",
+      "year": 1971,
+      "statement": "Whether every problem whose solution can be verified in polynomial time can also be solved in polynomial time; unresolved, one of the Clay Millennium problems.",
+      "source": "Cook (1971), Karp (1972); Clay Mathematics Institute Millennium Prize",
+      "terms": [
+        "p vs np",
+        "complexity class",
+        "lower bound",
+        "open problem",
+        "sat"
+      ],
+      "verification": "none",
+      "notes": "Nexus treats this as an open conjecture: it can generate and check candidate approaches, never declare a resolution."
+    },
+    {
+      "id": "eth",
+      "label": "Exponential Time Hypothesis",
+      "aliases": [
+        "impagliazzo-paturi",
+        "eth"
+      ],
+      "era": "contemporary",
+      "tradition": "european",
+      "domain": "computer_science",
+      "status": "open",
+      "thinker": "Russell Impagliazzo / Ramamohan Paturi",
+      "year": 1999,
+      "statement": "3-SAT with n variables cannot be solved in 2^{o(n)} time; a stronger assumption than P != NP implying concrete lower bounds via sparsification.",
+      "source": "Impagliazzo & Paturi, The Complexity of k-SAT (1999); IPW (2001)",
+      "terms": [
+        "eth",
+        "3-sat",
+        "subexponential",
+        "lower bound",
+        "sparsification",
+        "seth"
+      ],
+      "verification": "none",
+      "notes": "A 'downgrade' requires a concrete subexponential SAT algorithm or a disproof of the fine-grained reductions; algebraic identities alone are not evidence."
+    },
+    {
+      "id": "seth",
+      "label": "Strong Exponential Time Hypothesis",
+      "aliases": [
+        "seth"
+      ],
+      "era": "contemporary",
+      "tradition": "european",
+      "domain": "computer_science",
+      "status": "open",
+      "thinker": "Impagliazzo / Paturi / Wigderson",
+      "year": 2001,
+      "statement": "The limit of the exponent c_k for k-SAT as k grows is 1; used for tight conditional lower bounds on many polynomial-time problems.",
+      "source": "Impagliazzo, Paturi & Wigderson (2001)",
+      "terms": [
+        "seth",
+        "k-sat",
+        "fine-grained complexity",
+        "lower bound"
+      ],
+      "verification": "none",
+      "notes": ""
+    },
+    {
+      "id": "shor_grover",
+      "label": "Quantum algorithms: Shor and Grover",
+      "aliases": [
+        "shor's algorithm",
+        "grover search"
+      ],
+      "era": "contemporary",
+      "tradition": "european",
+      "domain": "computer_science",
+      "status": "accepted",
+      "thinker": "Peter Shor / Lov Grover",
+      "year": 1994,
+      "statement": "Polynomial-time quantum factoring and O(sqrt(N)) unstructured search; speedups that change, but do not collapse, classical complexity classes.",
+      "source": "Shor (1994); Grover (1996)",
+      "terms": [
+        "quantum computing",
+        "fourier transform",
+        "speedup",
+        "complexity"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "phlogiston",
+      "label": "Phlogiston theory",
+      "aliases": [
+        "stahl"
+      ],
+      "era": "early_modern",
+      "tradition": "european",
+      "domain": "chemistry",
+      "status": "rejected",
+      "thinker": "Georg Ernst Stahl / Johann Becher",
+      "year": 1700,
+      "statement": "Combustible bodies were said to contain a fire-like principle released on burning; falsified by mass-gain measurements and Lavoisier's oxygen theory.",
+      "source": "Stahl, Zymotechnia fundamentalis (1697); Lavoisier (1770s-1789)",
+      "terms": [
+        "combustion",
+        "oxidation",
+        "mass conservation",
+        "redox",
+        "falsification"
+      ],
+      "verification": "literature",
+      "notes": "The rejected ontology survives as a useful map of what oxidation/redox later explained."
+    },
+    {
+      "id": "caloric",
+      "label": "Caloric theory of heat",
+      "aliases": [
+        "caloric fluid"
+      ],
+      "era": "early_modern",
+      "tradition": "european",
+      "domain": "physics",
+      "status": "rejected",
+      "thinker": "Antoine Lavoisier / Pierre Laplace (and Carnot's early framing)",
+      "year": 1780,
+      "statement": "Heat as a conserved weightless fluid; superseded by kinetic/statistical theory after Joule's mechanical equivalent and Rumford's boring experiments.",
+      "source": "Lavoisier & Laplace (1780s); Rumford (1798); Joule (1840s)",
+      "terms": [
+        "heat",
+        "entropy",
+        "thermodynamics",
+        "energy",
+        "conservation"
+      ],
+      "verification": "literature",
+      "notes": "Part of the mathematics (Carnot's cycle) survived the death of the fluid ontology."
+    },
+    {
+      "id": "aether",
+      "label": "Luminiferous aether",
+      "aliases": [
+        "ether",
+        "aether drag"
+      ],
+      "era": "modern",
+      "tradition": "european",
+      "domain": "physics",
+      "status": "rejected",
+      "thinker": "Augustin Fresnel, Maxwell, Lorentz and others",
+      "year": 1800,
+      "statement": "A medium supposedly carrying light waves; Michelson-Morley and Einstein's special relativity removed the need for a preferred frame.",
+      "source": "Michelson & Morley (1887); Einstein (1905); Lorentz transformations",
+      "terms": [
+        "aether",
+        "lorentz",
+        "relativity",
+        "field",
+        "interferometry"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "spontaneous_generation",
+      "label": "Spontaneous generation",
+      "aliases": [
+        "abiogenesis (historical sense)"
+      ],
+      "era": "early_modern",
+      "tradition": "european",
+      "domain": "biology",
+      "status": "rejected",
+      "thinker": "various (Aristotle to Needham)",
+      "year": 1700,
+      "statement": "The claim that living organisms arise routinely from decaying matter; refuted by Redi, Spallanzani and Pasteur's swan-neck flask experiments.",
+      "source": "Redi (1668); Spallanzani (1760s); Pasteur (1859/1864)",
+      "terms": [
+        "germ theory",
+        "experiment",
+        "contamination",
+        "sterilisation",
+        "origin of life"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "humoral_medicine",
+      "label": "Humoral theory",
+      "aliases": [
+        "four humours"
+      ],
+      "era": "ancient",
+      "tradition": "greek",
+      "domain": "medicine",
+      "status": "superseded",
+      "thinker": "Hippocratic corpus / Galen",
+      "year": -400,
+      "statement": "Health as a balance of blood, phlegm, black bile and yellow bile; replaced by cellular pathology, physiology and controlled clinical trials.",
+      "source": "Hippocratic corpus; Galen (2nd c. CE)",
+      "terms": [
+        "humour",
+        "diagnosis",
+        "clinical trial",
+        "physiology"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "vitalism",
+      "label": "Vitalism",
+      "aliases": [
+        "vital force",
+        "elan vital"
+      ],
+      "era": "modern",
+      "tradition": "european",
+      "domain": "biology",
+      "status": "rejected",
+      "thinker": "various (e.g. J. B. van Helmont, H. Driesch)",
+      "year": 1800,
+      "statement": "The claim that living processes require a non-physical vital principle; eroded by Wöhler's urea synthesis, biochemistry and molecular biology.",
+      "source": "Wöhler (1828); Driesch (1890s)",
+      "terms": [
+        "biochemistry",
+        "urea",
+        "molecular biology",
+        "synthesis"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "lamarckism",
+      "label": "Lamarckian inheritance of acquired characters",
+      "aliases": [
+        "lamarckism"
+      ],
+      "era": "modern",
+      "tradition": "european",
+      "domain": "biology",
+      "status": "superseded",
+      "thinker": "Jean-Baptiste Lamarck",
+      "year": 1809,
+      "statement": "Use/disuse driven inheritance of acquired traits; superseded by Mendelian genetics and the modern synthesis, with partial modern echoes in epigenetic inheritance.",
+      "source": "Lamarck, Philosophie Zoologique (1809)",
+      "terms": [
+        "inheritance",
+        "evolution",
+        "epigenetics",
+        "adaptation"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "steady_state",
+      "label": "Steady-state cosmology",
+      "aliases": [
+        "continuous creation"
+      ],
+      "era": "contemporary",
+      "tradition": "european",
+      "domain": "astronomy",
+      "status": "rejected",
+      "thinker": "Hermann Bondi / Thomas Gold / Fred Hoyle",
+      "year": 1948,
+      "statement": "An eternal universe with continuous matter creation; ruled out by the cosmic microwave background and source-count evolution.",
+      "source": "Bondi & Gold (1948); Hoyle (1948); CMB discovery (1965)",
+      "terms": [
+        "cosmology",
+        "cmb",
+        "big bang",
+        "falsification"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "n_rays",
+      "label": "N-rays",
+      "aliases": [
+        "blondlot"
+      ],
+      "era": "modern",
+      "tradition": "european",
+      "domain": "physics",
+      "status": "rejected",
+      "thinker": "Prosper-René Blondlot",
+      "year": 1903,
+      "statement": "A claimed new radiation detected only by its originators; Robert Wood's blinded demonstration showed the observations were subjective - a canonical reproducibility failure.",
+      "source": "Blondlot (1903); Wood, Nature (1904)",
+      "terms": [
+        "reproducibility",
+        "blinding",
+        "experimenter bias",
+        "detection"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "cold_fusion",
+      "label": "Cold fusion (1989)",
+      "aliases": [
+        "fleischmann-pons"
+      ],
+      "era": "contemporary",
+      "tradition": "european",
+      "domain": "chemistry",
+      "status": "rejected",
+      "thinker": "Martin Fleischmann / Stanley Pons",
+      "year": 1989,
+      "statement": "Claimed excess heat and nuclear products from electrolysis of heavy water at room temperature; not reproducibly confirmed at the claimed levels.",
+      "source": "Fleischmann & Pons (1989); US DOE reviews (1989, 2004)",
+      "terms": [
+        "electrochemistry",
+        "calorimetry",
+        "replication",
+        "excess heat"
+      ],
+      "verification": "literature",
+      "notes": "Included as a calibration case for evidence standards, not as a live research claim."
+    },
+    {
+      "id": "martian_canals",
+      "label": "Martian canals",
+      "aliases": [
+        "schiaparelli canali"
+      ],
+      "era": "modern",
+      "tradition": "european",
+      "domain": "astronomy",
+      "status": "rejected",
+      "thinker": "Giovanni Schiaparelli / Percival Lowell",
+      "year": 1877,
+      "statement": "Linear features interpreted as artificial waterways; an observational illusion resolved by better imaging and spacecraft photography.",
+      "source": "Schiaparelli (1877); Lowell (1890s); Mariner 9 (1971)",
+      "terms": [
+        "observation",
+        "instrument",
+        "illusion",
+        "planetary science"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "epicycles_fourier",
+      "label": "Epicycles reinterpreted as Fourier series",
+      "aliases": [
+        "deferent-epicycle as harmonic decomposition"
+      ],
+      "era": "contemporary",
+      "tradition": "european",
+      "domain": "astronomy",
+      "status": "accepted",
+      "thinker": "modern historiography (Neugebauer, Gingerich and others)",
+      "year": 1960,
+      "statement": "Any smooth periodic planetary motion can be approximated by superposed circular motions, i.e. a Fourier series; Ptolemy's device was a reasonable harmonic representation, not merely an error.",
+      "source": "Historical/astronomy literature on Fourier analysis of epicyclic models",
+      "terms": [
+        "fourier",
+        "epicycle",
+        "harmonic analysis",
+        "approximation",
+        "periodic motion"
+      ],
+      "verification": "symbolic",
+      "notes": "A rejected framework whose mathematical core transfers into a modern formalism."
+    },
+    {
+      "id": "lavoisier_oxidation",
+      "label": "Lavoisier's oxygen theory and mass conservation",
+      "aliases": [
+        "traite elementaire de chimie"
+      ],
+      "era": "early_modern",
+      "tradition": "european",
+      "domain": "chemistry",
+      "status": "accepted",
+      "thinker": "Antoine Lavoisier",
+      "year": 1789,
+      "statement": "Combustion and respiration as oxidation, with careful quantitative mass balance; established stoichiometry and modern chemical nomenclature.",
+      "source": "Lavoisier, Traité élémentaire de chimie (1789)",
+      "terms": [
+        "oxidation",
+        "stoichiometry",
+        "mass conservation",
+        "redox",
+        "reaction"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "dalton_atom",
+      "label": "Dalton's atomic theory",
+      "aliases": [
+        "atomic weights"
+      ],
+      "era": "modern",
+      "tradition": "european",
+      "domain": "chemistry",
+      "status": "accepted",
+      "thinker": "John Dalton",
+      "year": 1808,
+      "statement": "Elements consist of atoms with characteristic weights combining in small whole-number ratios - an experimentally grounded atomic theory.",
+      "source": "Dalton, A New System of Chemical Philosophy (1808)",
+      "terms": [
+        "atom",
+        "stoichiometry",
+        "molecular weight",
+        "matter"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "mendeleev_periodic",
+      "label": "Mendeleev's periodic table",
+      "aliases": [
+        "periodic law"
+      ],
+      "era": "modern",
+      "tradition": "european",
+      "domain": "chemistry",
+      "status": "accepted",
+      "thinker": "Dmitri Mendeleev",
+      "year": 1869,
+      "statement": "Periodic ordering of elements by atomic weight and valence with predicted gaps later filled by discovered elements.",
+      "source": "Mendeleev, Principles of Chemistry (1869)",
+      "terms": [
+        "periodic table",
+        "element",
+        "prediction",
+        "valence"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "maxwell_equations",
+      "label": "Maxwell's equations",
+      "aliases": [
+        "electromagnetism"
+      ],
+      "era": "modern",
+      "tradition": "european",
+      "domain": "physics",
+      "status": "accepted",
+      "thinker": "James Clerk Maxwell",
+      "year": 1865,
+      "statement": "Unified electric and magnetic fields and predicted electromagnetic waves travelling at the speed of light.",
+      "source": "Maxwell, A Dynamical Theory of the Electromagnetic Field (1865)",
+      "terms": [
+        "field",
+        "wave",
+        "electromagnetism",
+        "light",
+        "speed of light"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "boltzmann_entropy",
+      "label": "Boltzmann's statistical entropy",
+      "aliases": [
+        "statistical mechanics"
+      ],
+      "era": "modern",
+      "tradition": "european",
+      "domain": "physics",
+      "status": "accepted",
+      "thinker": "Ludwig Boltzmann",
+      "year": 1877,
+      "statement": "S = k log W connected macroscopic thermodynamics to microscopic state counting, explaining the arrow of time statistically.",
+      "source": "Boltzmann (1877); Gibbs (1902)",
+      "terms": [
+        "entropy",
+        "statistical mechanics",
+        "microstate",
+        "probability",
+        "second law"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "einstein_relativity",
+      "label": "Special relativity",
+      "aliases": [
+        "lorentz invariance"
+      ],
+      "era": "contemporary",
+      "tradition": "european",
+      "domain": "physics",
+      "status": "accepted",
+      "thinker": "Albert Einstein",
+      "year": 1905,
+      "statement": "Lorentz invariance and the constancy of light speed replace the aether's preferred frame; mass-energy equivalence follows.",
+      "source": "Einstein, Zur Elektrodynamik bewegter Körper (1905)",
+      "terms": [
+        "lorentz",
+        "relativity",
+        "aether",
+        "invariance",
+        "spacetime"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "quantum_mechanics",
+      "label": "Quantum mechanics and state vectors",
+      "aliases": [
+        "schrodinger equation",
+        "qubit"
+      ],
+      "era": "contemporary",
+      "tradition": "european",
+      "domain": "physics",
+      "status": "accepted",
+      "thinker": "Schrödinger / Heisenberg / Born / Dirac",
+      "year": 1926,
+      "statement": "States are vectors in a complex Hilbert space; unitary evolution and measurement probabilities replace definite classical trajectories.",
+      "source": "Schrödinger (1926); Born rule (1926); Dirac (1930)",
+      "terms": [
+        "hilbert space",
+        "qubit",
+        "unitary",
+        "measurement",
+        "superposition",
+        "quantum computing"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "germ_theory",
+      "label": "Germ theory and controlled experiment",
+      "aliases": [
+        "pasteur / koch"
+      ],
+      "era": "modern",
+      "tradition": "european",
+      "domain": "biology",
+      "status": "accepted",
+      "thinker": "Louis Pasteur / Robert Koch",
+      "year": 1860,
+      "statement": "Microorganisms cause specific diseases; Koch's postulates and controlled sterilisation experiments established causal methodology.",
+      "source": "Pasteur (1850s-60s); Koch (1876-1884)",
+      "terms": [
+        "germ theory",
+        "causality",
+        "experiment",
+        "sterilisation",
+        "microbe"
+      ],
+      "verification": "literature",
+      "notes": ""
+    },
+    {
+      "id": "dna_structure",
+      "label": "DNA double helix and the genetic code",
+      "aliases": [
+        "watson-crick",
+        "central dogma"
+      ],
+      "era": "contemporary",
+      "tradition": "european",
+      "domain": "biology",
+      "status": "accepted",
+      "thinker": "Watson / Crick / Franklin / Wilkins and many others",
+      "year": 1953,
+      "statement": "A complementary double-stranded molecule encodes heritable information; replication, transcription and translation explain inheritance molecularly.",
+      "source": "Watson & Crick, Nature (1953); Franklin & Gosling (1953); Nirenberg/Matthaei (1961)",
+      "terms": [
+        "dna",
+        "replication",
+        "genetic code",
+        "information",
+        "complementarity"
+      ],
+      "verification": "literature",
+      "notes": ""
+    }
+  ],
+  "links": [
+    {
+      "source": "sulba_baudhayana",
+      "target": "euclid_elements",
+      "relation": "independent_discovery",
+      "rationale": "Same right-triangle relation stated in ritual geometry and proved axiomatically.",
+      "confidence": 0.95
+    },
+    {
+      "source": "sulba_baudhayana",
+      "target": "plimpton322",
+      "relation": "analogy",
+      "rationale": "Both encode Pythagorean relations before the Greek tradition.",
+      "confidence": 0.8
+    },
+    {
+      "source": "sulba_sqrt2",
+      "target": "zeno_paradoxes",
+      "relation": "analogy",
+      "rationale": "Irrational magnitudes and infinite divisibility are two ancient encounters with the continuum.",
+      "confidence": 0.6
+    },
+    {
+      "source": "sulba_sqrt2",
+      "target": "robinson_nonstandard",
+      "relation": "formalizes",
+      "rationale": "Ancient rational approximation of an irrational magnitude becomes rigorous via ordered fields.",
+      "confidence": 0.7
+    },
+    {
+      "source": "pingala_meru",
+      "target": "halayudha",
+      "relation": "formalizes",
+      "rationale": "Halayudha's commentary makes the recurrence of Pingala's metre triangle explicit.",
+      "confidence": 0.9
+    },
+    {
+      "source": "pingala_meru",
+      "target": "yang_hui_triangle",
+      "relation": "independent_discovery",
+      "rationale": "The binomial triangle appears in Indian and Chinese combinatorics independently.",
+      "confidence": 0.85
+    },
+    {
+      "source": "pingala_meru",
+      "target": "pascal_triangle",
+      "relation": "generalizes",
+      "rationale": "Pascal systematises the same array with probabilistic applications.",
+      "confidence": 0.9
+    },
+    {
+      "source": "halayudha",
+      "target": "al_samawal",
+      "relation": "independent_discovery",
+      "rationale": "Both tabulate binomial coefficients with inductive construction.",
+      "confidence": 0.8
+    },
+    {
+      "source": "mahavira_ganitasara",
+      "target": "yang_hui_triangle",
+      "relation": "analogy",
+      "rationale": "Jaina combinatorics and Chinese binomial arrays address related enumerations.",
+      "confidence": 0.65
+    },
+    {
+      "source": "narayana_pandita",
+      "target": "pascal_triangle",
+      "relation": "generalizes",
+      "rationale": "Narayana's recurrences generalise binomial-style combinatorial sequences.",
+      "confidence": 0.7
+    },
+    {
+      "source": "panini_grammar",
+      "target": "boolean_algebra",
+      "relation": "analogy",
+      "rationale": "Explicit rule systems over finite symbol inventories recur in grammar and logic.",
+      "confidence": 0.6
+    },
+    {
+      "source": "panini_grammar",
+      "target": "turing_machine",
+      "relation": "formalizes",
+      "rationale": "Rewrite-based formal grammar becomes a mathematical model of computation.",
+      "confidence": 0.75
+    },
+    {
+      "source": "panini_grammar",
+      "target": "godel_incompleteness",
+      "relation": "analogy",
+      "rationale": "Meta-rules about a rule system anticipate the study of formal systems (analogy only).",
+      "confidence": 0.4
+    },
+    {
+      "source": "nyaya_logic",
+      "target": "aristotle_syllogism",
+      "relation": "independent_discovery",
+      "rationale": "Two independent ancient inference schemas with explicit fallacies.",
+      "confidence": 0.85
+    },
+    {
+      "source": "aristotle_syllogism",
+      "target": "boolean_algebra",
+      "relation": "formalizes",
+      "rationale": "Boole algebraises valid inference patterns.",
+      "confidence": 0.85
+    },
+    {
+      "source": "boolean_algebra",
+      "target": "post_ternary",
+      "relation": "generalizes",
+      "rationale": "Post, Kleene and Łukasiewicz extend two-valued truth tables to three or more values.",
+      "confidence": 0.95
+    },
+    {
+      "source": "post_ternary",
+      "target": "balanced_ternary",
+      "relation": "analogy",
+      "rationale": "Three-valued logic and balanced trits both depart from the binary assumption.",
+      "confidence": 0.7
+    },
+    {
+      "source": "boolean_algebra",
+      "target": "shannon_info",
+      "relation": "formalizes",
+      "rationale": "Shannon builds information theory and switching circuits on Boolean algebra.",
+      "confidence": 0.9
+    },
+    {
+      "source": "kanada_vaisheshika",
+      "target": "democritus_atomism",
+      "relation": "independent_discovery",
+      "rationale": "Independent ancient atomist ontologies with different category theories.",
+      "confidence": 0.8
+    },
+    {
+      "source": "kanada_vaisheshika",
+      "target": "dalton_atom",
+      "relation": "reinterprets",
+      "rationale": "Philosophical atoms become measurable combining weights.",
+      "confidence": 0.6
+    },
+    {
+      "source": "democritus_atomism",
+      "target": "dalton_atom",
+      "relation": "reinterprets",
+      "rationale": "Speculative atomism becomes quantitative chemistry.",
+      "confidence": 0.7
+    },
+    {
+      "source": "dalton_atom",
+      "target": "mendeleev_periodic",
+      "relation": "generalizes",
+      "rationale": "Atomic weights organise into a periodic system with predictive gaps.",
+      "confidence": 0.85
+    },
+    {
+      "source": "dalton_atom",
+      "target": "quantum_mechanics",
+      "relation": "supersedes",
+      "rationale": "The indivisible atom is replaced by quantum states and subatomic structure.",
+      "confidence": 0.75
+    },
+    {
+      "source": "kanada_vaisheshika",
+      "target": "category_theory",
+      "relation": "analogy",
+      "rationale": "Ontological categories vs. categorical structure: a conceptual analogy, not a derivation.",
+      "confidence": 0.35
+    },
+    {
+      "source": "brahmagupta_zero",
+      "target": "al_khwarizmi",
+      "relation": "generalizes",
+      "rationale": "Zero and negative arithmetic flows into systematic algebra.",
+      "confidence": 0.8
+    },
+    {
+      "source": "brahmagupta_zero",
+      "target": "lagrange_identity",
+      "relation": "analogy",
+      "rationale": "Additive identity and inner-product algebra both rest on ring/field structure.",
+      "confidence": 0.4
+    },
+    {
+      "source": "brahmagupta_identity",
+      "target": "fibonacci_identity",
+      "relation": "independent_discovery",
+      "rationale": "The same two-square composition identity is stated in India and later Europe.",
+      "confidence": 0.9
+    },
+    {
+      "source": "brahmagupta_identity",
+      "target": "euler_four_square",
+      "relation": "generalizes",
+      "rationale": "Complex norm composition doubles to the quaternion norm.",
+      "confidence": 0.95
+    },
+    {
+      "source": "euler_four_square",
+      "target": "degen_eight_square",
+      "relation": "generalizes",
+      "rationale": "Quaternion norm composition doubles again to the octonion norm (Degen, 1818).",
+      "confidence": 0.95
+    },
+    {
+      "source": "degen_eight_square",
+      "target": "hurwitz_theorem",
+      "relation": "formalizes",
+      "rationale": "Hurwitz proves dimension 8 is the last possibility for such an identity.",
+      "confidence": 0.95
+    },
+    {
+      "source": "euler_four_square",
+      "target": "lagrange_identity",
+      "relation": "generalizes",
+      "rationale": "Lagrange's identity expresses the norm defect for arbitrary dimension.",
+      "confidence": 0.8
+    },
+    {
+      "source": "sophie_germain_identity",
+      "target": "abel_galois",
+      "relation": "analogy",
+      "rationale": "Factorisation of quartics vs. group-theoretic solvability of polynomial equations.",
+      "confidence": 0.5
+    },
+    {
+      "source": "bhaskara_chakravala",
+      "target": "diophantus",
+      "relation": "generalizes",
+      "rationale": "Indeterminate equations go from ad hoc problems to a general cyclic algorithm.",
+      "confidence": 0.85
+    },
+    {
+      "source": "bhaskara_chakravala",
+      "target": "qin_jiushao_crt",
+      "relation": "analogy",
+      "rationale": "Independent traditions of algorithmic number theory (Pell vs. CRT).",
+      "confidence": 0.6
+    },
+    {
+      "source": "qin_jiushao_crt",
+      "target": "turing_machine",
+      "relation": "analogy",
+      "rationale": "Explicit general algorithms long before a formal definition of algorithm.",
+      "confidence": 0.5
+    },
+    {
+      "source": "aryabhata",
+      "target": "surya_siddhanta",
+      "relation": "generalizes",
+      "rationale": "Siddhantic astronomy systematises sine tables and planetary models.",
+      "confidence": 0.8
+    },
+    {
+      "source": "aryabhata",
+      "target": "hipparchus_trig",
+      "relation": "independent_discovery",
+      "rationale": "Chord tables and sine tables are related trigonometric technologies.",
+      "confidence": 0.7
+    },
+    {
+      "source": "surya_siddhanta",
+      "target": "ptolemy_epicycles",
+      "relation": "analogy",
+      "rationale": "Epicycle-based kinematic prediction appears in several astronomical traditions.",
+      "confidence": 0.7
+    },
+    {
+      "source": "ptolemy_epicycles",
+      "target": "epicycles_fourier",
+      "relation": "reinterprets",
+      "rationale": "Epicyclic superposition is a Fourier decomposition of periodic motion.",
+      "confidence": 0.9
+    },
+    {
+      "source": "epicycles_fourier",
+      "target": "madhava_series",
+      "relation": "analogy",
+      "rationale": "Series expansions and harmonic decompositions both express complex motion by sums.",
+      "confidence": 0.6
+    },
+    {
+      "source": "tusi_couple",
+      "target": "copernicus",
+      "relation": "reinterprets",
+      "rationale": "The Tusi couple's linear-motion device reappears in Copernican models.",
+      "confidence": 0.75
+    },
+    {
+      "source": "tusi_couple",
+      "target": "epicycles_fourier",
+      "relation": "analogy",
+      "rationale": "A circle pair generating linear oscillation is a two-term harmonic synthesis.",
+      "confidence": 0.7
+    },
+    {
+      "source": "copernicus",
+      "target": "nilakantha_planetary",
+      "relation": "independent_discovery",
+      "rationale": "Independent quasi-heliocentric arrangements for the inner planets.",
+      "confidence": 0.7
+    },
+    {
+      "source": "copernicus",
+      "target": "galileo",
+      "relation": "generalizes",
+      "rationale": "Telescopic and kinematic evidence turns a computational model into physics.",
+      "confidence": 0.8
+    },
+    {
+      "source": "kepler_mysterium",
+      "target": "noether",
+      "relation": "analogy",
+      "rationale": "A wrong symmetry model vs. the correct symmetry-conservation correspondence.",
+      "confidence": 0.35
+    },
+    {
+      "source": "madhava_series",
+      "target": "jyeshtadeva_yuktibhasa",
+      "relation": "formalizes",
+      "rationale": "Yuktibhasa supplies derivations for the Kerala series.",
+      "confidence": 0.9
+    },
+    {
+      "source": "madhava_series",
+      "target": "newton_fluxions",
+      "relation": "independent_discovery",
+      "rationale": "Power-series expansions precede European calculus by about two centuries.",
+      "confidence": 0.85
+    },
+    {
+      "source": "madhava_series",
+      "target": "leibniz_calculus",
+      "relation": "generalizes",
+      "rationale": "The arctangent series is a special case of systematic differential calculus.",
+      "confidence": 0.85
+    },
+    {
+      "source": "madhava_series",
+      "target": "robinson_nonstandard",
+      "relation": "formalizes",
+      "rationale": "Infinitesimal reasoning about sums later gets a rigorous foundation.",
+      "confidence": 0.6
+    },
+    {
+      "source": "bhaskara_calculus",
+      "target": "newton_fluxions",
+      "relation": "reinterprets",
+      "rationale": "Instantaneous velocity becomes a derivative in a general calculus.",
+      "confidence": 0.7
+    },
+    {
+      "source": "oresme_graph",
+      "target": "descartes_coordinates",
+      "relation": "generalizes",
+      "rationale": "Graphical latitudes of forms become coordinate geometry.",
+      "confidence": 0.8
+    },
+    {
+      "source": "oresme_graph",
+      "target": "leibniz_calculus",
+      "relation": "generalizes",
+      "rationale": "Area under an intensity graph becomes the integral.",
+      "confidence": 0.75
+    },
+    {
+      "source": "liu_hui_pi",
+      "target": "archimedes_exhaustion",
+      "relation": "independent_discovery",
+      "rationale": "Independent exhaustion-style bounding of pi by inscribed polygons.",
+      "confidence": 0.9
+    },
+    {
+      "source": "liu_hui_pi",
+      "target": "zu_chongzhi",
+      "relation": "generalizes",
+      "rationale": "Polygon doubling yields a high-precision rational bound.",
+      "confidence": 0.85
+    },
+    {
+      "source": "liu_hui_pi",
+      "target": "al_kashi",
+      "relation": "generalizes",
+      "rationale": "The same polygon-doubling idea reaches 16 decimals with decimal fractions.",
+      "confidence": 0.8
+    },
+    {
+      "source": "rhind_papyrus",
+      "target": "archimedes_exhaustion",
+      "relation": "generalizes",
+      "rationale": "Empirical circle area rules become bounded proofs.",
+      "confidence": 0.7
+    },
+    {
+      "source": "archimedes_exhaustion",
+      "target": "robinson_nonstandard",
+      "relation": "formalizes",
+      "rationale": "Exhaustion and infinitesimals are reconciled by nonstandard analysis.",
+      "confidence": 0.7
+    },
+    {
+      "source": "zeno_paradoxes",
+      "target": "cantor_sets",
+      "relation": "formalizes",
+      "rationale": "Infinite divisibility and convergence become rigorous set theory/analysis.",
+      "confidence": 0.7
+    },
+    {
+      "source": "zeno_paradoxes",
+      "target": "madhava_series",
+      "relation": "formalizes",
+      "rationale": "Convergent series resolve summing infinitely many parts.",
+      "confidence": 0.7
+    },
+    {
+      "source": "nine_chapters",
+      "target": "lagrange_identity",
+      "relation": "analogy",
+      "rationale": "Elimination on arrays of coefficients and determinant identities are linear-algebraic.",
+      "confidence": 0.6
+    },
+    {
+      "source": "nine_chapters",
+      "target": "category_theory",
+      "relation": "analogy",
+      "rationale": "Structural abstractions of linear maps (modern reinterpretation, not historical).",
+      "confidence": 0.3
+    },
+    {
+      "source": "al_khwarizmi",
+      "target": "turing_machine",
+      "relation": "formalizes",
+      "rationale": "'Algorithm' gets a mathematical definition as effective computability.",
+      "confidence": 0.8
+    },
+    {
+      "source": "al_khwarizmi",
+      "target": "post_ternary",
+      "relation": "analogy",
+      "rationale": "Algebra over two truth values vs. algebra over three (both finite algebras).",
+      "confidence": 0.35
+    },
+    {
+      "source": "al_khwarizmi",
+      "target": "cook_levin",
+      "relation": "generalizes",
+      "rationale": "Algorithmic problems become objects with provable resource bounds.",
+      "confidence": 0.6
+    },
+    {
+      "source": "ibn_haytham",
+      "target": "galileo",
+      "relation": "generalizes",
+      "rationale": "Controlled experimentation becomes the standard of physical evidence.",
+      "confidence": 0.75
+    },
+    {
+      "source": "ibn_haytham",
+      "target": "maxwell_equations",
+      "relation": "generalizes",
+      "rationale": "Geometrical optics becomes a field theory of light.",
+      "confidence": 0.6
+    },
+    {
+      "source": "al_biruni",
+      "target": "lavoisier_oxidation",
+      "relation": "analogy",
+      "rationale": "Quantitative measurement and error awareness underpin both.",
+      "confidence": 0.55
+    },
+    {
+      "source": "phlogiston",
+      "target": "lavoisier_oxidation",
+      "relation": "supersedes",
+      "rationale": "Oxygen chemistry and mass balance replace the phlogiston principle.",
+      "confidence": 0.95
+    },
+    {
+      "source": "phlogiston",
+      "target": "quantum_mechanics",
+      "relation": "reinterprets",
+      "rationale": "Oxidation is finally explained by electron transfer and quantum structure.",
+      "confidence": 0.6
+    },
+    {
+      "source": "caloric",
+      "target": "boltzmann_entropy",
+      "relation": "supersedes",
+      "rationale": "Heat as a fluid gives way to statistical microstates; entropy retains a formal role.",
+      "confidence": 0.9
+    },
+    {
+      "source": "caloric",
+      "target": "cold_fusion",
+      "relation": "analogy",
+      "rationale": "Both hinge on disputed calorimetry; useful evidence-standard case studies.",
+      "confidence": 0.55
+    },
+    {
+      "source": "aether",
+      "target": "einstein_relativity",
+      "relation": "supersedes",
+      "rationale": "Lorentz invariance removes the preferred aether frame.",
+      "confidence": 0.95
+    },
+    {
+      "source": "aether",
+      "target": "maxwell_equations",
+      "relation": "reinterprets",
+      "rationale": "Fields become fundamental rather than excitations of a mechanical medium.",
+      "confidence": 0.8
+    },
+    {
+      "source": "aristotle_physics",
+      "target": "galileo",
+      "relation": "supersedes",
+      "rationale": "Controlled kinematics and inertia replace natural-place mechanics.",
+      "confidence": 0.9
+    },
+    {
+      "source": "aristotle_physics",
+      "target": "bradwardine",
+      "relation": "generalizes",
+      "rationale": "Medieval mathematicians formalised (and then corrected) Aristotelian ratio laws.",
+      "confidence": 0.6
+    },
+    {
+      "source": "spontaneous_generation",
+      "target": "germ_theory",
+      "relation": "supersedes",
+      "rationale": "Sterilisation experiments refute spontaneous generation and establish microbial causation.",
+      "confidence": 0.95
+    },
+    {
+      "source": "spontaneous_generation",
+      "target": "charaka_samhita",
+      "relation": "analogy",
+      "rationale": "Both are pre-experimental frameworks for disease/life (method comparison, not equivalence).",
+      "confidence": 0.3
+    },
+    {
+      "source": "humoral_medicine",
+      "target": "charaka_samhita",
+      "relation": "analogy",
+      "rationale": "Independent humoral/dosha frameworks with balance-based diagnosis.",
+      "confidence": 0.7
+    },
+    {
+      "source": "vitalism",
+      "target": "dna_structure",
+      "relation": "supersedes",
+      "rationale": "Molecular information carriers replace a non-physical vital principle.",
+      "confidence": 0.8
+    },
+    {
+      "source": "lamarckism",
+      "target": "dna_structure",
+      "relation": "reinterprets",
+      "rationale": "Inheritance becomes molecular; epigenetic marks motivate a limited modern re-reading.",
+      "confidence": 0.65
+    },
+    {
+      "source": "steady_state",
+      "target": "maxwell_equations",
+      "relation": "analogy",
+      "rationale": "Both are field/cosmological models constrained by decisive observations.",
+      "confidence": 0.3
+    },
+    {
+      "source": "n_rays",
+      "target": "cold_fusion",
+      "relation": "analogy",
+      "rationale": "Repeated irreproducibility signals; case studies for blinded verification.",
+      "confidence": 0.8
+    },
+    {
+      "source": "martian_canals",
+      "target": "n_rays",
+      "relation": "analogy",
+      "rationale": "Observer/instrument-driven artefacts; both resolved by better controls.",
+      "confidence": 0.7
+    },
+    {
+      "source": "cook_levin",
+      "target": "p_vs_np",
+      "relation": "formalizes",
+      "rationale": "NP-completeness of SAT makes P vs NP a single decisive question.",
+      "confidence": 0.95
+    },
+    {
+      "source": "karp_reductions",
+      "target": "p_vs_np",
+      "relation": "generalizes",
+      "rationale": "Thousands of problems stand or fall together with P vs NP.",
+      "confidence": 0.9
+    },
+    {
+      "source": "p_vs_np",
+      "target": "eth",
+      "relation": "generalizes",
+      "rationale": "ETH is a stronger quantitative conjecture implying P != NP.",
+      "confidence": 0.9
+    },
+    {
+      "source": "eth",
+      "target": "seth",
+      "relation": "generalizes",
+      "rationale": "SETH strengthens the k-SAT exponent limit used in fine-grained lower bounds.",
+      "confidence": 0.9
+    },
+    {
+      "source": "eth",
+      "target": "shor_grover",
+      "relation": "analogy",
+      "rationale": "Quantum algorithms change exponents but do not refute ETH's classical lower bounds.",
+      "confidence": 0.7
+    },
+    {
+      "source": "p_vs_np",
+      "target": "godel_incompleteness",
+      "relation": "analogy",
+      "rationale": "Both are limitative results about formal systems/feasible computation (conceptual).",
+      "confidence": 0.35
+    },
+    {
+      "source": "p_vs_np",
+      "target": "tropical_geometry",
+      "relation": "analogy",
+      "rationale": "Changing the base algebra (min-plus) is a paradigm-shifting technique a discovery engine may propose.",
+      "confidence": 0.4
+    },
+    {
+      "source": "degen_eight_square",
+      "target": "p_vs_np",
+      "relation": "analogy",
+      "rationale": "Composition identities are a testbed for candidate techniques, not evidence about separations.",
+      "confidence": 0.25
+    },
+    {
+      "source": "category_theory",
+      "target": "tropical_geometry",
+      "relation": "generalizes",
+      "rationale": "Both operate by changing the ambient algebra/universal structure.",
+      "confidence": 0.6
+    },
+    {
+      "source": "tropical_geometry",
+      "target": "post_ternary",
+      "relation": "analogy",
+      "rationale": "Beyond-binary algebras (min-plus, three-valued) are candidate alien-math paradigms.",
+      "confidence": 0.55
+    },
+    {
+      "source": "balanced_ternary",
+      "target": "shannon_info",
+      "relation": "generalizes",
+      "rationale": "Bits and trits are both discrete information units; radix economy differs.",
+      "confidence": 0.6
+    },
+    {
+      "source": "quantum_mechanics",
+      "target": "shor_grover",
+      "relation": "generalizes",
+      "rationale": "State-vector computation gives provable query/factoring speedups.",
+      "confidence": 0.9
+    },
+    {
+      "source": "quantum_mechanics",
+      "target": "dalton_atom",
+      "relation": "supersedes",
+      "rationale": "Quantum structure replaces the indivisible atom of classical chemistry.",
+      "confidence": 0.8
+    },
+    {
+      "source": "ramanujan",
+      "target": "category_theory",
+      "relation": "analogy",
+      "rationale": "Identities later understood structurally via modular forms and categorical frameworks.",
+      "confidence": 0.4
+    },
+    {
+      "source": "riemann_geometry",
+      "target": "einstein_relativity",
+      "relation": "generalizes",
+      "rationale": "Riemannian geometry is the language of general relativity.",
+      "confidence": 0.9
+    },
+    {
+      "source": "hilbert_program",
+      "target": "godel_incompleteness",
+      "relation": "supersedes",
+      "rationale": "Incompleteness refutes the strongest form of Hilbert's programme.",
+      "confidence": 0.95
+    },
+    {
+      "source": "hilbert_program",
+      "target": "category_theory",
+      "relation": "generalizes",
+      "rationale": "Structural/axiomatic mathematics continues in a different key.",
+      "confidence": 0.6
+    },
+    {
+      "source": "noether",
+      "target": "maxwell_equations",
+      "relation": "generalizes",
+      "rationale": "Conservation laws from symmetry unify field theories.",
+      "confidence": 0.8
+    },
+    {
+      "source": "dna_structure",
+      "target": "shannon_info",
+      "relation": "analogy",
+      "rationale": "Both treat heredity/communication as coded information with error/capacity questions.",
+      "confidence": 0.6
+    }
+  ]
+}

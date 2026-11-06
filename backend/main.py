@@ -1322,6 +1322,71 @@ app.include_router(rea_router.router)
 app.include_router(workspace_router.router)
 
 
+# ── Top-level error handling (all workflows) ────────────────────────────────
+# One recovery path for uncaught exceptions: redact, classify, quality-grade,
+# run a bounded defensive audit, and (only when a DI container is attached)
+# invoke the policy-gated SelfHealUseCase. No patch is applied automatically.
+
+from nexus.application.tools.error_recovery import TopLevelErrorHandler  # noqa: E402
+
+
+async def _error_audit_hook(payload: dict) -> dict:
+    from nexus.application.tools.deep_audit import DeepAuditUseCase
+    from nexus.infrastructure.adapters.security.defensive_monitor import DefensiveSecurityMonitor
+
+    target = str(payload.get("context", {}).get("module") or "backend/main.py")
+    use_case = DeepAuditUseCase(security_monitor=DefensiveSecurityMonitor())
+    report = await use_case.run(target, max_files=6)
+    return {
+        "target": target,
+        "verified": report.verified,
+        "blocking": len(report.blocking),
+        "checksum": report.checksum,
+    }
+
+
+async def _error_heal_hook(payload: dict) -> dict:
+    container = getattr(app.state, "container", None)
+    self_heal = getattr(container, "self_heal", None) if container is not None else None
+    if self_heal is None:
+        return {
+            "status": "deferred",
+            "reason": "DI container not configured",
+            "review_required": True,
+            "hint": "python scripts/heal_loop.py --dry-run --deep-audit",
+        }
+    result = await self_heal.run()
+    return {
+        "status": "completed",
+        "regenerated": list(result.regenerated),
+        "healthy": len(result.healthy),
+        "blocked": list(result.blocked),
+        "review_required": False,
+    }
+
+
+_TOP_LEVEL_HANDLER = TopLevelErrorHandler(
+    heal_hook=_error_heal_hook,
+    audit_hook=_error_audit_hook,
+)
+
+
+@app.exception_handler(Exception)
+async def nexus_top_level_error_handler(request: Request, exc: Exception):
+    report = await _TOP_LEVEL_HANDLER.handle(
+        exc,
+        {
+            "path": request.url.path,
+            "method": request.method,
+            "module": "backend/main.py",
+        },
+    )
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal workflow error", "recovery": report.to_dict()},
+    )
+
+
 # ── static file fallback (serve frontend/) ───────────────────────────────────
 
 

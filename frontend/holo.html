@@ -2029,5 +2029,96 @@ setInterval(async () => {
 }, LLM_POLL);
 
 </script>
+
+<!-- Virtual robot training: offline preview + phase-gated backend rollout -->
+<style>
+  #robot-training-panel{position:fixed;right:18px;bottom:18px;width:330px;z-index:60;
+    background:rgba(8,14,18,.92);border:1px solid #2b4a4a;border-radius:10px;
+    color:#bfe8e0;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;
+    box-shadow:0 8px 32px rgba(0,0,0,.5);padding:10px;backdrop-filter:blur(6px)}
+  #robot-training-panel h4{margin:0 0 6px;font-size:12px;letter-spacing:.12em;color:#7ef0c8}
+  #robot-training-panel .rt-row{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+  #robot-training-panel select,#robot-training-panel button{background:#101d22;color:#bfe8e0;
+    border:1px solid #2b4a4a;border-radius:5px;padding:4px 6px;font:inherit}
+  #robot-training-panel button{cursor:pointer;color:#7ef0c8}
+  #robot-training-panel pre{max-height:220px;overflow:auto;white-space:pre-wrap;margin:0;
+    color:#9fc7c0;font-size:11px}
+  #robot-training-panel .rt-close{float:right;cursor:pointer;color:#7ef0c8}
+</style>
+<div id="robot-training-panel">
+  <span class="rt-close" id="rt-close" title="Collapse">▾</span>
+  <h4>VIRTUAL ROBOT TRAINING</h4>
+  <div class="rt-row">
+    <select id="rt-scenario" style="flex:1"></select>
+    <button id="rt-run">RUN</button>
+  </div>
+  <pre id="rt-out">Offline preview + phase-gated rollout. No physical robot is controlled.</pre>
+</div>
+<script type="module">
+(async () => {
+  const out = document.getElementById('rt-out');
+  const select = document.getElementById('rt-scenario');
+  const button = document.getElementById('rt-run');
+  const close = document.getElementById('rt-close');
+  let collapsed = false;
+  close.onclick = () => {
+    collapsed = !collapsed;
+    out.style.display = collapsed ? 'none' : 'block';
+    select.parentElement.style.display = collapsed ? 'none' : 'flex';
+    close.textContent = collapsed ? '▸' : '▾';
+  };
+
+  let scenarios = [];
+  try {
+    const res = await fetch('/api/holo/robotics/scenarios');
+    const data = await res.json();
+    scenarios = data.scenarios || [];
+  } catch (_) { /* offline static-file preview */ }
+
+  let mod = null;
+  try {
+    mod = await import('./workspace/robot.js');
+    if (!scenarios.length) scenarios = mod.ROBOT_TRAINING_SCENARIOS;
+  } catch (err) {
+    out.textContent = 'Robot module unavailable: ' + err.message;
+    return;
+  }
+  for (const scenario of scenarios) {
+    const opt = document.createElement('option');
+    opt.value = scenario.id; opt.textContent = scenario.name || scenario.id;
+    select.appendChild(opt);
+  }
+  button.onclick = async () => {
+    const scenario = scenarios.find(s => s.id === select.value) || scenarios[0];
+    if (!scenario) return;
+    const preview = mod.runVirtualTraining(scenario, { steps: 200 });
+    let backend = null;
+    try {
+      const res = await fetch('/api/holo/robotics/simulate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scenario_id: scenario.id, steps: 200 })
+      });
+      backend = await res.json();
+    } catch (_) { backend = { allowed: false, reason: 'backend unreachable' }; }
+    out.textContent = JSON.stringify({
+      preview: {
+        verified: preview.verified,
+        initial_distance: preview.initial_distance,
+        final_distance: preview.final_distance,
+        max_speed: preview.max_speed,
+        reward: preview.reward,
+        steps: preview.steps,
+        mode: preview.mode
+      },
+      rollout: backend.allowed
+        ? { phase: backend.phase, report: backend.report, note: backend.note }
+        : { phase: backend.phase || 'unknown', reason: backend.reason || 'gated', hint: backend.hint }
+    }, null, 2);
+    if (window.showToast) window.showToast(preview.verified
+      ? 'Virtual robot episode passed its invariant.'
+      : 'Virtual robot episode failed its invariant.');
+  };
+})();
+</script>
 </body>
 </html>

@@ -598,3 +598,23 @@ assert stats["numeric_stats"]["score"]["mean"] == 91.0
 os.unlink(path)""",
     ),
 ]
+
+
+# ── Beyond-binary / real-life science syllabus ─────────────────────────────
+# Imported here (rather than duplicated) so `nexus.training.cli import-seed`
+# and any existing SEED_EXAMPLES consumer can opt into the multi-domain seeds
+# without changing the legacy coding-only golden set.
+from nexus.application.training.internet_seed import (  # noqa: E402
+    BEYOND_BINARY_SEEDS,
+    INTERNET_SYLLABUS,
+    internet_seed_examples,
+    syllabus_by_domain,
+)
+
+__all__ = [
+    "SEED_EXAMPLES",
+    "BEYOND_BINARY_SEEDS",
+    "INTERNET_SYLLABUS",
+    "internet_seed_examples",
+    "syllabus_by_domain",
+]

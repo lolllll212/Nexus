@@ -35,6 +35,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from nexus.domain.entities.tool import Tool, ToolStatus
 from nexus.domain.value_objects.schema import JSONSchema
+from nexus.infrastructure.adapters.security.defensive_monitor import security_snapshot
 from nexus.infrastructure.adapters.security.ssrf import safe_http_fetch_detailed
 
 _AUTONOMY_POLICY: Any = None
@@ -10692,6 +10693,9 @@ async def _dependency_audit(params: dict[str, Any]) -> dict[str, Any]:
         "files_scanned": files_scanned,
         "parse_errors": bounded_errors,
         "truncated": len(py_files) >= 5000,
+        # Passive defensive/OSINT posture from infrastructure/adapters/security:
+        # no network calls, secret values are never read into the report.
+        "defensive_posture": security_snapshot(str(src_dir)),
     }
 
 

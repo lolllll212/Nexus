@@ -161,3 +161,68 @@ class AutonomyLoopUseCase:
         for goal in active:
             results.append(await self.run_goal(goal, tenant_id))
         return results
+
+
+# ── Discovery goal promotion ────────────────────────────────────────────────
+
+
+@dataclass
+class GoalProposal:
+    """Outcome of trying to turn a discovery idea into an autonomous goal."""
+
+    allowed: bool
+    reason: str
+    goal: Goal | None = None
+    idea_id: str = ""
+
+    def to_dict(self) -> dict:
+        return {
+            "allowed": self.allowed,
+            "reason": self.reason,
+            "idea_id": self.idea_id,
+            "goal_id": self.goal.id if self.goal else None,
+            "goal_status": self.goal.status.value if self.goal else None,
+        }
+
+
+class DiscoveryGoalFactory:
+    """Turn reviewed discovery ideas into bounded, approval-gated goals.
+
+    Two safeguards by design:
+
+    * ``PhaseGate`` refuses autonomous goal execution in the pre-board phase.
+    * Even after the gate opens, goals are created with
+      ``requires_approval=True``: a generated scientific idea must be reviewed
+      by a human before the autonomy loop spends budget on it.
+    """
+
+    def __init__(self, create_goal: CreateGoalUseCase, phase_gate=None) -> None:
+        self._create_goal = create_goal
+        self._phase_gate = phase_gate
+
+    async def propose(
+        self,
+        idea: dict,
+        tenant_id: str = "default",
+        owner_id: str = "discovery-swarm",
+        budget_units: int = 3,
+    ) -> GoalProposal:
+        idea_id = str(idea.get("id", ""))
+        if self._phase_gate is not None:
+            decision = self._phase_gate.allow("autonomous_goal_execution")
+            if not decision.allowed:
+                return GoalProposal(False, decision.reason, idea_id=idea_id)
+        statement = (
+            f"Investigate candidate {idea_id or 'unknown'}: {idea.get('title', 'unnamed idea')}. "
+            f"Falsify or support: {idea.get('falsifiable_prediction', 'no prediction attached')}. "
+            "Do not claim a theorem without a machine-checked proof."
+        )
+        goal = await self._create_goal.execute(
+            statement=statement,
+            tenant_id=tenant_id,
+            owner_id=owner_id,
+            budget_units=budget_units,
+            priority=GoalPriority.LOW,
+            requires_approval=True,
+        )
+        return GoalProposal(True, "goal proposed for human approval", goal=goal, idea_id=idea_id)

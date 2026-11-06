@@ -571,3 +571,90 @@ You are operating with full multimodal temporal perception provided by the NEXUS
 Use the keyframes, camera motions, timestamps, and audio cues above to perform video summarization,
 timestamped retrieval, video editing advice, or narrative breakdown.
 <<< END MULTIMODAL ENCODING >>>"""
+
+
+class BeyondBinaryPerception:
+    """Perception for non-binary signals: tri-state logic, IQ radio, lab traces.
+
+    The existing ``MultimodalPerceptionBridge`` transcodes pixels and video into
+    text for text-only models. This sibling does the same for the *scientific*
+    modalities the 110-repo curriculum adds: three-valued sensory states,
+    radio-frequency IQ frames, and chemistry/biology time-series traces. It is
+    deterministic, offline, and never claims to have fetched live internet data.
+    """
+
+    TRIT_STATES = (-1, 0, 1)
+    STATE_NAMES = {-1: "false/negative", 0: "unknown/neutral", 1: "true/positive"}
+
+    @classmethod
+    def analyze_trinary_signal(cls, values: List[int]) -> Dict[str, Any]:
+        """Transcode a ternary signal into a dense, text-model-friendly summary."""
+        clean = [int(v) for v in values if int(v) in cls.TRIT_STATES]
+        invalid = len(values) - len(clean)
+        counts = {str(state): clean.count(state) for state in cls.TRIT_STATES}
+        total = max(len(clean), 1)
+        entropy = -sum((c / total) * math.log2(c / total) for c in counts.values() if c)
+        dominant = max(counts, key=lambda k: counts[k]) if clean else "0"
+        return {
+            "modality": "trinary_signal",
+            "samples": len(values),
+            "valid_samples": len(clean),
+            "invalid_samples": invalid,
+            "state_counts": counts,
+            "state_names": cls.STATE_NAMES,
+            "entropy_bits_per_symbol": round(entropy, 4),
+            "max_entropy_bits": round(math.log2(3), 4),
+            "dominant_state": int(dominant),
+            "trit_string": "".join({-1: "-", 0: "0", 1: "+"}[v] for v in clean[:256]),
+            "beyond_binary": True,
+        }
+
+    @classmethod
+    def analyze_iq_frames(cls, frames: List[Dict[str, float]]) -> Dict[str, Any]:
+        """Summarise complex baseband (I/Q) samples for a text-only model."""
+        powers = [float(f.get("i", 0.0)) ** 2 + float(f.get("q", 0.0)) ** 2 for f in frames]
+        phases = [round(math.atan2(float(f.get("q", 0.0)), float(f.get("i", 0.0))), 4) for f in frames]
+        mean_power = sum(powers) / len(powers) if powers else 0.0
+        return {
+            "modality": "iq_baseband",
+            "frames": len(frames),
+            "mean_power": round(mean_power, 6),
+            "peak_power": round(max(powers, default=0.0), 6),
+            "phase_radians_first": phases[:8],
+            "constant_envelope": bool(powers) and max(powers) - min(powers) < 1e-4,
+            "notes": "power and phase are the radio-frequency analogues of colour and motion",
+        }
+
+    @classmethod
+    def analyze_lab_trace(
+        cls, points: List[Dict[str, float]], species: List[str] | None = None
+    ) -> Dict[str, Any]:
+        """Summarise a kinetics/growth time series with a conservation check."""
+        species = species or sorted({k for p in points for k in p if k != "t"})
+        totals = [sum(float(p.get(s, 0.0)) for s in species) for p in points]
+        drift = (max(totals) - min(totals)) if totals else 0.0
+        return {
+            "modality": "lab_trace",
+            "points": len(points),
+            "species": species,
+            "initial": {s: float(points[0].get(s, 0.0)) for s in species} if points else {},
+            "final": {s: float(points[-1].get(s, 0.0)) for s in species} if points else {},
+            "total_drift": round(drift, 6),
+            "conserved": drift < 1e-3,
+        }
+
+    @classmethod
+    def generate_trinary_prompt_block(cls, values: List[int]) -> str:
+        summary = cls.analyze_trinary_signal(values)
+        return (
+            "<<< BEYOND-BINARY PERCEPTION BRIDGE >>>\n"
+            f"Samples: {summary['valid_samples']} ternary states (-1, 0, +1); "
+            f"invalid: {summary['invalid_samples']}.\n"
+            f"State counts: {summary['state_counts']} ({summary['state_names']}).\n"
+            f"Entropy: {summary['entropy_bits_per_symbol']} bits/symbol "
+            f"(ternary maximum {summary['max_entropy_bits']}).\n"
+            f"Dominant state: {summary['dominant_state']}.\n"
+            f"Trit stream (first 256): {summary['trit_string']}\n"
+            "Directive: treat 0 as UNKNOWN, never as false; do not collapse this signal to binary.\n"
+            "<<< END ENCODING >>>"
+        )

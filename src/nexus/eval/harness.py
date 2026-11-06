@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, cast
 
 from nexus.domain.ports.llm_provider import LLMProvider
 
@@ -328,7 +329,7 @@ class EvalRunner:
     same harness is unit-testable and live-runnable.
     """
 
-    def __init__(self, container_factory: Callable[[], object]) -> None:
+    def __init__(self, container_factory: Callable[[], Any]) -> None:
         self._container_factory = container_factory
         self.results: list[EvalResult] = []
 
@@ -633,7 +634,7 @@ def write_report_json(
             for r in results
         ],
     }
-    ok, reason = gate(payload["pass_rate"], min_pass_rate)
+    ok, reason = gate(cast(float, payload["pass_rate"]), min_pass_rate)
     payload["gate"] = ok
     payload["gate_reason"] = reason
 

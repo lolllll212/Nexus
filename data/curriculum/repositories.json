@@ -1,0 +1,3491 @@
+{
+  "schema_version": 1,
+  "title": "NEXUS 110-repository multi-domain curriculum",
+  "generated_by": "scripts/build_curriculum.py (GitHub repository search API)",
+  "targets": {
+    "coding": 30,
+    "biology": 10,
+    "cyber_osint": 10,
+    "physics": 10,
+    "chemistry": 10,
+    "new_life": 10,
+    "ai_ml": 10,
+    "radio_frequency": 10,
+    "math_synthesis": 10
+  },
+  "repositories": [
+    {
+      "id": "coding-01",
+      "track": "coding",
+      "repo": "donnemartin/system-design-primer",
+      "url": "https://github.com/donnemartin/system-design-primer",
+      "description": "Learn how to design large-scale systems. Prep for the system design interview.  Includes Anki flashcards.",
+      "stars": 377039,
+      "language": "Python",
+      "license": "NOASSERTION",
+      "topics": [
+        "design",
+        "design-patterns",
+        "design-system",
+        "development",
+        "interview",
+        "interview-practice",
+        "interview-questions",
+        "programming"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "coding-02",
+      "track": "coding",
+      "repo": "microsoft/markitdown",
+      "url": "https://github.com/microsoft/markitdown",
+      "description": "Python tool for converting files and office documents to Markdown.",
+      "stars": 194132,
+      "language": "Python",
+      "license": "MIT",
+      "topics": [
+        "autogen",
+        "autogen-extension",
+        "langchain",
+        "markdown",
+        "microsoft-office",
+        "openai",
+        "pdf"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "coding-03",
+      "track": "coding",
+      "repo": "Significant-Gravitas/AutoGPT",
+      "url": "https://github.com/Significant-Gravitas/AutoGPT",
+      "description": "AutoGPT is the vision of accessible AI for everyone, to use and to build on. Our mission is to provide the tools, so that you can focus on what matters.",
+      "stars": 187923,
+      "language": "Python",
+      "license": "NOASSERTION",
+      "topics": [
+        "agentic-ai",
+        "agents",
+        "ai",
+        "artificial-intelligence",
+        "autonomous-agents",
+        "claude",
+        "gpt",
+        "llama-api"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "coding-04",
+      "track": "coding",
+      "repo": "huggingface/transformers",
+      "url": "https://github.com/huggingface/transformers",
+      "description": "🤗 Transformers: the model-definition framework for state-of-the-art machine learning models in text, vision, audio, and multimodal models, for both inference and training. ",
+      "stars": 168582,
+      "language": "Python",
+      "license": "Apache-2.0",
+      "topics": [
+        "audio",
+        "deep-learning",
+        "deepseek",
+        "gemma",
+        "glm",
+        "hacktoberfest",
+        "llm",
+        "machine-learning"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "coding-05",
+      "track": "coding",
+      "repo": "langgenius/dify",
+      "url": "https://github.com/langgenius/dify",
+      "description": "Build Agentic workflows, RAG pipelines, with rich AI model and tool support on one collaborative workspace. Deploy on cloud, VPC, or self-hosted, so teams move from prototype to production without rebuilding the stack.",
+      "stars": 160535,
+      "language": "Python",
+      "license": "NOASSERTION",
+      "topics": [
+        "agent",
+        "agentic-ai",
+        "agentic-framework",
+        "agentic-workflow",
+        "ai",
+        "automation",
+        "claude",
+        "deepseek"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "coding-06",
+      "track": "coding",
+      "repo": "langflow-ai/langflow",
+      "url": "https://github.com/langflow-ai/langflow",
+      "description": "Langflow is a powerful tool for building and deploying AI-powered agents and workflows.",
+      "stars": 156379,
+      "language": "Python",
+      "license": "MIT",
+      "topics": [
+        "agents",
+        "chatgpt",
+        "generative-ai",
+        "large-language-models",
+        "multiagent",
+        "react-flow"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "coding-07",
+      "track": "coding",
+      "repo": "langchain-ai/langchain",
+      "url": "https://github.com/langchain-ai/langchain",
+      "description": "The agent engineering platform.",
+      "stars": 149119,
+      "language": "Python",
+      "license": "MIT",
+      "topics": [
+        "agents",
+        "ai",
+        "ai-agents",
+        "anthropic",
+        "chatgpt",
+        "deepagents",
+        "enterprise",
+        "framework"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "coding-08",
+      "track": "coding",
+      "repo": "psf/requests",
+      "url": "https://github.com/psf/requests",
+      "description": "A simple, yet elegant, HTTP library.",
+      "stars": 54635,
+      "language": "Python",
+      "license": "Apache-2.0",
+      "topics": [
+        "client",
+        "cookies",
+        "forhumans",
+        "http",
+        "humans",
+        "python",
+        "python-requests",
+        "requests"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "coding-09",
+      "track": "coding",
+      "repo": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "url": "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill",
+      "description": "An AI skill that provides design intelligence for building professional UI/UX across multiple platforms.",
+      "stars": 145966,
+      "language": "Python",
+      "license": "MIT",
+      "topics": [
+        "ai-skills",
+        "antigravity",
+        "claude",
+        "claude-code",
+        "codex",
+        "command-line",
+        "copilot",
+        "cursor-ai"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "coding-10",
+      "track": "coding",
+      "repo": "rust-lang/rust",
+      "url": "https://github.com/rust-lang/rust",
+      "description": "Empowering everyone to build reliable and efficient software.",
+      "stars": 121164,
+      "language": "Rust",
+      "license": "Apache-2.0",
+      "topics": [
+        "compiler",
+        "language",
+        "rust"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "coding-11",
+      "track": "coding",
+      "repo": "Graphify-Labs/graphify",
+      "url": "https://github.com/Graphify-Labs/graphify",
+      "description": "Turn any codebase, with its docs, SQL schemas, configs, and PDFs, into a queryable knowledge graph. A /graphify skill for Claude Code, Cursor, Codex, and Gemini CLI: local deterministic AST parsing, every edge explained, no vector store.",
+      "stars": 143251,
+      "language": "Python",
+      "license": "Apache-2.0",
+      "topics": [
+        "ai-agents",
+        "antigravity",
+        "ast",
+        "claude-code",
+        "code-analysis",
+        "code-search",
+        "codex",
+        "cursor"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "coding-12",
+      "track": "coding",
+      "repo": "golang/go",
+      "url": "https://github.com/golang/go",
+      "description": "The Go programming language",
+      "stars": 139632,
+      "language": "Go",
+      "license": "BSD-3-Clause",
+      "topics": [
+        "go",
+        "golang",
+        "language",
+        "programming-language"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "coding-13",
+      "track": "coding",
+      "repo": "pytest-dev/pytest",
+      "url": "https://github.com/pytest-dev/pytest",
+      "description": "The pytest framework makes it easy to write small tests, yet scales to support complex functional testing",
+      "stars": 14669,
+      "language": "Python",
+      "license": "MIT",
+      "topics": [
+        "hacktoberfest",
+        "python",
+        "test",
+        "testing",
+        "unit-testing"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "coding-14",
+      "track": "coding",
+      "repo": "browser-use/browser-use",
+      "url": "https://github.com/browser-use/browser-use",
+      "description": "Open-source Python library for AI browser agents, plus Browser Use Cloud: stealth browsers and a hosted agent API.",
+      "stars": 120187,
+      "language": "Python",
+      "license": "MIT",
+      "topics": [
+        "ai-agents",
+        "ai-tools",
+        "browser-agent",
+        "browser-automation",
+        "browser-use",
+        "cdp",
+        "cloud-browser",
+        "computer-use"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "coding-15",
+      "track": "coding",
+      "repo": "fastapi/fastapi",
+      "url": "https://github.com/fastapi/fastapi",
+      "description": "FastAPI framework, high performance, easy to learn, fast to code, ready for production",
+      "stars": 104450,
+      "language": "Python",
+      "license": "MIT",
+      "topics": [
+        "api",
+        "async",
+        "asyncio",
+        "fastapi",
+        "framework",
+        "json",
+        "json-schema",
+        "openapi"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "coding-16",
+      "track": "coding",
+      "repo": "pandas-dev/pandas",
+      "url": "https://github.com/pandas-dev/pandas",
+      "description": "Flexible and powerful data analysis / manipulation library for Python, providing labeled data structures similar to R data.frame objects, statistical functions, and much more",
+      "stars": 50386,
+      "language": "Python",
+      "license": "BSD-3-Clause",
+      "topics": [
+        "alignment",
+        "data-analysis",
+        "data-science",
+        "flexible",
+        "pandas",
+        "python"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "coding-17",
+      "track": "coding",
+      "repo": "ray-project/ray",
+      "url": "https://github.com/ray-project/ray",
+      "description": "Ray is an AI compute engine. Ray consists of a core distributed runtime and a set of AI Libraries for accelerating ML workloads.",
+      "stars": 44219,
+      "language": "Python",
+      "license": "Apache-2.0",
+      "topics": [
+        "data-science",
+        "deep-learning",
+        "deployment",
+        "distributed",
+        "hyperparameter-optimization",
+        "hyperparameter-search",
+        "large-language-models",
+        "llm"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "coding-18",
+      "track": "coding",
+      "repo": "vllm-project/vllm",
+      "url": "https://github.com/vllm-project/vllm",
+      "description": "A high-throughput and memory-efficient inference and serving engine for LLMs",
+      "stars": 96454,
+      "language": "Python",
+      "license": "Apache-2.0",
+      "topics": [
+        "amd",
+        "blackwell",
+        "cuda",
+        "deepseek",
+        "deepseek-v3",
+        "gpt",
+        "gpt-oss",
+        "inference"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "coding-19",
+      "track": "coding",
+      "repo": "3b1b/manim",
+      "url": "https://github.com/3b1b/manim",
+      "description": "Animation engine for explanatory math videos",
+      "stars": 96196,
+      "language": "Python",
+      "license": "MIT",
+      "topics": [
+        "3b1b-videos",
+        "animation",
+        "explanatory-math-videos",
+        "python"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "coding-20",
+      "track": "coding",
+      "repo": "redis/redis",
+      "url": "https://github.com/redis/redis",
+      "description": "For developers, who are building real-time data-driven applications, Redis is the preferred, fastest, and most feature-rich cache, data structure server, and document and vector query engine.",
+      "stars": 77212,
+      "language": "C",
+      "license": "NOASSERTION",
+      "topics": [
+        "cache",
+        "caching",
+        "database",
+        "distributed-systems",
+        "in-memory",
+        "in-memory-database",
+        "json",
+        "key-value"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "coding-21",
+      "track": "coding",
+      "repo": "numpy/numpy",
+      "url": "https://github.com/numpy/numpy",
+      "description": "The fundamental package for scientific computing with Python.",
+      "stars": 33296,
+      "language": "Python",
+      "license": "NOASSERTION",
+      "topics": [
+        "numpy",
+        "python"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "coding-22",
+      "track": "coding",
+      "repo": "JetBrains/kotlin",
+      "url": "https://github.com/JetBrains/kotlin",
+      "description": "The Kotlin Programming Language. ",
+      "stars": 53542,
+      "language": "Kotlin",
+      "license": null,
+      "topics": [
+        "compiler",
+        "gradle-plugin",
+        "intellij-plugin",
+        "kotlin",
+        "kotlin-library",
+        "maven-plugin",
+        "programming-language",
+        "wasm"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "coding-23",
+      "track": "coding",
+      "repo": "etcd-io/etcd",
+      "url": "https://github.com/etcd-io/etcd",
+      "description": "Distributed reliable key-value store for the most critical data of a distributed system",
+      "stars": 52485,
+      "language": "Go",
+      "license": "Apache-2.0",
+      "topics": [
+        "cncf",
+        "consensus",
+        "database",
+        "distributed-database",
+        "distributed-systems",
+        "etcd",
+        "go",
+        "key-value"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "coding-24",
+      "track": "coding",
+      "repo": "charlax/professional-programming",
+      "url": "https://github.com/charlax/professional-programming",
+      "description": "A collection of learning resources for curious software engineers",
+      "stars": 51670,
+      "language": "Python",
+      "license": "MIT",
+      "topics": [
+        "architecture",
+        "computer-science",
+        "concepts",
+        "documentation",
+        "engineer",
+        "learning",
+        "lessons-learned",
+        "professional"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "coding-25",
+      "track": "coding",
+      "repo": "JuliaLang/julia",
+      "url": "https://github.com/JuliaLang/julia",
+      "description": "The Julia Programming Language",
+      "stars": 49245,
+      "language": "Julia",
+      "license": "MIT",
+      "topics": [
+        "hacktoberfest",
+        "hpc",
+        "julia",
+        "julia-language",
+        "julialang",
+        "machine-learning",
+        "numerical",
+        "programming-language"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "coding-26",
+      "track": "coding",
+      "repo": "django/django",
+      "url": "https://github.com/django/django",
+      "description": "The Web framework for perfectionists with deadlines.",
+      "stars": 91553,
+      "language": "Python",
+      "license": "BSD-3-Clause",
+      "topics": [
+        "apps",
+        "django",
+        "framework",
+        "models",
+        "orm",
+        "python",
+        "templates",
+        "views"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "coding-27",
+      "track": "coding",
+      "repo": "apache/dubbo",
+      "url": "https://github.com/apache/dubbo",
+      "description": "The java implementation of Apache Dubbo. An RPC and microservice framework.",
+      "stars": 41571,
+      "language": "Java",
+      "license": "Apache-2.0",
+      "topics": [
+        "distributed-systems",
+        "dubbo",
+        "framework",
+        "grpc",
+        "http",
+        "java",
+        "microservices",
+        "restful"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "coding-28",
+      "track": "coding",
+      "repo": "spacedriveapp/spacedrive",
+      "url": "https://github.com/spacedriveapp/spacedrive",
+      "description": "Spacedrive is an open source cross-platform file explorer, powered by a virtual distributed filesystem written in Rust.",
+      "stars": 39438,
+      "language": "Rust",
+      "license": "Apache-2.0",
+      "topics": [
+        "cross-platform",
+        "distributed-systems",
+        "encryption",
+        "file-manager",
+        "open-source",
+        "rust",
+        "storage",
+        "typescript"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "coding-29",
+      "track": "coding",
+      "repo": "vlang/v",
+      "url": "https://github.com/vlang/v",
+      "description": "Simple, fast, safe, compiled language for developing maintainable software. Compiles itself in <1s with zero library dependencies. Supports automatic C => V translation. https://vlang.io",
+      "stars": 38092,
+      "language": "V",
+      "license": "MIT",
+      "topics": [
+        "compiler",
+        "language",
+        "programming-language",
+        "v"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "coding-30",
+      "track": "coding",
+      "repo": "carbon-language/carbon-lang",
+      "url": "https://github.com/carbon-language/carbon-lang",
+      "description": "Carbon Language's main repository: documents, design, implementation, and related tools. (NOTE: Carbon Language is experimental; see README)",
+      "stars": 33945,
+      "language": "C++",
+      "license": "NOASSERTION",
+      "topics": [
+        "carbon-lang",
+        "compiler",
+        "cpp",
+        "experimental",
+        "experimental-language",
+        "language",
+        "programming-language"
+      ],
+      "learning_objectives": [
+        "architecture patterns",
+        "type-safe design",
+        "test discipline",
+        "performance engineering"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.rs",
+        "*.go"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "biology-01",
+      "track": "biology",
+      "repo": "samtools/samtools",
+      "url": "https://github.com/samtools/samtools",
+      "description": "Tools (written in C using htslib) for manipulating next-generation sequencing data",
+      "stars": 1974,
+      "language": "C",
+      "license": "NOASSERTION",
+      "topics": [],
+      "learning_objectives": [
+        "sequence analysis",
+        "genome assembly",
+        "pathway modelling"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.ipynb",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "biology-02",
+      "track": "biology",
+      "repo": "biopython/biopython",
+      "url": "https://github.com/biopython/biopython",
+      "description": "Official git repository for Biopython (originally converted from CVS)",
+      "stars": 5266,
+      "language": "Python",
+      "license": "NOASSERTION",
+      "topics": [
+        "bioinformatics",
+        "biopython",
+        "dna",
+        "genomics",
+        "phylogenetics",
+        "protein",
+        "protein-structure",
+        "python"
+      ],
+      "learning_objectives": [
+        "sequence analysis",
+        "genome assembly",
+        "pathway modelling"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.ipynb",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "biology-03",
+      "track": "biology",
+      "repo": "google/deepvariant",
+      "url": "https://github.com/google/deepvariant",
+      "description": "DeepVariant is an analysis pipeline that uses a deep neural network to call genetic variants from next-generation DNA sequencing data.",
+      "stars": 3827,
+      "language": "Python",
+      "license": "BSD-3-Clause",
+      "topics": [
+        "bioinformatics",
+        "deep-learning",
+        "deep-neural-network",
+        "deepvariant",
+        "dna",
+        "genome",
+        "genomics",
+        "machine-learning"
+      ],
+      "learning_objectives": [
+        "sequence analysis",
+        "genome assembly",
+        "pathway modelling"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.ipynb",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "biology-04",
+      "track": "biology",
+      "repo": "sokrypton/ColabFold",
+      "url": "https://github.com/sokrypton/ColabFold",
+      "description": "Making Protein folding accessible to all!",
+      "stars": 2979,
+      "language": "Jupyter Notebook",
+      "license": "MIT",
+      "topics": [
+        "bioinformatics",
+        "multiple-sequence-alignment",
+        "protein-structure",
+        "structure-prediction"
+      ],
+      "learning_objectives": [
+        "sequence analysis",
+        "genome assembly",
+        "pathway modelling"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.ipynb",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "biology-05",
+      "track": "biology",
+      "repo": "scverse/scanpy",
+      "url": "https://github.com/scverse/scanpy",
+      "description": "Single-cell analysis in Python. Scales to >100M cells.",
+      "stars": 2609,
+      "language": "Python",
+      "license": "BSD-3-Clause",
+      "topics": [
+        "anndata",
+        "bioinformatics",
+        "data-science",
+        "machine-learning",
+        "python",
+        "scanpy",
+        "scverse",
+        "transcriptomics"
+      ],
+      "learning_objectives": [
+        "sequence analysis",
+        "genome assembly",
+        "pathway modelling"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.ipynb",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "biology-06",
+      "track": "biology",
+      "repo": "OpenGene/fastp",
+      "url": "https://github.com/OpenGene/fastp",
+      "description": "An ultra-fast all-in-one FASTQ preprocessor (QC/adapters/trimming/filtering/splitting/merging...)",
+      "stars": 2460,
+      "language": "C++",
+      "license": "MIT",
+      "topics": [
+        "adapter",
+        "bioinformatics",
+        "duplication",
+        "fastq",
+        "filter",
+        "filtering",
+        "illumina",
+        "merging"
+      ],
+      "learning_objectives": [
+        "sequence analysis",
+        "genome assembly",
+        "pathway modelling"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.ipynb",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "biology-07",
+      "track": "biology",
+      "repo": "lh3/minimap2",
+      "url": "https://github.com/lh3/minimap2",
+      "description": "A versatile pairwise aligner for genomic and spliced nucleotide sequences",
+      "stars": 2266,
+      "language": "C",
+      "license": "NOASSERTION",
+      "topics": [
+        "bioinformatics",
+        "genomics",
+        "sequence-alignment",
+        "spliced-alignment"
+      ],
+      "learning_objectives": [
+        "sequence analysis",
+        "genome assembly",
+        "pathway modelling"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.ipynb",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "biology-08",
+      "track": "biology",
+      "repo": "allenai/scispacy",
+      "url": "https://github.com/allenai/scispacy",
+      "description": "A full spaCy pipeline and models for scientific/biomedical documents.",
+      "stars": 2000,
+      "language": "Python",
+      "license": "Apache-2.0",
+      "topics": [
+        "bioinformatics",
+        "biomedical",
+        "custom-pipes",
+        "nlp",
+        "scientific-documents",
+        "spacy"
+      ],
+      "learning_objectives": [
+        "sequence analysis",
+        "genome assembly",
+        "pathway modelling"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.ipynb",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "biology-09",
+      "track": "biology",
+      "repo": "broadinstitute/gatk",
+      "url": "https://github.com/broadinstitute/gatk",
+      "description": "Official code repository for GATK versions 4 and up",
+      "stars": 2010,
+      "language": "Java",
+      "license": "NOASSERTION",
+      "topics": [
+        "bioinformatics",
+        "dna",
+        "gatk",
+        "genome",
+        "genomics",
+        "ngs",
+        "science",
+        "sequencing"
+      ],
+      "learning_objectives": [
+        "sequence analysis",
+        "genome assembly",
+        "pathway modelling"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.ipynb",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "biology-10",
+      "track": "biology",
+      "repo": "lh3/seqtk",
+      "url": "https://github.com/lh3/seqtk",
+      "description": "Toolkit for processing sequences in FASTA/Q formats",
+      "stars": 1568,
+      "language": "C",
+      "license": "MIT",
+      "topics": [
+        "bioinformatics",
+        "sequence-analysis"
+      ],
+      "learning_objectives": [
+        "sequence analysis",
+        "genome assembly",
+        "pathway modelling"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.ipynb",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "cyber_osint-01",
+      "track": "cyber_osint",
+      "repo": "NationalSecurityAgency/ghidra",
+      "url": "https://github.com/NationalSecurityAgency/ghidra",
+      "description": "Ghidra is a software reverse engineering (SRE) framework",
+      "stars": 98264,
+      "language": "Java",
+      "license": "Apache-2.0",
+      "topics": [
+        "disassembler",
+        "reverse-engineering",
+        "software-analysis"
+      ],
+      "learning_objectives": [
+        "indicator triage",
+        "attack-surface mapping",
+        "defensive tooling"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.yara"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "cyber_osint-02",
+      "track": "cyber_osint",
+      "repo": "usestrix/strix",
+      "url": "https://github.com/usestrix/strix",
+      "description": "Open-source AI penetration testing tool to find and fix your app’s vulnerabilities.",
+      "stars": 74042,
+      "language": "Python",
+      "license": "Apache-2.0",
+      "topics": [
+        "agents",
+        "ai-hacking",
+        "ai-penetration-testing",
+        "ai-pentesting",
+        "ai-security",
+        "artificial-intelligence",
+        "bug-bounty",
+        "code-quality"
+      ],
+      "learning_objectives": [
+        "indicator triage",
+        "attack-surface mapping",
+        "defensive tooling"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.yara"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "cyber_osint-03",
+      "track": "cyber_osint",
+      "repo": "mitre-attack/attack-stix-data",
+      "url": "https://github.com/mitre-attack/attack-stix-data",
+      "description": "STIX data representing MITRE ATT&CK",
+      "stars": 714,
+      "language": "mixed",
+      "license": "NOASSERTION",
+      "topics": [
+        "attack",
+        "cti",
+        "cyber-threat-intelligence",
+        "cybersecurity",
+        "mitre-corporation",
+        "stix"
+      ],
+      "learning_objectives": [
+        "indicator triage",
+        "attack-surface mapping",
+        "defensive tooling"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.yara"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "cyber_osint-04",
+      "track": "cyber_osint",
+      "repo": "WerWolv/ImHex",
+      "url": "https://github.com/WerWolv/ImHex",
+      "description": "🔍 A Hex Editor for Reverse Engineers, Programmers and people who value their retinas when working at 3 AM.",
+      "stars": 55756,
+      "language": "C++",
+      "license": "GPL-2.0",
+      "topics": [
+        "analyzer",
+        "binary-analysis",
+        "c-plus-plus",
+        "cpp",
+        "cybersecurity",
+        "dark-mode",
+        "dear-imgui",
+        "disassembler"
+      ],
+      "learning_objectives": [
+        "indicator triage",
+        "attack-surface mapping",
+        "defensive tooling"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.yara"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "cyber_osint-05",
+      "track": "cyber_osint",
+      "repo": "VirusTotal/yara",
+      "url": "https://github.com/VirusTotal/yara",
+      "description": "The pattern matching swiss knife",
+      "stars": 9998,
+      "language": "C",
+      "license": "BSD-3-Clause",
+      "topics": [],
+      "learning_objectives": [
+        "indicator triage",
+        "attack-surface mapping",
+        "defensive tooling"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.yara"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "cyber_osint-06",
+      "track": "cyber_osint",
+      "repo": "x64dbg/x64dbg",
+      "url": "https://github.com/x64dbg/x64dbg",
+      "description": "An open-source user mode debugger for Windows. Optimized for reverse engineering and malware analysis.",
+      "stars": 50218,
+      "language": "C++",
+      "license": "NOASSERTION",
+      "topics": [
+        "binary-analysis",
+        "ctf",
+        "cybersecurity",
+        "debugger",
+        "debugging",
+        "disassembler",
+        "dynamic-analysis",
+        "exploit-development"
+      ],
+      "learning_objectives": [
+        "indicator triage",
+        "attack-surface mapping",
+        "defensive tooling"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.yara"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "cyber_osint-07",
+      "track": "cyber_osint",
+      "repo": "zaproxy/zaproxy",
+      "url": "https://github.com/zaproxy/zaproxy",
+      "description": "The ZAP by Checkmarx Core project",
+      "stars": 16117,
+      "language": "Java",
+      "license": "Apache-2.0",
+      "topics": [
+        "appsec",
+        "dast",
+        "hacktoberfest",
+        "opensource",
+        "security",
+        "security-scanner",
+        "zap",
+        "zap-development"
+      ],
+      "learning_objectives": [
+        "indicator triage",
+        "attack-surface mapping",
+        "defensive tooling"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.yara"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "cyber_osint-08",
+      "track": "cyber_osint",
+      "repo": "lissy93/web-check",
+      "url": "https://github.com/lissy93/web-check",
+      "description": "🕵️‍♂️ All-in-one OSINT tool for analysing any website",
+      "stars": 35389,
+      "language": "TypeScript",
+      "license": "MIT",
+      "topics": [
+        "osint",
+        "privacy",
+        "security",
+        "security-tools",
+        "sysadmin"
+      ],
+      "learning_objectives": [
+        "indicator triage",
+        "attack-surface mapping",
+        "defensive tooling"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.yara"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "cyber_osint-09",
+      "track": "cyber_osint",
+      "repo": "rapid7/metasploit-framework",
+      "url": "https://github.com/rapid7/metasploit-framework",
+      "description": "Metasploit Framework",
+      "stars": 39321,
+      "language": "Ruby",
+      "license": "NOASSERTION",
+      "topics": [
+        "hacktoberfest"
+      ],
+      "learning_objectives": [
+        "indicator triage",
+        "attack-surface mapping",
+        "defensive tooling"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.yara"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "cyber_osint-10",
+      "track": "cyber_osint",
+      "repo": "iBotPeaches/Apktool",
+      "url": "https://github.com/iBotPeaches/Apktool",
+      "description": "A tool for reverse engineering Android apk files",
+      "stars": 27034,
+      "language": "Java",
+      "license": "Apache-2.0",
+      "topics": [
+        "9patch",
+        "android",
+        "apk",
+        "apktool",
+        "arsc",
+        "reverse-engineering"
+      ],
+      "learning_objectives": [
+        "indicator triage",
+        "attack-surface mapping",
+        "defensive tooling"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.yara"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "physics-01",
+      "track": "physics",
+      "repo": "jrouwe/JoltPhysics",
+      "url": "https://github.com/jrouwe/JoltPhysics",
+      "description": "A multi core friendly rigid body physics and collision detection library. Written in C++. Suitable for games and VR applications. Used by Horizon Forbidden West and Death Stranding 2.",
+      "stars": 12214,
+      "language": "C++",
+      "license": "MIT",
+      "topics": [
+        "c-plus-plus",
+        "cpp",
+        "game-development",
+        "game-engine",
+        "physics",
+        "physics-engine",
+        "physics-simulation",
+        "simulation"
+      ],
+      "learning_objectives": [
+        "numerical integration",
+        "conservation laws",
+        "N-body dynamics"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.cpp",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "physics-02",
+      "track": "physics",
+      "repo": "newton-physics/newton",
+      "url": "https://github.com/newton-physics/newton",
+      "description": "An open-source, GPU-accelerated physics simulation engine built upon NVIDIA Warp, specifically targeting roboticists and simulation researchers.",
+      "stars": 5895,
+      "language": "Python",
+      "license": "Apache-2.0",
+      "topics": [
+        "newton-physics",
+        "nvidia-warp",
+        "physics-simulation",
+        "robotics"
+      ],
+      "learning_objectives": [
+        "numerical integration",
+        "conservation laws",
+        "N-body dynamics"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.cpp",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "physics-03",
+      "track": "physics",
+      "repo": "astropy/astropy",
+      "url": "https://github.com/astropy/astropy",
+      "description": "Astronomy and astrophysics core library",
+      "stars": 5411,
+      "language": "Python",
+      "license": "BSD-3-Clause",
+      "topics": [
+        "astronomy",
+        "astrophysics",
+        "astropy",
+        "python",
+        "science"
+      ],
+      "learning_objectives": [
+        "numerical integration",
+        "conservation laws",
+        "N-body dynamics"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.cpp",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "physics-04",
+      "track": "physics",
+      "repo": "google-deepmind/dm_control",
+      "url": "https://github.com/google-deepmind/dm_control",
+      "description": "Google DeepMind's software stack for physics-based simulation and Reinforcement Learning environments, using MuJoCo.",
+      "stars": 4723,
+      "language": "Python",
+      "license": "Apache-2.0",
+      "topics": [
+        "artificial-intelligence",
+        "deep-learning",
+        "machine-learning",
+        "mujoco",
+        "neural-networks",
+        "physics-simulation",
+        "reinforcement-learning"
+      ],
+      "learning_objectives": [
+        "numerical integration",
+        "conservation laws",
+        "N-body dynamics"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.cpp",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "physics-05",
+      "track": "physics",
+      "repo": "google/brax",
+      "url": "https://github.com/google/brax",
+      "description": "Massively parallel rigidbody physics simulation on accelerator hardware.",
+      "stars": 3255,
+      "language": "Jupyter Notebook",
+      "license": "Apache-2.0",
+      "topics": [
+        "jax",
+        "physics-simulation",
+        "reinforcement-learning",
+        "robotics"
+      ],
+      "learning_objectives": [
+        "numerical integration",
+        "conservation laws",
+        "N-body dynamics"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.cpp",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "physics-06",
+      "track": "physics",
+      "repo": "projectchrono/chrono",
+      "url": "https://github.com/projectchrono/chrono",
+      "description": "High-performance C++ library for multiphysics and multibody dynamics simulations",
+      "stars": 3140,
+      "language": "C++",
+      "license": "BSD-3-Clause",
+      "topics": [
+        "flexible-body",
+        "fluid-solid-interaction",
+        "granular-dynamics",
+        "modeling",
+        "multibody-dynamics",
+        "physics-engine",
+        "physics-simulation",
+        "robotics"
+      ],
+      "learning_objectives": [
+        "numerical integration",
+        "conservation laws",
+        "N-body dynamics"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.cpp",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "physics-07",
+      "track": "physics",
+      "repo": "ARISE-Initiative/robosuite",
+      "url": "https://github.com/ARISE-Initiative/robosuite",
+      "description": "robosuite: A Modular Simulation Framework and Benchmark for Robot Learning",
+      "stars": 2703,
+      "language": "Python",
+      "license": "NOASSERTION",
+      "topics": [
+        "physics-simulation",
+        "reinforcement-learning",
+        "robot-learning",
+        "robot-manipulation",
+        "robotics"
+      ],
+      "learning_objectives": [
+        "numerical integration",
+        "conservation laws",
+        "N-body dynamics"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.cpp",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "physics-08",
+      "track": "physics",
+      "repo": "Unity-Technologies/Unity-Robotics-Hub",
+      "url": "https://github.com/Unity-Technologies/Unity-Robotics-Hub",
+      "description": "Central repository for tools, tutorials, resources, and documentation for robotics simulation in Unity.",
+      "stars": 2611,
+      "language": "C#",
+      "license": "NOASSERTION",
+      "topics": [
+        "autonomous-robots",
+        "autonomy",
+        "manipulation",
+        "motion-planning",
+        "physics-3d",
+        "physics-simulation",
+        "planning",
+        "robot"
+      ],
+      "learning_objectives": [
+        "numerical integration",
+        "conservation laws",
+        "N-body dynamics"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.cpp",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "physics-09",
+      "track": "physics",
+      "repo": "godot-jolt/godot-jolt",
+      "url": "https://github.com/godot-jolt/godot-jolt",
+      "description": "Godot Jolt is a Godot extension that integrates the Jolt physics engine",
+      "stars": 2604,
+      "language": "C++",
+      "license": "MIT",
+      "topics": [
+        "game-development",
+        "gamedev",
+        "gdextension",
+        "godot",
+        "godot-engine",
+        "godotengine",
+        "physics",
+        "physics-simulation"
+      ],
+      "learning_objectives": [
+        "numerical integration",
+        "conservation laws",
+        "N-body dynamics"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.cpp",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "physics-10",
+      "track": "physics",
+      "repo": "simbody/simbody",
+      "url": "https://github.com/simbody/simbody",
+      "description": "High-performance C++ multibody dynamics/physics library for simulating articulated biomechanical and mechanical systems like vehicles, robots, and the human skeleton.",
+      "stars": 2571,
+      "language": "C++",
+      "license": "Apache-2.0",
+      "topics": [
+        "biomechanics",
+        "multibody-dynamics",
+        "physics-engine",
+        "physics-simulation",
+        "robotics"
+      ],
+      "learning_objectives": [
+        "numerical integration",
+        "conservation laws",
+        "N-body dynamics"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.cpp",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "chemistry-01",
+      "track": "chemistry",
+      "repo": "chemprop/chemprop",
+      "url": "https://github.com/chemprop/chemprop",
+      "description": "Message Passing Neural Networks for Molecule Property Prediction",
+      "stars": 2519,
+      "language": "Python",
+      "license": "NOASSERTION",
+      "topics": [
+        "chemistry",
+        "drug-discovery",
+        "machine-learning",
+        "neural-networks"
+      ],
+      "learning_objectives": [
+        "reaction kinetics",
+        "molecular graphs",
+        "stoichiometry"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.xyz"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "chemistry-02",
+      "track": "chemistry",
+      "repo": "deepmodeling/deepmd-kit",
+      "url": "https://github.com/deepmodeling/deepmd-kit",
+      "description": "A deep learning package for many-body potential energy representation and molecular dynamics",
+      "stars": 2078,
+      "language": "Python",
+      "license": "LGPL-3.0",
+      "topics": [
+        "ase",
+        "c",
+        "computational-chemistry",
+        "cpp",
+        "cuda",
+        "deep-learning",
+        "deepmd",
+        "ipi"
+      ],
+      "learning_objectives": [
+        "reaction kinetics",
+        "molecular graphs",
+        "stoichiometry"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.xyz"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "chemistry-03",
+      "track": "chemistry",
+      "repo": "openmm/openmm",
+      "url": "https://github.com/openmm/openmm",
+      "description": "OpenMM is a toolkit for molecular simulation using high performance GPU code. ",
+      "stars": 2029,
+      "language": "C++",
+      "license": null,
+      "topics": [
+        "molecular-dynamics",
+        "simulation"
+      ],
+      "learning_objectives": [
+        "reaction kinetics",
+        "molecular graphs",
+        "stoichiometry"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.xyz"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "chemistry-04",
+      "track": "chemistry",
+      "repo": "rdkit/rdkit",
+      "url": "https://github.com/rdkit/rdkit",
+      "description": "The official sources for the RDKit library",
+      "stars": 3670,
+      "language": "HTML",
+      "license": "BSD-3-Clause",
+      "topics": [
+        "c-plus-plus",
+        "cheminformatics",
+        "python",
+        "rdkit"
+      ],
+      "learning_objectives": [
+        "reaction kinetics",
+        "molecular graphs",
+        "stoichiometry"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.xyz"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "chemistry-05",
+      "track": "chemistry",
+      "repo": "MDAnalysis/mdanalysis",
+      "url": "https://github.com/MDAnalysis/mdanalysis",
+      "description": "MDAnalysis is a Python library to analyze molecular dynamics simulations.",
+      "stars": 1684,
+      "language": "Python",
+      "license": "NOASSERTION",
+      "topics": [
+        "computational-chemistry",
+        "mdanalysis",
+        "molecular-dynamics",
+        "molecular-dynamics-simulation",
+        "molecular-simulation",
+        "python",
+        "science",
+        "trajectory-analysis"
+      ],
+      "learning_objectives": [
+        "reaction kinetics",
+        "molecular graphs",
+        "stoichiometry"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.xyz"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "chemistry-06",
+      "track": "chemistry",
+      "repo": "openbabel/openbabel",
+      "url": "https://github.com/openbabel/openbabel",
+      "description": "Open Babel is a chemical toolbox designed to speak the many languages of chemical data.",
+      "stars": 1406,
+      "language": "C++",
+      "license": "GPL-2.0",
+      "topics": [
+        "c-plus-plus",
+        "chemical-data",
+        "chemical-toolbox",
+        "cheminformatics",
+        "chemistry"
+      ],
+      "learning_objectives": [
+        "reaction kinetics",
+        "molecular graphs",
+        "stoichiometry"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.xyz"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "chemistry-07",
+      "track": "chemistry",
+      "repo": "BradyAJohnston/MolecularNodes",
+      "url": "https://github.com/BradyAJohnston/MolecularNodes",
+      "description": "Toolbox for molecular animations in Blender, powered by Geometry Nodes.",
+      "stars": 1405,
+      "language": "Python",
+      "license": "GPL-3.0",
+      "topics": [
+        "biochemistry",
+        "blender",
+        "blender-addon",
+        "geometry-nodes",
+        "mmcif",
+        "molecular",
+        "molecular-dynamics",
+        "molecular-graphics"
+      ],
+      "learning_objectives": [
+        "reaction kinetics",
+        "molecular graphs",
+        "stoichiometry"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.xyz"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "chemistry-08",
+      "track": "chemistry",
+      "repo": "psi4/psi4",
+      "url": "https://github.com/psi4/psi4",
+      "description": "Open-Source Quantum Chemistry – an electronic structure package in C++ driven by Python",
+      "stars": 1235,
+      "language": "C++",
+      "license": "LGPL-3.0",
+      "topics": [
+        "c-plus-plus",
+        "chemistry",
+        "computational-chemistry",
+        "physics",
+        "python",
+        "quantum-chemistry"
+      ],
+      "learning_objectives": [
+        "reaction kinetics",
+        "molecular graphs",
+        "stoichiometry"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.xyz"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "chemistry-09",
+      "track": "chemistry",
+      "repo": "3dmol/3Dmol.js",
+      "url": "https://github.com/3dmol/3Dmol.js",
+      "description": "WebGL accelerated JavaScript molecular graphics library",
+      "stars": 1036,
+      "language": "Jupyter Notebook",
+      "license": "NOASSERTION",
+      "topics": [
+        "computational-biology",
+        "computational-chemistry",
+        "molecular-graphics",
+        "molecular-modeling"
+      ],
+      "learning_objectives": [
+        "reaction kinetics",
+        "molecular graphs",
+        "stoichiometry"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.xyz"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "chemistry-10",
+      "track": "chemistry",
+      "repo": "gnina/gnina",
+      "url": "https://github.com/gnina/gnina",
+      "description": "A deep learning framework for molecular docking",
+      "stars": 1019,
+      "language": "C++",
+      "license": "Apache-2.0",
+      "topics": [
+        "cheminformatics",
+        "computational-chemistry",
+        "convolutional-neural-networks",
+        "drug-discovery",
+        "molecular-modeling"
+      ],
+      "learning_objectives": [
+        "reaction kinetics",
+        "molecular graphs",
+        "stoichiometry"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.xyz"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "new_life-01",
+      "track": "new_life",
+      "repo": "chrxh/alien",
+      "url": "https://github.com/chrxh/alien",
+      "description": "ALIEN is a CUDA-powered artificial life simulation program.",
+      "stars": 5568,
+      "language": "C++",
+      "license": "BSD-3-Clause",
+      "topics": [
+        "agent-based-simulation",
+        "artificial-life",
+        "cuda",
+        "open-ended-evolution",
+        "physics-engine"
+      ],
+      "learning_objectives": [
+        "open problems in abiogenesis",
+        "self-replication",
+        "open-ended evolution"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.ipynb"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "new_life-02",
+      "track": "new_life",
+      "repo": "Chakazul/Lenia",
+      "url": "https://github.com/Chakazul/Lenia",
+      "description": "Lenia - Mathematical Life Forms",
+      "stars": 3895,
+      "language": "Python",
+      "license": "MIT",
+      "topics": [
+        "artificial-life",
+        "cellular-automata",
+        "javascript",
+        "lenia",
+        "matlab",
+        "python"
+      ],
+      "learning_objectives": [
+        "open problems in abiogenesis",
+        "self-replication",
+        "open-ended evolution"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.ipynb"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "new_life-03",
+      "track": "new_life",
+      "repo": "hunar4321/particle-life",
+      "url": "https://github.com/hunar4321/particle-life",
+      "description": "A simple program to simulate artificial life using attraction/reuplsion forces between many particles",
+      "stars": 3365,
+      "language": "HTML",
+      "license": "MIT",
+      "topics": [
+        "cellular-automata",
+        "cpp",
+        "educational",
+        "game-of-life",
+        "generative-art",
+        "javascript",
+        "particle-life",
+        "particles"
+      ],
+      "learning_objectives": [
+        "open problems in abiogenesis",
+        "self-replication",
+        "open-ended evolution"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.ipynb"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "new_life-04",
+      "track": "new_life",
+      "repo": "tom-mohr/particle-life-app",
+      "url": "https://github.com/tom-mohr/particle-life-app",
+      "description": "🦠 Simulator for a particle system showing life-like behaviour.",
+      "stars": 1036,
+      "language": "Java",
+      "license": "GPL-3.0",
+      "topics": [
+        "artificial-life",
+        "java",
+        "multiagent-systems",
+        "particle-life",
+        "particle-system"
+      ],
+      "learning_objectives": [
+        "open problems in abiogenesis",
+        "self-replication",
+        "open-ended evolution"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.ipynb"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "new_life-05",
+      "track": "new_life",
+      "repo": "JuliaDynamics/Agents.jl",
+      "url": "https://github.com/JuliaDynamics/Agents.jl",
+      "description": "Agent-based modeling framework in Julia",
+      "stars": 924,
+      "language": "Julia",
+      "license": "MIT",
+      "topics": [
+        "abm",
+        "agent-based-framework",
+        "agent-based-modeling",
+        "agent-based-simulation",
+        "agents",
+        "cellular-automata",
+        "complex-systems",
+        "hacktoberfest"
+      ],
+      "learning_objectives": [
+        "open problems in abiogenesis",
+        "self-replication",
+        "open-ended evolution"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.ipynb"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "new_life-06",
+      "track": "new_life",
+      "repo": "CIDARLAB/cello",
+      "url": "https://github.com/CIDARLAB/cello",
+      "description": "Genetic circuit design automation",
+      "stars": 879,
+      "language": "Java",
+      "license": "BSD-2-Clause",
+      "topics": [
+        "bio-design-automation",
+        "boolean-logic",
+        "cello",
+        "circuit",
+        "genetic-circuit-design-automation",
+        "synthetic-biology"
+      ],
+      "learning_objectives": [
+        "open problems in abiogenesis",
+        "self-replication",
+        "open-ended evolution"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.ipynb"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "new_life-07",
+      "track": "new_life",
+      "repo": "rileyjshaw/terra",
+      "url": "https://github.com/rileyjshaw/terra",
+      "description": ":space_invader: JS library for simple biological simulations and cellular automata",
+      "stars": 618,
+      "language": "JavaScript",
+      "license": "MIT",
+      "topics": [
+        "biological-simulations",
+        "cellular-automata",
+        "javascript",
+        "js-library"
+      ],
+      "learning_objectives": [
+        "open problems in abiogenesis",
+        "self-replication",
+        "open-ended evolution"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.ipynb"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "new_life-08",
+      "track": "new_life",
+      "repo": "The-Powder-Toy/The-Powder-Toy",
+      "url": "https://github.com/The-Powder-Toy/The-Powder-Toy",
+      "description": "Written in C++ and using SDL, The Powder Toy is a desktop version of the classic 'falling sand' physics sandbox, it simulates air pressure and velocity as well as heat.",
+      "stars": 5395,
+      "language": "C++",
+      "license": "GPL-3.0",
+      "topics": [
+        "cellular-automata",
+        "game",
+        "powder",
+        "powder-toy",
+        "sandbox",
+        "simulation"
+      ],
+      "learning_objectives": [
+        "open problems in abiogenesis",
+        "self-replication",
+        "open-ended evolution"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.ipynb"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "new_life-09",
+      "track": "new_life",
+      "repo": "ljvmiranda921/sprites-as-a-service",
+      "url": "https://github.com/ljvmiranda921/sprites-as-a-service",
+      "description": "Generate your personal 8-bit avatars using Cellular Automata, a mathematical model that simulates life, survival, and extinction",
+      "stars": 396,
+      "language": "Vue",
+      "license": "MIT",
+      "topics": [
+        "avatar-generator",
+        "cellular-automata",
+        "fastapi",
+        "nuxtjs",
+        "pixel-art",
+        "python",
+        "sprites",
+        "vuejs"
+      ],
+      "learning_objectives": [
+        "open problems in abiogenesis",
+        "self-replication",
+        "open-ended evolution"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.ipynb"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "new_life-10",
+      "track": "new_life",
+      "repo": "mxgmn/MarkovJunior",
+      "url": "https://github.com/mxgmn/MarkovJunior",
+      "description": "Probabilistic language based on pattern matching and constraint propagation, 153 examples",
+      "stars": 8509,
+      "language": "C#",
+      "license": "MIT",
+      "topics": [
+        "algorithms",
+        "cellular-automata",
+        "csharp",
+        "gamedev",
+        "language",
+        "markovjunior",
+        "probabilistic-programming",
+        "procedural-generation"
+      ],
+      "learning_objectives": [
+        "open problems in abiogenesis",
+        "self-replication",
+        "open-ended evolution"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md",
+        "*.ipynb"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "ai_ml-01",
+      "track": "ai_ml",
+      "repo": "tensorflow/tensorflow",
+      "url": "https://github.com/tensorflow/tensorflow",
+      "description": "An Open Source Machine Learning Framework for Everyone",
+      "stars": 201313,
+      "language": "C++",
+      "license": "Apache-2.0",
+      "topics": [
+        "deep-learning",
+        "deep-neural-networks",
+        "distributed",
+        "machine-learning",
+        "ml",
+        "neural-network",
+        "python",
+        "tensorflow"
+      ],
+      "learning_objectives": [
+        "representation learning",
+        "policy optimisation",
+        "evaluation harnesses"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "ai_ml-02",
+      "track": "ai_ml",
+      "repo": "AUTOMATIC1111/stable-diffusion-webui",
+      "url": "https://github.com/AUTOMATIC1111/stable-diffusion-webui",
+      "description": "Stable Diffusion web UI",
+      "stars": 165265,
+      "language": "Python",
+      "license": "AGPL-3.0",
+      "topics": [
+        "ai",
+        "ai-art",
+        "deep-learning",
+        "diffusion",
+        "gradio",
+        "image-generation",
+        "image2image",
+        "img2img"
+      ],
+      "learning_objectives": [
+        "representation learning",
+        "policy optimisation",
+        "evaluation harnesses"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "ai_ml-03",
+      "track": "ai_ml",
+      "repo": "rasbt/LLMs-from-scratch",
+      "url": "https://github.com/rasbt/LLMs-from-scratch",
+      "description": "Implement a ChatGPT-like LLM in PyTorch from scratch, step by step",
+      "stars": 107906,
+      "language": "Jupyter Notebook",
+      "license": "NOASSERTION",
+      "topics": [
+        "ai",
+        "artificial-intelligence",
+        "attention-mechanism",
+        "deep-learning",
+        "finetuning",
+        "from-scratch",
+        "generative-ai",
+        "gpt"
+      ],
+      "learning_objectives": [
+        "representation learning",
+        "policy optimisation",
+        "evaluation harnesses"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "ai_ml-04",
+      "track": "ai_ml",
+      "repo": "pytorch/pytorch",
+      "url": "https://github.com/pytorch/pytorch",
+      "description": "Tensors and Dynamic neural networks in Python with strong GPU acceleration",
+      "stars": 105172,
+      "language": "Python",
+      "license": "NOASSERTION",
+      "topics": [
+        "autograd",
+        "deep-learning",
+        "gpu",
+        "machine-learning",
+        "neural-network",
+        "numpy",
+        "python",
+        "tensor"
+      ],
+      "learning_objectives": [
+        "representation learning",
+        "policy optimisation",
+        "evaluation harnesses"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "ai_ml-05",
+      "track": "ai_ml",
+      "repo": "openai/gym",
+      "url": "https://github.com/openai/gym",
+      "description": "A toolkit for developing and comparing reinforcement learning algorithms.",
+      "stars": 37232,
+      "language": "Python",
+      "license": "NOASSERTION",
+      "topics": [],
+      "learning_objectives": [
+        "representation learning",
+        "policy optimisation",
+        "evaluation harnesses"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "ai_ml-06",
+      "track": "ai_ml",
+      "repo": "unslothai/unsloth",
+      "url": "https://github.com/unslothai/unsloth",
+      "description": "Local UI to run and train LLMs and diffusion models. Supports GGUF, MLX, Qwen3.8, DeepSeek-V4.1, MiniMax-H3, Gemma 4, FLUX and more.",
+      "stars": 79104,
+      "language": "Python",
+      "license": "Apache-2.0",
+      "topics": [
+        "agent",
+        "ai",
+        "chatgpt",
+        "deepseek",
+        "fine-tuning",
+        "gemma",
+        "image-generation",
+        "llama"
+      ],
+      "learning_objectives": [
+        "representation learning",
+        "policy optimisation",
+        "evaluation harnesses"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "ai_ml-07",
+      "track": "ai_ml",
+      "repo": "hiyouga/LlamaFactory",
+      "url": "https://github.com/hiyouga/LlamaFactory",
+      "description": "Unified Efficient Fine-Tuning of 100+ LLMs & VLMs (ACL 2024)",
+      "stars": 75912,
+      "language": "Python",
+      "license": "Apache-2.0",
+      "topics": [
+        "agent",
+        "ai",
+        "deepseek",
+        "fine-tuning",
+        "gemma",
+        "gpt",
+        "instruction-tuning",
+        "large-language-models"
+      ],
+      "learning_objectives": [
+        "representation learning",
+        "policy optimisation",
+        "evaluation harnesses"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "ai_ml-08",
+      "track": "ai_ml",
+      "repo": "keras-team/keras",
+      "url": "https://github.com/keras-team/keras",
+      "description": "Deep Learning for humans",
+      "stars": 64416,
+      "language": "Python",
+      "license": "Apache-2.0",
+      "topics": [
+        "data-science",
+        "deep-learning",
+        "jax",
+        "machine-learning",
+        "neural-networks",
+        "python",
+        "pytorch",
+        "tensorflow"
+      ],
+      "learning_objectives": [
+        "representation learning",
+        "policy optimisation",
+        "evaluation harnesses"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "ai_ml-09",
+      "track": "ai_ml",
+      "repo": "Lightning-AI/pytorch-lightning",
+      "url": "https://github.com/Lightning-AI/pytorch-lightning",
+      "description": "Pretrain, finetune ANY AI model of ANY size on 1 or 10,000+ GPUs with zero code changes.",
+      "stars": 31445,
+      "language": "Python",
+      "license": "Apache-2.0",
+      "topics": [
+        "ai",
+        "artificial-intelligence",
+        "data-science",
+        "deep-learning",
+        "machine-learning",
+        "python",
+        "pytorch"
+      ],
+      "learning_objectives": [
+        "representation learning",
+        "policy optimisation",
+        "evaluation harnesses"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "ai_ml-10",
+      "track": "ai_ml",
+      "repo": "scikit-learn/scikit-learn",
+      "url": "https://github.com/scikit-learn/scikit-learn",
+      "description": "scikit-learn: machine learning in Python",
+      "stars": 68025,
+      "language": "Python",
+      "license": "BSD-3-Clause",
+      "topics": [
+        "data-analysis",
+        "data-science",
+        "machine-learning",
+        "python",
+        "statistics"
+      ],
+      "learning_objectives": [
+        "representation learning",
+        "policy optimisation",
+        "evaluation harnesses"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "radio_frequency-01",
+      "track": "radio_frequency",
+      "repo": "greatscottgadgets/hackrf",
+      "url": "https://github.com/greatscottgadgets/hackrf",
+      "description": "low cost software radio platform",
+      "stars": 8203,
+      "language": "C",
+      "license": "GPL-2.0",
+      "topics": [
+        "hackrf",
+        "hardware",
+        "radio",
+        "rf",
+        "sdr"
+      ],
+      "learning_objectives": [
+        "IQ sampling",
+        "modulation/demodulation",
+        "spectrum analysis"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.cpp",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "radio_frequency-02",
+      "track": "radio_frequency",
+      "repo": "merbanan/rtl_433",
+      "url": "https://github.com/merbanan/rtl_433",
+      "description": "Program to decode radio transmissions from devices on the ISM bands (and other frequencies)",
+      "stars": 7915,
+      "language": "C",
+      "license": "GPL-2.0",
+      "topics": [
+        "433mhz",
+        "rf",
+        "rtl-sdr",
+        "sdr",
+        "sensors",
+        "signal-processing"
+      ],
+      "learning_objectives": [
+        "IQ sampling",
+        "modulation/demodulation",
+        "spectrum analysis"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.cpp",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "radio_frequency-03",
+      "track": "radio_frequency",
+      "repo": "fulldecent/system-bus-radio",
+      "url": "https://github.com/fulldecent/system-bus-radio",
+      "description": "Transmits AM radio on computers without radio transmitting hardware.",
+      "stars": 6729,
+      "language": "C",
+      "license": "MIT",
+      "topics": [
+        "airgap",
+        "communication",
+        "communication-protocol",
+        "electrical-engineering",
+        "engineering",
+        "equipment",
+        "exfiltration",
+        "low-level"
+      ],
+      "learning_objectives": [
+        "IQ sampling",
+        "modulation/demodulation",
+        "spectrum analysis"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.cpp",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "radio_frequency-04",
+      "track": "radio_frequency",
+      "repo": "gnuradio/gnuradio",
+      "url": "https://github.com/gnuradio/gnuradio",
+      "description": "GNU Radio – the Free and Open Software Radio Ecosystem",
+      "stars": 6330,
+      "language": "C++",
+      "license": "GPL-3.0",
+      "topics": [
+        "c-plus-plus",
+        "cybersecurity",
+        "dsp",
+        "flowgraph",
+        "gnu",
+        "gnuradio",
+        "python",
+        "radio"
+      ],
+      "learning_objectives": [
+        "IQ sampling",
+        "modulation/demodulation",
+        "spectrum analysis"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.cpp",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "radio_frequency-05",
+      "track": "radio_frequency",
+      "repo": "daniestevez/gr-satellites",
+      "url": "https://github.com/daniestevez/gr-satellites",
+      "description": "GNU Radio decoder for Amateur satellites",
+      "stars": 1000,
+      "language": "Jupyter Notebook",
+      "license": "GPL-3.0",
+      "topics": [
+        "ccsds",
+        "decoder",
+        "fec",
+        "gnuradio",
+        "satellite",
+        "sdr",
+        "telemetry"
+      ],
+      "learning_objectives": [
+        "IQ sampling",
+        "modulation/demodulation",
+        "spectrum analysis"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.cpp",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "radio_frequency-06",
+      "track": "radio_frequency",
+      "repo": "sgoudelis/ground-station",
+      "url": "https://github.com/sgoudelis/ground-station",
+      "description": "Browser-based ground station suite for celestial body, mission and satellite tracking, SDR reception, hardware control, and telemetry decoding",
+      "stars": 4879,
+      "language": "JavaScript",
+      "license": "GPL-3.0",
+      "topics": [
+        "antenna",
+        "bpsk",
+        "fft",
+        "fsk",
+        "ground-station",
+        "mission",
+        "nasa",
+        "python"
+      ],
+      "learning_objectives": [
+        "IQ sampling",
+        "modulation/demodulation",
+        "spectrum analysis"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.cpp",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "radio_frequency-07",
+      "track": "radio_frequency",
+      "repo": "AllenDowney/ThinkDSP",
+      "url": "https://github.com/AllenDowney/ThinkDSP",
+      "description": "Think DSP: Digital Signal Processing in Python, by Allen B. Downey.",
+      "stars": 4687,
+      "language": "Jupyter Notebook",
+      "license": "MIT",
+      "topics": [
+        "dsp",
+        "python",
+        "signal-processing",
+        "textbook"
+      ],
+      "learning_objectives": [
+        "IQ sampling",
+        "modulation/demodulation",
+        "spectrum analysis"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.cpp",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "radio_frequency-08",
+      "track": "radio_frequency",
+      "repo": "AzuraCast/AzuraCast",
+      "url": "https://github.com/AzuraCast/AzuraCast",
+      "description": "A self-hosted web radio management suite, including turnkey installer tools for the full radio software stack and a modern, easy-to-use web app to manage your stations.",
+      "stars": 4086,
+      "language": "PHP",
+      "license": "AGPL-3.0",
+      "topics": [
+        "icecast",
+        "liquidsoap",
+        "radio",
+        "radio-station",
+        "shoutcast",
+        "station",
+        "streaming",
+        "webcast"
+      ],
+      "learning_objectives": [
+        "IQ sampling",
+        "modulation/demodulation",
+        "spectrum analysis"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.cpp",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "radio_frequency-09",
+      "track": "radio_frequency",
+      "repo": "gqrx-sdr/gqrx",
+      "url": "https://github.com/gqrx-sdr/gqrx",
+      "description": "Software defined radio receiver powered by GNU Radio and Qt.",
+      "stars": 3719,
+      "language": "C++",
+      "license": "GPL-3.0",
+      "topics": [
+        "airspy",
+        "fft",
+        "funcube-dongle",
+        "gnuradio",
+        "gqrx",
+        "hackrf",
+        "hacktoberfest",
+        "qt"
+      ],
+      "learning_objectives": [
+        "IQ sampling",
+        "modulation/demodulation",
+        "spectrum analysis"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.cpp",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "radio_frequency-10",
+      "track": "radio_frequency",
+      "repo": "analogcode/Swift-Radio-Pro",
+      "url": "https://github.com/analogcode/Swift-Radio-Pro",
+      "description": "Professional Radio Station App for iOS!",
+      "stars": 2947,
+      "language": "Swift",
+      "license": "MIT",
+      "topics": [
+        "album-art",
+        "audio",
+        "audio-player",
+        "avplayer",
+        "itunes-api",
+        "lastfm",
+        "music",
+        "music-player"
+      ],
+      "learning_objectives": [
+        "IQ sampling",
+        "modulation/demodulation",
+        "spectrum analysis"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.cpp",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "math_synthesis-01",
+      "track": "math_synthesis",
+      "repo": "leanprover/lean4",
+      "url": "https://github.com/leanprover/lean4",
+      "description": "Lean 4 programming language and theorem prover",
+      "stars": 9895,
+      "language": "Lean",
+      "license": "Apache-2.0",
+      "topics": [
+        "lean",
+        "lean4"
+      ],
+      "learning_objectives": [
+        "formal proof",
+        "symbolic identities",
+        "cross-epoch formalisation"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.lean",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "math_synthesis-02",
+      "track": "math_synthesis",
+      "repo": "sympy/sympy",
+      "url": "https://github.com/sympy/sympy",
+      "description": "A computer algebra system written in pure Python",
+      "stars": 15071,
+      "language": "Python",
+      "license": "NOASSERTION",
+      "topics": [
+        "computer-algebra",
+        "hacktoberfest",
+        "math",
+        "python",
+        "science"
+      ],
+      "learning_objectives": [
+        "formal proof",
+        "symbolic identities",
+        "cross-epoch formalisation"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.lean",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "math_synthesis-03",
+      "track": "math_synthesis",
+      "repo": "rocq-prover/rocq",
+      "url": "https://github.com/rocq-prover/rocq",
+      "description": "The Rocq Prover is an interactive theorem prover, or proof assistant. It provides a formal language to write mathematical definitions, executable algorithms and theorems together with an environment for semi-interactive development of machine-checked proofs.",
+      "stars": 5661,
+      "language": "OCaml",
+      "license": "LGPL-2.1",
+      "topics": [
+        "coq",
+        "dependent-types",
+        "proof-assistant",
+        "theorem-proving"
+      ],
+      "learning_objectives": [
+        "formal proof",
+        "symbolic identities",
+        "cross-epoch formalisation"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.lean",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "math_synthesis-04",
+      "track": "math_synthesis",
+      "repo": "FStarLang/FStar",
+      "url": "https://github.com/FStarLang/FStar",
+      "description": "A Proof-oriented Programming Language",
+      "stars": 3136,
+      "language": "F*",
+      "license": "Apache-2.0",
+      "topics": [
+        "c-language",
+        "dependent-types",
+        "dijkstra-monads",
+        "f-sharp",
+        "fstar",
+        "interactive-theorem-proving",
+        "ocaml",
+        "program-proof"
+      ],
+      "learning_objectives": [
+        "formal proof",
+        "symbolic identities",
+        "cross-epoch formalisation"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.lean",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "math_synthesis-05",
+      "track": "math_synthesis",
+      "repo": "agda/agda",
+      "url": "https://github.com/agda/agda",
+      "description": "Agda is a dependently typed programming language / interactive theorem prover.",
+      "stars": 2965,
+      "language": "Haskell",
+      "license": "NOASSERTION",
+      "topics": [
+        "agda",
+        "dependent-types",
+        "programming-language",
+        "proof-assistant",
+        "type-theory"
+      ],
+      "learning_objectives": [
+        "formal proof",
+        "symbolic identities",
+        "cross-epoch formalisation"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.lean",
+        "*.md"
+      ],
+      "difficulty": "advanced",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    },
+    {
+      "id": "math_synthesis-06",
+      "track": "math_synthesis",
+      "repo": "leanprover-community/mathlib4",
+      "url": "https://github.com/leanprover-community/mathlib4",
+      "description": "The math library of Lean 4",
+      "stars": 4438,
+      "language": "Lean",
+      "license": "Apache-2.0",
+      "topics": [
+        "lean4"
+      ],
+      "learning_objectives": [
+        "formal proof",
+        "symbolic identities",
+        "cross-epoch formalisation"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.lean",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "math_synthesis-07",
+      "track": "math_synthesis",
+      "repo": "gap-system/gap",
+      "url": "https://github.com/gap-system/gap",
+      "description": "Main development repository for GAP - Groups, Algorithms, Programming, a System for Computational Discrete Algebra",
+      "stars": 1020,
+      "language": "GAP",
+      "license": "GPL-2.0",
+      "topics": [
+        "algebra",
+        "computer-algebra",
+        "computer-algebra-system",
+        "discrete-mathematics",
+        "group-theory",
+        "math",
+        "mathematics",
+        "representation-theory"
+      ],
+      "learning_objectives": [
+        "formal proof",
+        "symbolic identities",
+        "cross-epoch formalisation"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.lean",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "math_synthesis-08",
+      "track": "math_synthesis",
+      "repo": "flintlib/flint",
+      "url": "https://github.com/flintlib/flint",
+      "description": "FLINT (Fast Library for Number Theory)",
+      "stars": 675,
+      "language": "C",
+      "license": "LGPL-3.0",
+      "topics": [
+        "arbitrary-precision-arithmetic",
+        "computer-algebra",
+        "factorization",
+        "linear-algebra",
+        "number-theory",
+        "polynomial-arithmetic"
+      ],
+      "learning_objectives": [
+        "formal proof",
+        "symbolic identities",
+        "cross-epoch formalisation"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.lean",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "math_synthesis-09",
+      "track": "math_synthesis",
+      "repo": "sagemath/sage",
+      "url": "https://github.com/sagemath/sage",
+      "description": "Main repository of SageMath",
+      "stars": 2626,
+      "language": "Python",
+      "license": "NOASSERTION",
+      "topics": [],
+      "learning_objectives": [
+        "formal proof",
+        "symbolic identities",
+        "cross-epoch formalisation"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.lean",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board",
+      "pinned": true
+    },
+    {
+      "id": "math_synthesis-10",
+      "track": "math_synthesis",
+      "repo": "SciML/ModelingToolkit.jl",
+      "url": "https://github.com/SciML/ModelingToolkit.jl",
+      "description": "An acausal modeling framework for automatically parallelized scientific machine learning (SciML) in Julia. A computer algebra system for integrated symbolics for physics-informed machine learning and automated transformations of differential equations",
+      "stars": 1699,
+      "language": "Julia",
+      "license": "NOASSERTION",
+      "topics": [
+        "acausal",
+        "computer-algebra",
+        "dae",
+        "dde",
+        "delay-differential-equations",
+        "differential-equations",
+        "equation-based",
+        "julia"
+      ],
+      "learning_objectives": [
+        "formal proof",
+        "symbolic identities",
+        "cross-epoch formalisation"
+      ],
+      "ingest_patterns": [
+        "*.py",
+        "*.lean",
+        "*.md"
+      ],
+      "difficulty": "research",
+      "mode": "passive-indexing",
+      "phase": "pre_board"
+    }
+  ]
+}

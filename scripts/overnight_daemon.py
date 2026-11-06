@@ -13,6 +13,8 @@ Composes what already exists into the daemon core
   NEVER committed.
 - commit: one commit per applied patch, attributed to the daemon.
 - dream: one dreaming cycle per loop iteration, via `nexus.cli`.
+- learn: one ContinuousLearner passive cycle per iteration (internet syllabus
+  + 110-repo curriculum indexing), gated by PhaseGate; never a crawl or training.
 
 Stop conditions: kill-switch file, blackout windows (NEXUS_DAEMON_BLACKOUTS),
 token budget (NEXUS_DAILY_TOKEN_BUDGET over the spend ledger).
@@ -49,6 +51,9 @@ from nexus.application.autonomy.overnight_daemon import (  # noqa: E402
     PendingPatch,
     parse_blackouts,
 )
+from nexus.application.training.coding_store import CodingStore  # noqa: E402
+from nexus.application.training.continuous_learner import ContinuousLearner  # noqa: E402
+from nexus.infrastructure.adapters.discovery.loaders import load_curriculum  # noqa: E402
 
 KILL_SWITCH_FILE = ".nexus_overnight_stop"
 
@@ -186,6 +191,12 @@ def main() -> None:
         blackout_windows=parse_blackouts(os.environ.get("NEXUS_DAEMON_BLACKOUTS", "")),
         default_target=args.target,
         max_cycles=args.max_cycles,
+        # Non-stop *passive* learning: reviewed internet syllabus + 110-repo
+        # curriculum indexing. PhaseGate refuses training until post-board.
+        learn=ContinuousLearner(
+            store=CodingStore(store_path=root / "data" / "coding_examples.json"),
+            curriculum_loader=load_curriculum,
+        ).run_cycle,
     )
 
     print(f"[daemon] starting: kill-switch={KILL_SWITCH_FILE}, max-cycles={args.max_cycles}, dry-run={dry}")
@@ -193,7 +204,7 @@ def main() -> None:
     print(
         f"[daemon] stopped ({result.stopped_reason}): {result.cycles_run} cycle(s), "
         f"{result.heal_iterations} heal iteration(s), {result.patches_applied} patch(es) applied, "
-        f"{result.dreams_run} dream(s)"
+        f"{result.dreams_run} dream(s), {result.learning_cycles} passive learning cycle(s)"
     )
 
 

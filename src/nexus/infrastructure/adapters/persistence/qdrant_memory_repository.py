@@ -63,6 +63,20 @@ class QdrantMemoryRepository(MemoryRepository):
             replication_factor=self._replication_factor,
         )
 
+    async def seed_corpus(self, index, tenant_id: str = "default") -> dict:
+        """Populate vector memory with one provenance-tagged semantic memory per corpus record.
+
+        This is the passive ingestion half of the pre-board phase: no training,
+        no network calls beyond the configured Qdrant store, no generated facts.
+        ``CorpusSeeder`` is shared with the Neo4j adapter so both stores see the
+        same deterministic ids and metadata.
+        """
+        from nexus.application.discovery.seeding import CorpusSeeder
+
+        await self.ensure_collection(tenant_id=tenant_id)
+        report = await CorpusSeeder(index).seed_vectors(self, tenant_id=tenant_id)
+        return report.to_dict()
+
     async def store(self, memory: Memory, tenant_id: str = "default") -> None:
         if memory.embedding is None:
             memory.embedding = await self._embedder.embed(memory.content)

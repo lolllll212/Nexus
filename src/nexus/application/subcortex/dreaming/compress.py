@@ -8,7 +8,7 @@ The raw episodes are flagged `consolidated` for cold storage.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from nexus.domain.entities.memory import Memory, MemoryType
 from nexus.domain.ports.llm_provider import LLMProvider
@@ -101,3 +101,46 @@ class CompressionUseCase:
             episode.consolidated = True
         result.raw_transcripts_stored = len(distilled)
         return result
+
+
+# ── Background adapter consolidation (dream phase 1b) ──────────────────────
+
+
+@dataclass
+class AdapterConsolidationResult:
+    """Result of merging fast-learning adapter deltas during a dream cycle."""
+
+    subjects: int = 0
+    deltas_in: int = 0
+    weights_kept: int = 0
+    by_subject: dict = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        return {
+            "subjects": self.subjects,
+            "deltas_in": self.deltas_in,
+            "weights_kept": self.weights_kept,
+            "by_subject": dict(self.by_subject),
+        }
+
+
+def consolidate_adapters(deltas: list, max_rank: int = 8, decay: float = 0.9) -> AdapterConsolidationResult:
+    """Merge per-subject ``AdapterDelta`` objects from the neural mini-architecture.
+
+    Called from a background dreaming cycle; the pure merge algebra lives in
+    ``domain.value_objects.synapse`` so the exact same result is produced by
+    LoRA warm-starts and by tests. No weights are written to a model here.
+    """
+    from collections import defaultdict
+
+    from nexus.domain.value_objects.synapse import merge_adapter_deltas
+
+    grouped: dict[str, list] = defaultdict(list)
+    for delta in deltas:
+        grouped[getattr(delta, "subject", "unknown")].append(delta)
+    result = AdapterConsolidationResult(deltas_in=len(deltas), subjects=len(grouped))
+    for subject, history in sorted(grouped.items()):
+        merged = merge_adapter_deltas(history, max_rank=max_rank, decay=decay)
+        result.by_subject[subject] = merged.to_dict()
+        result.weights_kept += len(merged.weights)
+    return result

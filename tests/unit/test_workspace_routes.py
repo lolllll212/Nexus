@@ -11,9 +11,9 @@ Runs with zero external infra via the FakeContainer composition root.
 """
 
 import base64
+import io
 import sys
 import wave
-import io
 from pathlib import Path
 
 import pytest

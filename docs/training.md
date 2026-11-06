@@ -117,3 +117,96 @@ task queue") runs **both** tools and merges their data into one grounded
 answer; deep research consumes the blackboard as shared context. Tools that
 need what another tool knows get it through `bb_get(key)` or
 `run_tool_by_name(name, query)`.
+
+## 8. Autonomous discovery, curriculum and the phase gate
+
+The pre-board build is **passive by design**: it indexes data, seeds concept
+graphs and runs nightly evaluations. It does not train models, roll out
+simulations or synthesise theorems. `scripts/phase_gate.py` is the single
+source of truth for what is allowed:
+
+```bash
+python scripts/phase_gate.py --status                 # JSON phase + capabilities
+python scripts/phase_gate.py --require full_training # exit 2 while gated
+python scripts/phase_gate.py --unlock-training \
+    --pass-rate 0.9 --min-pass-rate 0.5              # post-board + eval gate
+```
+
+`NEXUS_BOARD_EXAM_END`, `NEXUS_PHASE_OVERRIDE` and
+`NEXUS_EVAL_MIN_PASS_RATE` configure it; see `docs/architecture-map.md` for the
+full ops table. The nightly workflow remains `.github/workflows/eval-nightly.yml`
+and the golden set remains `tests/eval/test_eval_gate.py`.
+
+### 110-repository curriculum
+
+`data/curriculum/repositories.json` holds exactly 110 real GitHub repositories:
+30 coding plus ten each in biology, cyber/OSINT, physics, chemistry, new-life
+problems, AI/ML, radio-frequency and math synthesis. Every entry is
+`mode="passive-indexing"` and `phase="pre_board"`. Rebuild or verify it with:
+
+```bash
+python scripts/build_curriculum.py --curate-only   # deterministic, no network
+python scripts/build_curriculum.py                 # refresh metadata via GitHub
+```
+
+`CurriculumIndex.validate()` checks the count, duplicate ids, GitHub URLs,
+ingest patterns and passive mode. `CurriculumIngester` only reads already
+checked-out repositories under `data/curriculum/checkouts`; it never clones or
+fetches.
+
+### Cross-epoch discovery corpus
+
+`data/discovery/corpus.json` contains 109 citable records and 102 typed links
+across ancient, classical, medieval, early-modern, modern and contemporary
+eras, including rejected and superseded frameworks. `scripts/build_corpus.py`
+regenerates it; `NEXUS_DISCOVERY_CORPUS` overrides the path. `CorpusIndex`
+provides term clusters, cross-epoch pairs and rejected-framework bridges, and
+`seed_corpus()` on the Neo4j / Qdrant adapters seeds them as UUIDv5 concepts and
+semantic memories without any training call.
+
+Historical identities (Brahmagupta-Fibonacci, Euler four-square, Degen's 1818
+eight-square, Sophie Germain, Lagrange/Binet-Cauchy, Hurwitz's 1-2-4-8 bound)
+are verified with exact integer arithmetic. The complexity firewall keeps
+`P vs NP`, ETH and SETH explicitly open: a generated candidate is always
+`unverified` unless a trusted checker, a hash-matched proof and at least two
+replications all agree. `plugins/math_tools` exposes these checks as plugin
+tools, plus tropical, Kleene/Lukasiewicz ternary, balanced-ternary,
+quaternion, modular and Boolean paradigm solvers.
+
+### Non-stop passive learning
+
+`ContinuousLearner` re-reads a reviewed 12-topic internet syllabus and the
+110-repo manifest every cycle, stores idempotent, verifiable
+`CodingExample` index records through `AutoLearner.learn_reference()`, and
+checks beyond-binary perception (trinary entropy and IQ/lab traces). No HTTP
+request is made. The overnight daemon runs one cycle per iteration after all
+kill-switch, blackout and budget gates; `DreamSessionUseCase` runs the same
+callable as optional Phase 0 and records the result as `passive_learning`.
+
+Dreaming also merges and prunes the subcortical neural mini-architecture's
+fast-weight `AdapterDelta`s (Phase 4b) and `LoRAPipeline` reports that
+consolidation on every result path. Full training still requires a passing
+golden-set eval and the post-board phase.
+
+### Simulation, robotics and defensive auditing
+
+`WorldSimulation` runs deterministic, invariant-checked models for physics
+(energy), chemistry (mass conservation), biology (SIR conservation), quantum
+(unit norm and Bell probabilities), exact math identities, coding scaffolds
+and 2D differential-drive robotics. `WorldSimulationUseCase` gates these
+rollouts, can hand coding scaffolds to `DockerSandbox.run_simulation_bundle()`
+for isolated execution, and stores verified reports as procedural memory.
+`GET /api/holo/robotics/scenarios` lists the virtual robotics curriculum;
+`POST /api/holo/robotics/simulate` runs a gated episode. `frontend/holo.html`
+and `frontend/workspace/robot.js` provide an offline browser preview.
+
+`POST /api/rea/deep-audit` composes a defensive REA MCP plan
+(`python scripts/rea_mcp.py --audit-plan <target>`), a bounded static scan,
+the passive security/OSINT posture and the shared execution-quality contract.
+`POST /api/rea/deep-audit` never executes an exploit and never applies a patch.
+The FastAPI app installs `TopLevelErrorHandler` globally: it redacts
+credentials, classifies the failure, grades the explanation, runs a defensive
+audit and only then invokes the policy-gated `SelfHealUseCase` when a DI
+container is attached. `python scripts/heal_loop.py --dry-run --deep-audit`
+adds the same read-only findings to patch proposals, which still require
+consensus review.

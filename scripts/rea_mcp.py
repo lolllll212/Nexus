@@ -16,6 +16,7 @@ Usage::
     python scripts/rea_mcp.py            # run the MCP server (stdio)
     python scripts/rea_mcp.py --doctor   # report node/entry/dist status
     python scripts/rea_mcp.py --print-command  # resolved argv as JSON
+    python scripts/rea_mcp.py --audit-plan <target>  # defensive REA audit plan
 """
 
 from __future__ import annotations
@@ -37,6 +38,51 @@ REA_DIST = REA_ROOT / "dist" / "mcp" / "main.js"
 # Explicit override, highest priority. Read via os.environ.get so the
 # env-var docs guard picks it up (see tests/eval/test_docs_env_vars.py).
 NODE_OVERRIDE_ENV = "NEXUS_REA_NODE"
+
+# Defensive-only deep-audit plan. REA's tools are execution-free static
+# analysers; NEXUS never asks them to exploit a finding or contact a host.
+REA_AUDIT_TOOLS: dict[str, str] = {
+    "inspect_pe_resources": "PE32/PE32+ resource inventory (offline)",
+    "inspect_electron_fuses": "Electron fuse wire bytes + derived implications (offline)",
+    "inspect_sqlite_database": "SQLite schema + sampled rows (offline)",
+    "analyze_javascript_application": "Execution-free JavaScript app graph (offline)",
+}
+
+
+def audit_plan(target: str) -> dict:
+    """Compose a defensive REA audit plan for bugs/loopholes in a target.
+
+    The plan is data, not execution. The backend REA router runs each tool via
+    the MCP bridge and feeds the results to ``DeepAuditUseCase``.
+    """
+    suffix = Path(target).suffix.lower()
+    tools: list[str] = []
+    if suffix in {".js", ".mjs", ".cjs", ".ts", ".tsx", ".html", ""}:
+        tools.append("analyze_javascript_application")
+    if suffix in {".exe", ".dll", ".node", ".bin"}:
+        tools.append("inspect_pe_resources")
+    if suffix in {".asar", ".app"}:
+        tools.append("inspect_electron_fuses")
+    if suffix in {".db", ".sqlite", ".sqlite3"}:
+        tools.append("inspect_sqlite_database")
+    if not tools:
+        tools = ["analyze_javascript_application", "inspect_pe_resources"]
+    return {
+        "target": target,
+        "mode": "defensive-static",
+        "network_calls": 0,
+        "ready": REA_DIST.is_file(),
+        "tools": [
+            {"tool": name, "args": {"path": target}, "purpose": REA_AUDIT_TOOLS[name]}
+            for name in dict.fromkeys(tools)
+        ],
+        "guardrails": [
+            "no payload execution",
+            "no active network scanning",
+            "no credential collection",
+            "findings require human review before patching",
+        ],
+    }
 
 
 def _candidate_nodes() -> list[Path]:
@@ -170,6 +216,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args and args[0] in ("--doctor", "doctor"):
         return _doctor()
+
+    if args and args[0] == "--audit-plan":
+        target = args[1] if len(args) > 1 else "."
+        print(json.dumps(audit_plan(target), indent=2))
+        return 0
 
     if args and args[0] == "--print-command":
         try:

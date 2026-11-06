@@ -63,3 +63,46 @@ class PruningUseCase:
                 await self._concept_repo.upsert_connection(conn, tenant_id=tenant_id)
 
         return result
+
+
+# ── Background adapter pruning (dream phase 2b) ────────────────────────────
+
+
+@dataclass
+class AdapterPruningResult:
+    subjects: int = 0
+    weights_before: int = 0
+    weights_after: int = 0
+
+    @property
+    def weights_pruned(self) -> int:
+        return max(0, self.weights_before - self.weights_after)
+
+    def to_dict(self) -> dict:
+        return {
+            "subjects": self.subjects,
+            "weights_before": self.weights_before,
+            "weights_after": self.weights_after,
+            "weights_pruned": self.weights_pruned,
+        }
+
+
+def prune_adapters(
+    deltas: list, threshold: float = 0.05, max_rank: int = 8
+) -> tuple[list, AdapterPruningResult]:
+    """Drop near-zero fast weights and cap rank during background dreaming.
+
+    Returns the pruned deltas plus a report. ``PruningUseCase`` (above) handles
+    vector/synapse pruning; this handles the *adapter* weights that LoRA will
+    warm-start from, so both kinds of forgetting happen in the same cycle.
+    """
+    from nexus.domain.value_objects.synapse import prune_adapter_delta
+
+    result = AdapterPruningResult(subjects=len({getattr(d, "subject", "?") for d in deltas}))
+    kept = []
+    for delta in deltas:
+        result.weights_before += len(getattr(delta, "weights", {}))
+        pruned = prune_adapter_delta(delta, threshold=threshold, max_rank=max_rank)
+        result.weights_after += len(pruned.weights)
+        kept.append(pruned)
+    return kept, result

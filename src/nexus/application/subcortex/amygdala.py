@@ -93,3 +93,22 @@ class AmygdalaUseCase:
             )
         )
         return result
+
+
+# Mini-architecture hook: every subcortical module exposes the same small
+# signature so ``neural_core.NeuralMiniArchitecture`` can assemble them without
+# importing (or being imported by) this module.
+NEURAL_MODULE = "amygdala"
+
+
+def module_signature() -> dict:
+    return {
+        "name": NEURAL_MODULE,
+        "role": "valence tagging (survival/utility priority)",
+        "input": "text or signal dict",
+        "output": "ValenceTag",
+        "fast_learning": True,
+    }
+
+
+setattr(AmygdalaUseCase, "module_signature", staticmethod(module_signature))

@@ -38,7 +38,12 @@ class CodingExample:
     success_count: int = 0
     fail_count: int = 0
     avg_rating: float = 0.0
-    source: str = "manual"  # manual | auto-learned | imported | git
+    source: str = "manual"  # manual | auto-learned | imported | git | curriculum
+    # Multi-domain curriculum provenance (see application/training/curriculum.py).
+    # Defaults keep older JSON snapshots and existing callers byte-compatible.
+    domain: str = "coding"
+    repo_id: str = ""
+    curriculum_track: str = ""
     # Vector search support
     embedding: list[float] = field(default_factory=list)
 
