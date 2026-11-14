@@ -38,6 +38,17 @@ the `Container` class. See [Ops configuration](#ops-configuration).
 |---|---|---|---|
 | `ports/secrets.py` | `SecretStore` | `EnvSecretStore`, or `ChainedSecretStore` over `JsonFileSecretStore` when NEXUS_SECRET_BACKEND is set to json:<path> | same |
 | `ports/auth.py` | `Authenticator` | `ApiKeyAuthenticator` | same |
+| `ports/auth.py` | `AuthProvider` | `EnterpriseAuthProvider` | same |
+| `ports/auth.py` | `TokenService` | `JWTTokenService` / `HS256TokenService` | same |
+| `ports/auth.py` | `PermissionService` | `EnterprisePermissionService` | same |
+| `ports/auth.py` | `UserRepository` | `InMemoryUserRepository` | same |
+| `ports/auth.py` | `OrganizationRepository` | `InMemoryOrganizationRepository` | same |
+| `ports/auth.py` | `OrganizationMemberRepository` | `InMemoryOrganizationMemberRepository` | same |
+| `ports/auth.py` | `ProjectRepository` | `InMemoryProjectRepository` | same |
+| `ports/auth.py` | `ProjectMemberRepository` | `InMemoryProjectMemberRepository` | same |
+| `ports/auth.py` | `APIKeyRepository` | `InMemoryAPIKeyRepository` | same |
+| `ports/auth.py` | `SessionRepository` | `InMemorySessionRepository` | same |
+| `ports/auth.py` | `AuditLogRepository` | `InMemoryAuditLogRepository` | same |
 | `ports/observability.py` | `Tracer` | `OTELTracer` if `config.otel_enabled`, else `LoggingTracer` | same |
 | `ports/observability.py` | `Metrics` | `OTELMetrics` if `config.otel_enabled`, else `InMemoryMetrics` | same |
 | `ports/activity_feed.py` | `ActivityFeed` | `InMemoryActivityFeed` | same |
@@ -171,7 +182,7 @@ through the output guardrail, and computes personal/admin-tenant quality
 summaries from `domain/value_objects/ai_feedback.py`. See
 [Modern AI Platform](ai-platform.md) for the API and operator contract.
 
-## Built-in tools (51)
+## Built-in tools (60)
 
 Registered by `BuiltinToolRegistry(default_builtin_tools())`; handlers live in
 `infrastructure/adapters/execution/extended_tools.py`.
@@ -184,10 +195,12 @@ Registered by `BuiltinToolRegistry(default_builtin_tools())`; handlers live in
 `write_files`, `batch_edit_files`, `move_path`, `copy_path`,
 `delete_directory`, `json_query`, `json_transform`,
 `current_datetime`, `diff_text`, `hash_text`, `base64_encode`, `git_info`,
-`http_request`, `grep`, `system_info`, `find_databases`, `query_database`,
-`process_multimodal_media`, `pytest_runner`, `csv_query`, `memory_graph_query`,
-`code_search_semantic`, `dependency_audit`, `regex_extract`,
-`screenshot`, `mouse_click`, `keyboard_type`.
+`git_commit`, `git_push`, `git_pull`, `http_request`, `grep`, `system_info`,
+`find_databases`, `query_database`, `process_multimodal_media`, `pytest_runner`,
+`csv_query`, `memory_graph_query`, `code_search_semantic`, `dependency_audit`,
+`regex_extract`, `screenshot`, `mouse_click`, `keyboard_type`,
+`blender_create_object`, `blender_set_transform`, `blender_set_material`,
+`blender_physics_sim`, `blender_render_scene`, `blender_inspect_blend`.
 
 The coding power tools are designed for existing projects larger than a
 single file. `project_scan` maps languages, manifests, frameworks,
@@ -384,6 +397,10 @@ mentions a variable the code never reads.
 |---|---|
 | `NEXUS_LLM_MAX_TOKENS` | Max tokens per completion (`8192`). |
 | `NEXUS_NVIDIA_API_KEY` | Key for the `nvidia`/`nim` provider; falls back to `NVIDIA_API_KEY` then `NIM_API_KEY`. |
+| `NEXUS_NIM_MAX_RETRIES` | Max retry attempts for HTTP 429 rate limits (`6`). |
+| `NEXUS_JWT_SECRET` | Secret key for JWT token signing (`HS256`) or path to PEM file for `RS256`. Required for production. |
+| `NEXUS_NIM_MAX_RETRY_DELAY` | Max delay per retry in seconds (`120`). |
+| `NEXUS_NIM_FALLBACK_ON_RATE_LIMIT` | Fall back to simulated response after retries exhausted (`true`). |
 | `NEXUS_EMBEDDING_MODEL` | Embedding model name (`text-embedding-3-large`). |
 | `NEXUS_EMBEDDING_BASE_URL` | Base URL for the embedding provider, for a local server. |
 | `NEXUS_EMBEDDING_DIMENSION` | Embedding vector width (`1536`); must match what the model actually returns. |

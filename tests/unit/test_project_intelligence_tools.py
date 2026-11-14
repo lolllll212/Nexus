@@ -86,8 +86,8 @@ def test_project_intelligence_tools_are_registered_and_prompted() -> None:
     assert PROJECT_INTELLIGENCE_TOOLS <= defined
     assert PROJECT_INTELLIGENCE_TOOLS <= registered
     assert PROJECT_INTELLIGENCE_TOOLS <= set(EXTENDED_HANDLERS)
-    assert len(registered) == 51
-    assert len(EXTENDED_HANDLERS) == 51
+    assert len(registered) == 57
+    assert len(EXTENDED_HANDLERS) == 60
     for tool_id in PROJECT_INTELLIGENCE_TOOLS:
         assert f'"tool_id": "{tool_id}"' in REACT_SYSTEM_PROMPT
     assert "never print a full suspected secret" in REACT_SYSTEM_PROMPT

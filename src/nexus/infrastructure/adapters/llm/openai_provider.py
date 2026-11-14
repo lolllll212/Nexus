@@ -9,18 +9,50 @@ optional `base_url` - a pure config change, no new adapter required.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncGenerator
 
-from nexus.domain.exceptions import LLMUnavailableError
+from nexus.domain.exceptions import LLMRateLimitError, LLMUnavailableError
 from nexus.domain.ports.llm_provider import StreamingLLMProvider
 from nexus.domain.value_objects.schema import JSONSchema
+from nexus.domain.value_objects.token_usage import record_usage, usage_from_response
+
+
+def _is_rate_limit_error(exc: Exception) -> bool:
+    """True when a provider exception represents HTTP 429 throttling."""
+    if exc.__class__.__name__ == "RateLimitError":
+        return True
+    status = getattr(exc, "status_code", None)
+    if status == 429:
+        return True
+    text = str(exc).lower()
+    return "429" in text or "rate limit" in text or "too many requests" in text
+
+
+def _retry_after_seconds(exc: Exception) -> float | None:
+    """Extract the provider's Retry-After hint in seconds, if present."""
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", None)
+    if not headers:
+        return None
+    try:
+        raw = headers.get("retry-after") or headers.get("Retry-After")
+    except Exception:
+        return None
+    if raw is None:
+        return None
+    try:
+        return max(0.0, float(raw))
+    except (TypeError, ValueError):
+        return None
 
 
 class OpenAIProvider(StreamingLLMProvider):
     """Implements LLMProvider + StreamingLLMProvider via an OpenAI-compatible API."""
 
     supports_native_tool_calls = True
+    supports_json_mode = True
 
     def __init__(
         self,
@@ -45,10 +77,14 @@ class OpenAIProvider(StreamingLLMProvider):
     def _client(self):
         from openai import AsyncOpenAI
 
-        # Local endpoints use a 2.5s timeout/one retry; remote endpoints use 20s/two retries.
+        # Local endpoints get a real generation budget, not a socket check: a
+        # 7-9B model on CPU/consumer GPU routinely needs more than a second for
+        # the first token, and a 2.5s ceiling made every local request time out
+        # and silently fall back to the degraded template. Remote endpoints
+        # keep a shorter budget because a hung API should fail fast.
         is_local = bool(self._base_url and ("localhost" in self._base_url or "127.0.0.1" in self._base_url))
         timeout = (
-            self._timeout_override if self._timeout_override is not None else (2.5 if is_local else 20.0)
+            self._timeout_override if self._timeout_override is not None else (120.0 if is_local else 20.0)
         )
         max_retries = 1 if is_local else 2
 
@@ -58,15 +94,35 @@ class OpenAIProvider(StreamingLLMProvider):
             )
         return AsyncOpenAI(api_key=self._api_key, timeout=timeout, max_retries=max_retries)
 
+    async def _create_with_retry(self, **kwargs):
+        """Chat completion with bounded exponential backoff on HTTP 429."""
+        attempts = 3
+        for attempt in range(attempts):
+            try:
+                return await self._client().chat.completions.create(**kwargs)
+            except Exception as exc:
+                if not _is_rate_limit_error(exc):
+                    raise
+                retry_after = _retry_after_seconds(exc)
+                if attempt == attempts - 1:
+                    raise LLMRateLimitError(
+                        f"LLM rate limit exceeded: {exc}", retry_after=retry_after
+                    ) from exc
+                delay = retry_after if retry_after is not None else min(2.0**attempt, 8.0)
+                delay = max(0.0, min(float(delay), 30.0))
+                await asyncio.sleep(delay)
+        raise AssertionError("unreachable")
+
     async def complete(
         self,
         messages: list[dict[str, str]],
         temperature: float = 0.7,
         max_tokens: int | None = None,
         tools: list[dict] | None = None,
+        *,
+        response_format: dict | None = None,
     ) -> str:
         try:
-            client = self._client()
             kwargs: dict = {
                 "model": self._model,
                 "messages": messages,
@@ -75,8 +131,15 @@ class OpenAIProvider(StreamingLLMProvider):
             }
             if tools:
                 kwargs["tools"] = tools
-            resp = await client.chat.completions.create(**kwargs)
+            if response_format:
+                kwargs["response_format"] = response_format
+            resp = await self._create_with_retry(**kwargs)
+            usage = usage_from_response(resp, model=self._model, provider="openai")
+            if usage is not None:
+                record_usage(usage)
             return resp.choices[0].message.content or ""
+        except LLMRateLimitError:
+            raise
         except Exception as exc:
             raise LLMUnavailableError(str(exc)) from exc
 
@@ -89,8 +152,7 @@ class OpenAIProvider(StreamingLLMProvider):
     ) -> dict:
         """Native OpenAI function-calling. Returns structured tool call or text."""
         try:
-            client = self._client()
-            resp = await client.chat.completions.create(
+            resp = await self._create_with_retry(
                 model=self._model,
                 messages=messages,
                 tools=tools,
@@ -98,6 +160,9 @@ class OpenAIProvider(StreamingLLMProvider):
                 max_tokens=max_tokens or self._default_max_tokens,
             )
             msg = resp.choices[0].message
+            usage = usage_from_response(resp, model=self._model, provider="openai")
+            if usage is not None:
+                record_usage(usage)
 
             # Model chose to call a tool
             if msg.tool_calls:
@@ -111,6 +176,8 @@ class OpenAIProvider(StreamingLLMProvider):
 
             # Model returned a text answer
             return {"type": "text", "content": msg.content or ""}
+        except LLMRateLimitError:
+            raise
         except Exception as exc:
             raise LLMUnavailableError(str(exc)) from exc
 
@@ -124,14 +191,18 @@ class OpenAIProvider(StreamingLLMProvider):
             {"role": "user", "content": content},
         ]
         try:
-            client = self._client()
-            resp = await client.chat.completions.create(
+            resp = await self._create_with_retry(
                 model=self._model,
                 messages=messages,
                 response_format={"type": "json_object"},
             )
             text = resp.choices[0].message.content or "{}"
+            usage = usage_from_response(resp, model=self._model, provider="openai")
+            if usage is not None:
+                record_usage(usage)
             return json.loads(text)
+        except LLMRateLimitError:
+            raise
         except Exception as exc:
             raise LLMUnavailableError(str(exc)) from exc
 

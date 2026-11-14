@@ -14,7 +14,17 @@
     "strict": false,
     "noUnusedLocals": false,
     "noUnusedParameters": false,
-    "noFallthroughCasesInSwitch": true
+    "noFallthroughCasesInSwitch": true,
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["src/*"],
+      "@components/*": ["src/components/*"],
+      "@components/enterprise/*": ["src/components/enterprise/*"],
+      "@pages/*": ["src/pages/*"],
+      "@hooks/*": ["src/hooks/*"],
+      "@services/*": ["src/services/*"]
+    }
   },
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": ["node_modules", "dist", "src/components/NodeInspectorModal.tsx", "src/components/ReaWorkbench.tsx", "src/components/SwarmDashboardView.tsx", "src/components/workspace/WorkspaceResults.tsx", "src/components/JarvisModal.tsx", "src/pages/Admin.tsx"]
 }

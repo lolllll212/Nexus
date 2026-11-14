@@ -52,7 +52,8 @@ from nexus.application.tools.self_heal import SelfHealUseCase
 from nexus.domain.ports.activity_feed import ActivityFeed
 
 # Ports (abstractions)
-from nexus.domain.ports.auth import Authenticator
+from nexus.domain.ports.auth import Authenticator, AuthProvider, TokenService
+from nexus.infrastructure.auth.token_service import HS256TokenService, JWTTokenService
 from nexus.domain.ports.autonomy import AutonomyPolicy
 from nexus.domain.ports.cognition import ActionPolicyStore, CorticalColumnRegistry
 from nexus.domain.ports.cost_tracker import CostTracker
@@ -267,6 +268,9 @@ class Container:
         self.secrets: SecretStore = self._build_secret_store()
         self._resolve_secrets_into_config()
         self.authenticator: Authenticator = self._build_authenticator()
+        self.auth_provider: AuthProvider = self._build_auth_provider()
+        self.token_service_hs256: HS256TokenService = self._build_token_service_hs256()
+        self.token_service_jwt: JWTTokenService = self._build_token_service_jwt()
         self.tracer: Tracer = self._build_tracer()
         self.metrics: Metrics = self._build_metrics()
         self.cost_tracker: CostTracker = self._build_cost_tracker()
@@ -485,6 +489,56 @@ class Container:
         from nexus.infrastructure.adapters.auth.api_key_authenticator import ApiKeyAuthenticator
 
         return ApiKeyAuthenticator(self.config.api_keys)
+
+    def _build_token_service_hs256(self) -> HS256TokenService:
+        from nexus.infrastructure.auth.token_service import HS256TokenService
+        return HS256TokenService()
+
+    def _build_token_service_jwt(self) -> JWTTokenService:
+        from nexus.infrastructure.auth.token_service import JWTTokenService
+        return JWTTokenService()
+
+    def _build_auth_provider(self) -> AuthProvider:
+        from nexus.infrastructure.auth.provider import EnterpriseAuthProvider
+        from nexus.infrastructure.auth.repositories import (
+            InMemoryUserRepository,
+            InMemoryOrganizationRepository,
+            InMemoryOrganizationMemberRepository,
+            InMemoryProjectRepository,
+            InMemoryProjectMemberRepository,
+            InMemoryAPIKeyRepository,
+            InMemorySessionRepository,
+            InMemoryAuditLogRepository,
+        )
+        from nexus.infrastructure.auth.permissions import EnterprisePermissionService
+        from nexus.infrastructure.auth.mfa import MFAService
+
+        user_repo = InMemoryUserRepository()
+        org_repo = InMemoryOrganizationRepository()
+        org_member_repo = InMemoryOrganizationMemberRepository()
+        project_repo = InMemoryProjectRepository()
+        project_member_repo = InMemoryProjectMemberRepository()
+        api_key_repo = InMemoryAPIKeyRepository()
+        session_repo = InMemorySessionRepository()
+        audit_repo = InMemoryAuditLogRepository()
+
+        token_service = self._build_token_service_hs256()
+        permission_service = EnterprisePermissionService(org_member_repo)
+        mfa_service = MFAService()
+
+        return EnterpriseAuthProvider(
+            user_repo=user_repo,
+            org_repo=org_repo,
+            org_member_repo=org_member_repo,
+            project_repo=project_repo,
+            project_member_repo=project_member_repo,
+            api_key_repo=api_key_repo,
+            session_repo=session_repo,
+            audit_repo=audit_repo,
+            token_service=token_service,
+            permission_service=permission_service,
+            mfa_service=mfa_service,
+        )
 
     def _build_tracer(self) -> Tracer:
         if self.config.otel_enabled:

@@ -138,11 +138,7 @@ class RedisActionPolicyStore(ActionPolicyStore):
             "stage": (
                 "cold_start"
                 if success_rate < 0.33
-                else "learning"
-                if success_rate < 0.66
-                else "advancing"
-                if success_rate < 0.85
-                else "advanced"
+                else "learning" if success_rate < 0.66 else "advancing" if success_rate < 0.85 else "advanced"
             ),
             "from_timestamp": from_timestamp.isoformat() if from_timestamp else None,
             "to_timestamp": to_timestamp.isoformat() if to_timestamp else None,

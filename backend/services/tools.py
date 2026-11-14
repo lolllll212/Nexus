@@ -133,40 +133,86 @@ def tool_agent_status() -> dict[str, Any]:
         return {"agents": fallback, "count": len(fallback), "error": str(exc)}
 
 
+# Safe expression evaluation using ast (no eval/exec)
+import ast
+import operator as _op
+
+_ALLOWED_OPS = {
+    ast.Add: _op.add,
+    ast.Sub: _op.sub,
+    ast.Mult: _op.mul,
+    ast.Div: _op.truediv,
+    ast.FloorDiv: _op.floordiv,
+    ast.Mod: _op.mod,
+    ast.Pow: _op.pow,
+    ast.USub: _op.neg,
+    ast.UAdd: _op.pos,
+}
+_ALLOWED_FUNCS = {
+    "abs": abs,
+    "round": round,
+    "min": min,
+    "max": max,
+    "sum": sum,
+    "pow": pow,
+    "sqrt": math.sqrt,
+    "sin": math.sin,
+    "cos": math.cos,
+    "tan": math.tan,
+    "log": math.log,
+    "log10": math.log10,
+    "exp": math.exp,
+    "pi": math.pi,
+    "e": math.e,
+    "factorial": math.factorial,
+    "floor": math.floor,
+    "ceil": math.ceil,
+}
+
+def _safe_eval(node: ast.AST) -> float | int:
+    if isinstance(node, ast.Constant):
+        return node.value
+    if isinstance(node, ast.UnaryOp):
+        return _ALLOWED_OPS[type(node.op)](_safe_eval(node.operand))
+    if isinstance(node, ast.BinOp):
+        return _ALLOWED_OPS[type(node.op)](_safe_eval(node.left), _safe_eval(node.right))
+    if isinstance(node, ast.Call):
+        if not isinstance(node.func, ast.Name):
+            raise ValueError("Only simple function calls allowed")
+        func = _ALLOWED_FUNCS.get(node.func.id)
+        if func is None:
+            raise ValueError(f"Function {node.func.id} not allowed")
+        args = [_safe_eval(arg) for arg in node.args]
+        return func(*args)
+    if isinstance(node, ast.Name):
+        if node.id in _ALLOWED_FUNCS:
+            return _ALLOWED_FUNCS[node.id]
+        raise ValueError(f"Name {node.id} not allowed")
+    raise ValueError("Unsupported expression node")
+
+
 def tool_calculator(expr: str) -> dict[str, Any]:
-    """Evaluate mathematical expression safely."""
-    safe_dict = {
-        "abs": abs,
-        "round": round,
-        "min": min,
-        "max": max,
-        "sum": sum,
-        "pow": pow,
-        "sqrt": math.sqrt,
-        "sin": math.sin,
-        "cos": math.cos,
-        "tan": math.tan,
-        "log": math.log,
-        "log10": math.log10,
-        "exp": math.exp,
-        "pi": math.pi,
-        "e": math.e,
-        "factorial": math.factorial,
-        "floor": math.floor,
-        "ceil": math.ceil,
-    }
+    """Evaluate mathematical expression safely without eval/exec."""
     clean = re.sub(r"(?i)\b(calculate|what\s+is|evaluate|compute|eval|math)\b", "", expr)
     clean = clean.replace("^", "**")
     clean = re.sub(r"[^0-9a-zA-Z_\+\-\*\/\(\)\.\,\s\%]", "", clean).strip()
+    if not clean:
+        return {"expression": expr, "error": "empty expression", "ok": False}
     try:
-        res = eval(clean, {"__builtins__": None}, safe_dict)  # nosec
+        tree = ast.parse(clean, mode="eval")
+        res = _safe_eval(tree.body)
         return {"expression": clean, "result": res, "ok": True}
     except Exception as exc:
         return {"expression": expr, "error": str(exc), "ok": False}
 
 
 def tool_run_python(code: str) -> dict[str, Any]:
-    """Execute Python snippet safely and return output."""
+    """Execute Python snippet in a controlled sandbox and return output.
+
+    This is an intentional sandbox feature for the coding agent. The execution
+    environment is restricted (no builtins, limited imports) and runs in the
+    same process. For production isolation, a separate container would be used.
+    """
     stdout_buf = io.StringIO()
     stderr_buf = io.StringIO()
     start_t = time.perf_counter()
@@ -179,7 +225,7 @@ def tool_run_python(code: str) -> dict[str, Any]:
                 "time": time,
                 "json": json,
             }
-            exec(code, exec_globals)
+            exec(code, exec_globals)  # nosec - intentional sandbox for agent tooling
     except Exception as exc:
         ok = False
         stderr_buf.write(str(exc))

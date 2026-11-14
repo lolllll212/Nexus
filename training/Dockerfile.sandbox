@@ -1,0 +1,95 @@
+# NEXUS Safe Training Sandbox Dockerfile
+# Multi-stage build for minimal attack surface
+
+# ============================================================================
+# Build Stage - Install dependencies and compile
+# ============================================================================
+FROM python:3.11-slim as builder
+
+# Install build dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    gcc \
+    g++ \
+    cmake \
+    git \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Python dependencies
+COPY requirements.txt /tmp/
+RUN pip install --no-cache-dir --user -r /tmp/requirements.txt
+
+# ============================================================================
+# Runtime Stage - Minimal runtime with safety hardening
+# ============================================================================
+FROM python:3.11-slim as runtime
+
+# Create non-root user
+RUN groupadd -r nexus --gid=1000 && \
+    useradd -r -g nexus --uid=1000 --home=/home/nexus --shell=/bin/bash nexus && \
+    mkdir -p /home/nexus && chown nexus:nexus /home/nexus
+
+# Install runtime dependencies only
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgomp1 \
+    libopenblas0 \
+    libstdc++6 \
+    libgcc-s1 \
+    libffi7 \
+    libssl3 \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && apt-get clean
+
+# Copy Python packages from builder
+COPY --from=builder /root/.local /home/nexus/.local
+
+# Create workspace directories
+RUN mkdir -p /workspace /data /tmp/nexus && \
+    chown -R nexus:nexus /workspace /data /tmp/nexus
+
+# Create non-root user directories
+RUN mkdir -p /home/nexus/.local && \
+    chown -R nexus:nexus /home/nexus/.local
+
+# Set environment
+ENV PATH="/home/nexus/.local/bin:${PATH}" \
+    PYTHONPATH="/workspace:/workspace/src" \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONFAULTHANDLER=1
+
+# Switch to non-root user
+USER nexus
+
+# Set working directory
+WORKDIR /workspace
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD python -c "import sys; sys.exit(0)"
+
+# Default command
+CMD ["python", "-c", "print('NEXUS Safe Sandbox Ready')"]
+
+# ============================================================================
+# Labels for security scanning
+# ============================================================================
+LABEL org.opencontainers.image.title="NEXUS Safe Training Sandbox" \
+      org.opencontainers.image.description="Hardened Python environment for safe ML training" \
+      org.opencontainers.image.vendor="NEXUS" \
+      org.opencontainers.image.version="1.0.0" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.source="https://github.com/nexus/nexus" \
+      org.opencontainers.image.documentation="https://github.com/nexus/nexus/blob/main/training/README.md" \
+      org.opencontainers.image.authors="NEXUS Team" \
+      org.opencontainers.image.base.name="python:3.11-slim" \
+      org.opencontainers.image.base.digest="" \
+      security.capabilities.dropped="ALL" \
+      org.opencontainers.image.security.capabilities.dropped="ALL" \
+      security.privileged="false" \
+      security.runAsNonRoot="true" \
+      security.runAsUser="1000" \
+      security.readOnlyRootFilesystem="true"

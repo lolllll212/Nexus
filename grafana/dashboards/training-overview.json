@@ -1,0 +1,140 @@
+{
+  "dashboard": {
+    "uid": "nexus-training-overview",
+    "title": "NEXUS Training Overview",
+    "tags": ["nexus", "training", "mlops"],
+    "timezone": "utc",
+    "schemaVersion": 16,
+    "version": 1,
+    "refresh": "30s",
+    "time": {
+      "from": "now-1h",
+      "to": "now"
+    },
+    "panels": [
+      {
+        "id": 1,
+        "title": "Training Loss",
+        "type": "graph",
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "training_loss",
+            "legendFormat": "Loss",
+            "refId": "A"
+          }
+        ],
+        "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8}
+      },
+      {
+        "id": 2,
+        "title": "Training Accuracy",
+        "type": "graph",
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "training_accuracy",
+            "legendFormat": "Accuracy",
+            "refId": "A"
+          }
+        ],
+        "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8}
+      },
+      {
+        "id": 3,
+        "title": "Learning Rate",
+        "type": "graph",
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "learning_rate",
+            "legendFormat": "LR",
+            "refId": "A"
+          }
+        ],
+        "gridPos": {"x": 0, "y": 8, "w": 6, "h": 6}
+      },
+      {
+        "id": 4,
+        "title": "GPU Utilization",
+        "type": "graph",
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "DCGM_FI_DEV_GPU_UTIL",
+            "legendFormat": "GPU {{gpu}}",
+            "refId": "A"
+          }
+        ],
+        "gridPos": {"x": 6, "y": 8, "w": 6, "h": 6}
+      },
+      {
+        "id": 5,
+        "title": "GPU Memory Usage",
+        "type": "graph",
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "DCGM_FI_DEV_FB_USED / DCGM_FI_DEV_FB_TOTAL * 100",
+            "legendFormat": "GPU {{gpu}} %",
+            "refId": "A"
+          }
+        ],
+        "gridPos": {"x": 12, "y": 8, "w": 6, "h": 6}
+      },
+      {
+        "id": 6,
+        "title": "Training Throughput",
+        "type": "graph",
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "rate(training_samples_processed_total[5m])",
+            "legendFormat": "samples/sec",
+            "refId": "A"
+          }
+        ],
+        "gridPos": {"x": 18, "y": 8, "w": 6, "h": 6}
+      },
+      {
+        "id": 7,
+        "title": "Epoch Progress",
+        "type": "progressbar",
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "current_epoch / total_epochs * 100",
+            "legendFormat": "Progress %",
+            "refId": "A"
+          }
+        ],
+        "gridPos": {"x": 0, "y": 14, "w": 12, "h": 4}
+      },
+      {
+        "id": 8,
+        "title": "Loss Components",
+        "type": "graph",
+        "datasource": "Prometheus",
+        "targets": [
+          {
+            "expr": "loss_cross_entropy",
+            "legendFormat": "Cross Entropy",
+            "refId": "A"
+          },
+          {
+            "expr": "loss_regularization",
+            "legendFormat": "Regularization",
+            "refId": "B"
+          },
+          {
+            "expr": "loss_auxiliary",
+            "legendFormat": "Auxiliary",
+            "refId": "C"
+          }
+        ],
+        "gridPos": {"x": 12, "y": 14, "w": 12, "h": 8}
+      }
+    ]
+  },
+  "overwrite": true
+}

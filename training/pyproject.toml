@@ -1,0 +1,82 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nexus-training"
+version = "1.0.0"
+description = "NEXUS Training Pipeline"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "torch>=2.0.0",
+    "torchvision>=0.15.0",
+    "torchaudio>=2.0.0",
+    "numpy>=1.24.0",
+    "scipy>=1.10.0",
+    "aiohttp>=3.8.0",
+    "asyncio-throttle>=1.0.0",
+    "pandas>=2.0.0",
+    "pyarrow>=12.0.0",
+    "scikit-learn>=1.3.0",
+    "tensorboard>=2.13.0",
+    "wandb>=0.15.0",
+    "gymnasium>=0.28.0",
+    "pygame>=2.5.0",
+    "pyyaml>=6.0",
+    "msgpack>=1.0.0",
+    "tqdm>=4.65.0",
+    "rich>=13.0.0",
+    "python-dotenv>=1.0.0",
+    "psutil>=5.9.0",
+    "docker>=6.0.0",
+    "aiofiles>=23.0.0",
+    "python-multipart>=0.0.6",
+    "uvicorn>=0.23.0",
+    "fastapi>=0.100.0",
+    "pydantic>=2.0.0",
+    "pydantic-settings>=2.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0.0",
+    "black>=23.0.0",
+    "ruff>=0.0.280",
+    "mypy>=1.0.0",
+]
+distributed = [
+    "ray>=2.5.0",
+    "horovod>=0.28.0",
+]
+automl = [
+    "optuna>=3.0.0",
+    "ax-platform>=0.2.0",
+]
+viz = [
+    "matplotlib>=3.7.0",
+    "seaborn>=0.12.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["training*"]
+
+[tool.setuptools.package-dir]
+"" = "."
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+select = ["E", "F", "I", "N", "W", "UP", "B", "C4", "SIM", "T20", "T10"]
+ignore = ["E501", "B008"]
+
+[tool.black]
+line-length = 100
+target-version = ["py311"]
+
+[tool.mypy]
+python_version = "3.11"
+warn_return_any = true
+warn_unused_ignore = true
+disallow_untyped_defs = true

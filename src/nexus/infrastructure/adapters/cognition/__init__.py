@@ -103,11 +103,7 @@ class InMemoryActionPolicyStore(ActionPolicyStore):
             from_timestamp = now - timedelta(hours=window_hours)
         if to_timestamp is None:
             to_timestamp = now
-        return [
-            o
-            for o in self._outcomes
-            if from_timestamp <= o["occurred_at"] <= to_timestamp
-        ]
+        return [o for o in self._outcomes if from_timestamp <= o["occurred_at"] <= to_timestamp]
 
     async def improvement_metrics(
         self,
@@ -141,16 +137,20 @@ class InMemoryActionPolicyStore(ActionPolicyStore):
         # Improvement score: weight recent outcomes more heavily, so a policy
         # that starts poor ("bottom") and gets good ("advance") scores high.
         now = self._now() if to_timestamp is None else to_timestamp
-        span_hours = max((now - from_timestamp).total_seconds() / 3600.0, 1e-6) if from_timestamp else float(window_hours)
+        span_hours = (
+            max((now - from_timestamp).total_seconds() / 3600.0, 1e-6)
+            if from_timestamp
+            else float(window_hours)
+        )
         weights = []
         for o in outcomes:
             age_hours = max((now - o["occurred_at"]).total_seconds() / 3600.0, 0.0)
             recency = max(0.0, 1.0 - age_hours / span_hours)
             weights.append(recency)
         weight_sum = sum(weights) or 1.0
-        weighted_success = sum(
-            (1.0 if o["succeeded"] else 0.0) * w for o, w in zip(outcomes, weights)
-        ) / weight_sum
+        weighted_success = (
+            sum((1.0 if o["succeeded"] else 0.0) * w for o, w in zip(outcomes, weights)) / weight_sum
+        )
         weighted_reward = sum(o["reward"] * w for o, w in zip(outcomes, weights)) / weight_sum
 
         # Stage the agent: cold_start -> learning -> advancing -> advanced

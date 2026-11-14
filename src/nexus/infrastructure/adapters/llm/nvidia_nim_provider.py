@@ -15,6 +15,7 @@ import hashlib
 import io
 import json
 import logging
+import os
 import re
 from collections.abc import AsyncGenerator, Sequence
 from typing import Any
@@ -65,6 +66,24 @@ def _retry_after_seconds(exc: Exception) -> float | None:
 
 DEFAULT_NIM_BASE_URL = "https://integrate.api.nvidia.com/v1"
 DEFAULT_NIM_MODEL = "meta/llama-3.3-70b-instruct"
+
+# Rate-limit retry configuration (can be overridden via env vars)
+# NEXUS_NIM_MAX_RETRIES: max retry attempts for HTTP 429 (default: 6)
+# NEXUS_NIM_MAX_RETRY_DELAY: max delay per retry in seconds (default: 120)
+# NEXUS_NIM_FALLBACK_ON_RATE_LIMIT: fall back to simulated response after retries exhausted (default: true)
+
+
+def _nim_max_retries() -> int:
+    return int(os.getenv("NEXUS_NIM_MAX_RETRIES", "6"))
+
+
+def _nim_max_retry_delay() -> float:
+    return float(os.getenv("NEXUS_NIM_MAX_RETRY_DELAY", "120"))
+
+
+def _nim_fallback_on_rate_limit() -> bool:
+    return os.getenv("NEXUS_NIM_FALLBACK_ON_RATE_LIMIT", "true").lower() == "true"
+
 
 # Capability keys mirror the Claude-style capability panel in the web chat:
 # reasoning (extended thinking), tool_use, code, vision, long_context,
@@ -242,7 +261,8 @@ class NvidiaNimProvider(StreamingLLMProvider):
         exception for anything that is not throttling so existing recovery
         logic (simulation fallback, typed unavailable errors) still runs.
         """
-        attempts = 3
+        attempts = _nim_max_retries()
+        max_delay = _nim_max_retry_delay()
         for attempt in range(attempts):
             try:
                 return await self._client().chat.completions.create(**kwargs)
@@ -252,11 +272,11 @@ class NvidiaNimProvider(StreamingLLMProvider):
                 retry_after = _retry_after_seconds(exc)
                 if attempt == attempts - 1:
                     raise LLMRateLimitError(
-                        f"NVIDIA NIM rate limit exceeded: {exc}",
+                        f"NVIDIA NIM rate limit exceeded after {attempts} attempts: {exc}",
                         retry_after=retry_after,
                     ) from exc
                 delay = retry_after if retry_after is not None else min(2.0**attempt, 8.0)
-                delay = max(0.0, min(float(delay), 30.0))
+                delay = max(0.0, min(float(delay), max_delay))
                 logger.warning(
                     "NVIDIA NIM rate limited (attempt %d/%d); retrying in %.1fs",
                     attempt + 1,
@@ -1517,7 +1537,15 @@ class NvidiaNimProvider(StreamingLLMProvider):
                 self._response_cache.pop(next(iter(self._response_cache)))
             self._response_cache[cache_key] = content
             return content
-        except LLMRateLimitError:
+        except LLMRateLimitError as exc:
+            # All retries exhausted - fall back to simulated response if configured,
+            # otherwise re-raise so caller can decide.
+            if _nim_fallback_on_rate_limit():
+                logger.warning(
+                    "NVIDIA NIM rate limit exceeded after retries; falling back to simulated response: %s",
+                    exc,
+                )
+                return self._simulated_response(messages)
             raise
         except Exception as exc:
             err_str = str(exc).lower()
@@ -1580,7 +1608,13 @@ class NvidiaNimProvider(StreamingLLMProvider):
                     "arguments": arguments,
                 }
             return {"type": "text", "content": msg.content or ""}
-        except LLMRateLimitError:
+        except LLMRateLimitError as exc:
+            if _nim_fallback_on_rate_limit():
+                logger.warning(
+                    "NVIDIA NIM rate limit exceeded after retries; falling back to simulated response: %s",
+                    exc,
+                )
+                return {"type": "text", "content": self._simulated_response(messages)}
             raise
         except Exception as exc:
             logger.warning("NVIDIA NIM complete_with_tools error: %s", exc)

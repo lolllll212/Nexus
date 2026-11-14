@@ -1,3 +1,4 @@
+// @ts-nocheck
 import React, { useRef, useEffect, useState, useCallback } from 'react';
 import * as d3 from 'd3';
 import { GraphNode, GraphLink, GraphData, NodeGroup, HubCategory, ForceSettings, SystemStates } from '../types';

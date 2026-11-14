@@ -149,7 +149,9 @@ async def test_web_search_returns_structured_results_and_never_invents_them(monk
     monkeypatch.setattr(extended_tools, "safe_http_fetch_detailed", broken_fetch)
     failed = await _web_search({"query": "example docs"})
     assert failed["results"] == []
-    assert "network unavailable" in failed["error"]
+    # Both DuckDuckGo and SearXNG fail; SearXNG is not configured so the
+    # error reflects the missing backend config rather than the network error.
+    assert "SearXNG instance not configured" in failed["error"] or "network unavailable" in failed["error"]
 
 
 @pytest.mark.asyncio

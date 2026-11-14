@@ -31,6 +31,18 @@ class LLMUnavailableError(NexusError):
     """The LLM provider is unreachable or returned an error."""
 
 
+class LLMRateLimitError(LLMUnavailableError):
+    """The model provider rate-limited the request (HTTP 429).
+
+    Carries the provider's ``Retry-After`` hint (seconds) when it sends one,
+    so the caller can back off instead of treating it as a generic outage.
+    """
+
+    def __init__(self, message: str, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
 class ContextWindowExceededError(NexusError):
     """Working context exceeded the model's window."""
 

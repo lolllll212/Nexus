@@ -57,6 +57,19 @@
   .nexus-crosslinks a:hover { color:#eafff8; border-color:rgba(125,255,217,.55); }
   .nexus-crosslinks a:focus-visible, .dock-btn:focus-visible, #chat-latest:focus-visible { outline:2px solid #00f0ff; outline-offset:2px; }
 
+  /* Accessibility: visually hidden but accessible to screen readers */
+  .visually-hidden {
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px !important;
+    padding: 0 !important;
+    margin: -1px !important;
+    overflow: hidden !important;
+    clip: rect(0, 0, 0, 0) !important;
+    white-space: nowrap !important;
+    border: 0 !important;
+  }
+
   .sec-label { font-family:"SF Mono",ui-monospace,Menlo,monospace; font-size:9px;
     letter-spacing:.3em; color:#6f8f86; margin:14px 18px 8px; display:flex; align-items:center; justify-content:space-between; }
 
@@ -334,6 +347,8 @@
 <div id="graph"></div>
 <div id="vignette"></div>
 
+<main id="main-content" role="main">
+
 <!-- Top-Center Unified Toolbar -->
 <div id="top-toolbar">
   <button class="tbtn" id="btn-view-mode" title="Toggle 2D / 3D Layout">3D</button>
@@ -347,11 +362,11 @@
     <button class="tbtn" id="btn-forces" title="Physics & Forces">⚙ FORCES</button>
     <div class="popover-menu" id="forces-popover">
       <div class="fslider">
-        <span>Repel (<b id="lbl-repel">80</b>)</span>
+        <label for="f-repel" style="width: 78px;">Repel (<b id="lbl-repel">80</b>)</label>
         <input type="range" id="f-repel" min="10" max="600" value="80">
       </div>
       <div class="fslider">
-        <span>Link (<b id="lbl-link">60</b>)</span>
+        <label for="f-link" style="width: 78px;">Link (<b id="lbl-link">60</b>)</label>
         <input type="range" id="f-link" min="20" max="220" value="60">
       </div>
       <div class="sec-label" style="margin:4px 0;">DISPLAY</div>
@@ -369,9 +384,11 @@
   <div class="popover-menu" id="rea-popover">
     <div class="sec-label" style="margin:0 0 4px;">REA WORKBENCH</div>
     <div class="rea-row">
+      <label for="rea-tool" style="width: 80px;">Tool</label>
       <select id="rea-tool"></select>
     </div>
     <div class="rea-row">
+      <label for="rea-path" style="width: 80px;">Target</label>
       <input id="rea-path" placeholder="Target path (binary / app / file)" autocomplete="off"
              value="vendor/rea/node_modules/@lydell/node-pty-win32-x64/conpty_console_list.node" />
     </div>
@@ -385,6 +402,7 @@
       <div class="bp-row"><b>No blueprints yet</b><span></span></div>
     </div>
     <div class="rea-row">
+      <label for="rea-bp-q" style="width: 80px;">Search</label>
       <input id="rea-bp-q" placeholder="Search blueprints..." autocomplete="off" />
       <button class="tbtn" id="btn-rea-bp-find" style="padding:6px 10px;">GO</button>
     </div>
@@ -411,6 +429,7 @@
   </div>
 
   <div id="search-box">
+    <label for="search" class="visually-hidden">Search knowledge graph</label>
     <input id="search" placeholder="Search knowledge..." autocomplete="off" />
     <span class="key-hint">/</span>
   </div>
@@ -442,6 +461,7 @@
 
     <!-- Inline Note Editor -->
     <div id="ins-editor-wrap">
+      <label for="ins-editor" class="visually-hidden">Edit note content</label>
       <textarea id="ins-editor" placeholder="Markdown note content..."></textarea>
       <div class="editor-actions">
         <button class="btn-sm btn-save" id="btn-save-note">Save Changes</button>
@@ -506,7 +526,9 @@
       <div class="status-gem" id="dock-gem"></div>
       <span class="status-text" id="dock-status">IDLE</span>
     </div>
+    <label for="dock-model" class="visually-hidden">Active model</label>
     <select class="model-badge" id="dock-model" title="Active model - local or NVIDIA NIM" style="appearance:none;-webkit-appearance:none;cursor:pointer;background:transparent;border:none;outline:none;max-width:200px;"></select>
+    <label for="msg" class="visually-hidden">Message input</label>
     <input id="msg" placeholder="Ask NEXUS or press M to speak..." autocomplete="off" />
     <div class="dock-btn" id="mic" title="Voice (M)">🎙</div>
     <div class="dock-btn" id="stop-chat" title="Stop generation" role="button" tabindex="0" aria-label="Stop generation" style="display:none;color:#ff9a9a;">■</div>
@@ -2029,5 +2051,6 @@ setInterval(async () => {
 }, LLM_POLL);
 
 </script>
+</main>
 </body>
 </html>

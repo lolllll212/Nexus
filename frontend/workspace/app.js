@@ -209,8 +209,19 @@ function wireAudio(card) {
     if (Number.isFinite(audio.duration)) audio.currentTime = ratio * audio.duration;
     paint();
   });
-  audio.addEventListener('play', () => { button.innerHTML = '<svg class="nx-icon"><use href="#i-pause"/></svg>'; });
-  audio.addEventListener('pause', () => { button.innerHTML = '<svg class="nx-icon"><use href="#i-play"/></svg>'; });
+  function setButtonIcon(button, iconHref) {
+    // Safe DOM manipulation instead of innerHTML to avoid XSS risk
+    button.innerHTML = ''; // Clear first
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.className = 'nx-icon';
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', iconHref);
+    svg.appendChild(use);
+    button.appendChild(svg);
+  }
+
+  audio.addEventListener('play', () => { setButtonIcon(button, '#i-pause'); });
+  audio.addEventListener('pause', () => { setButtonIcon(button, '#i-play'); });
   audio.addEventListener('timeupdate', paint);
   audio.addEventListener('loadedmetadata', paint);
   audio.addEventListener('ended', () => { audio.currentTime = 0; paint(); });

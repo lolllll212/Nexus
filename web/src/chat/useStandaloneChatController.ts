@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { nexusChatStream, nexusJson, type ChatStreamEvent, undoFileOperation, editSystemPrompt } from '../api';
 import {

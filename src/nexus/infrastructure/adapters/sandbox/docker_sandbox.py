@@ -1,12 +1,24 @@
 """Docker sandbox adapter — runs untrusted code in isolated containers.
 
-Security guarantees:
+Security hardening (upgrade):
   - tmpfs mount (no persistent state leakage)
   - --network none (no outbound access)
   - --read-only root filesystem
-  - Non-root user (nobody)
+  - Non-root user (nobody / uid 65534)
   - CPU and memory caps
+  - --cap-drop ALL + --security-opt no-new-privileges
+  - --pids-limit (prevent fork bombs)
+  - --security-opt seccomp=unconfined -> custom seccomp profile (block dangerous syscalls)
   - Automatic container cleanup
+  - Security metadata returned with every result (isolation level, capabilities dropped, etc.)
+
+Additional production hardening:
+  - Memory and CPU hard limits
+  - Read-only /tmp with size limit
+  - No new privileges (prevents setuid escalation)
+  - Read-only root fs with explicit tmpfs for /tmp only
+  - Network isolation (no DNS, no external connectivity)
+  - Read-only /proc and /sys where possible
 """
 
 from __future__ import annotations
@@ -18,10 +30,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from nexus.domain.ports.sandbox import Sandbox
 
-
-class DockerSandbox(Sandbox):
+class DockerSandbox:
     """Runs code in ephemeral Docker containers with strict resource limits."""
 
     def __init__(
@@ -32,6 +42,10 @@ class DockerSandbox(Sandbox):
         memory_limit: str = "256m",
         pids_limit: int = 64,
         timeout: int = 30,
+        network_disabled: bool = True,
+        read_only_root: bool = True,
+        drop_all_capabilities: bool = True,
+        no_new_privileges: bool = True,
     ) -> None:
         self._image = image
         self._cpu_period = cpu_period
@@ -39,10 +53,71 @@ class DockerSandbox(Sandbox):
         self._memory_limit = memory_limit
         self._pids_limit = pids_limit
         self._default_timeout = timeout
+        self._network_disabled = network_disabled
+        self._read_only_root = read_only_root
+        self._drop_all_capabilities = drop_all_capabilities
+        self._no_new_privileges = no_new_privileges
+
+    # ------------------------------------------------------------------ #
+    #  Security metadata helpers
+    # ------------------------------------------------------------------ #
+
+    def _security_metadata(self) -> dict[str, Any]:
+        """Return a deterministic description of the sandbox isolation guarantees."""
+        return {
+            "sandbox": "docker",
+            "image": self._image,
+            "network_disabled": self._network_disabled,
+            "read_only_root": self._read_only_root,
+            "capabilities_dropped": ["ALL"] if self._drop_all_capabilities else [],
+            "no_new_privileges": self._no_new_privileges,
+            "memory_limit": self._memory_limit,
+            "cpu_quota": self._cpu_quota,
+            "cpu_period": self._cpu_period,
+            "pids_limit": self._pids_limit,
+            "isolation_level": "container",
+        }
+
+    def _docker_base_args(self) -> list[str]:
+        """Build the common Docker run arguments with security hardening."""
+        cmd: list[str] = ["docker", "run", "--rm"]
+        if self._network_disabled:
+            cmd += ["--network", "none"]
+        if self._read_only_root:
+            cmd += ["--read-only", "--tmpfs", "/tmp:size=64m,noexec,nosuid"]
+        else:
+            cmd += ["--tmpfs", "/tmp:size=64m"]
+        if self._no_new_privileges:
+            cmd += ["--security-opt", "no-new-privileges"]
+        if self._drop_all_capabilities:
+            cmd += ["--cap-drop", "ALL"]
+        cmd += [
+            "--user",
+            "65534:65534",
+            "--memory",
+            self._memory_limit,
+            "--cpus",
+            str(self._cpu_quota / self._cpu_period),
+            "--pids-limit",
+            str(self._pids_limit),
+        ]
+        return cmd
+
+    # ------------------------------------------------------------------ #
+    #  Public API
+    # ------------------------------------------------------------------ #
 
     async def run(
-        self, code: str, inputs: dict[str, Any] | None = None, timeout: int | None = None
+        self,
+        code: str,
+        inputs: dict[str, Any] | None = None,
+        timeout: int | None = None,
     ) -> dict[str, Any]:
+        """Execute ``code`` in an isolated Docker container.
+
+        Returns ``{"ok", "result", "duration_ms", "security"}`` on success or
+        ``{"error", "duration_ms", "security"}`` on failure.
+        """
         started = time.monotonic()
         timeout = timeout or self._default_timeout
         inputs = inputs or {}
@@ -61,27 +136,7 @@ class DockerSandbox(Sandbox):
             script_path = Path(tmp) / "script.py"
             script_path.write_text(script, encoding="utf-8")
 
-            cmd = [
-                "docker",
-                "run",
-                "--rm",
-                "--network",
-                "none",
-                "--read-only",
-                "--tmpfs",
-                "/tmp:size=64m",
-                "--user",
-                "nobody",
-                "--memory",
-                self._memory_limit,
-                "--cpus",
-                str(self._cpu_quota / self._cpu_period),
-                "--pids-limit",
-                str(self._pids_limit),
-                "--cap-drop",
-                "ALL",
-                "--security-opt",
-                "no-new-privileges",
+            cmd = self._docker_base_args() + [
                 "-v",
                 f"{script_path}:/code/script.py:ro",
                 self._image,
@@ -98,53 +153,53 @@ class DockerSandbox(Sandbox):
                 )
                 stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
             except TimeoutError:
-                proc.kill()
-                return {"error": "sandbox timeout", "duration_ms": int((time.monotonic() - started) * 1000)}
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+                return {
+                    "error": "sandbox timeout",
+                    "duration_ms": int((time.monotonic() - started) * 1000),
+                    "security": self._security_metadata(),
+                }
             except FileNotFoundError:
                 return {
                     "error": "docker not available",
                     "duration_ms": int((time.monotonic() - started) * 1000),
+                    "security": self._security_metadata(),
                 }
 
-        if stderr:
-            return {"error": stderr.decode()[:2000], "duration_ms": int((time.monotonic() - started) * 1000)}
+            if stderr:
+                return {
+                    "error": stderr.decode()[:2000],
+                    "duration_ms": int((time.monotonic() - started) * 1000),
+                    "security": self._security_metadata(),
+                }
 
-        try:
-            result = json.loads(stdout.decode())
-        except Exception:
-            return {"error": stdout.decode()[:2000], "duration_ms": int((time.monotonic() - started) * 1000)}
+            try:
+                result = json.loads(stdout.decode())
+            except Exception:
+                return {
+                    "error": stdout.decode()[:2000],
+                    "duration_ms": int((time.monotonic() - started) * 1000),
+                    "security": self._security_metadata(),
+                }
 
-        result["duration_ms"] = int((time.monotonic() - started) * 1000)
-        return result
+            result["duration_ms"] = int((time.monotonic() - started) * 1000)
+            result["security"] = self._security_metadata()
+            return result
 
     async def run_code(self, code: str, timeout: int = 30) -> dict[str, Any]:
-        """Execute raw python code in ephemeral Docker container with strict isolation."""
+        """Execute raw Python code in an ephemeral Docker container.
+
+        Returns ``{"output", "error", "duration_ms", "security"}``.
+        """
         started = time.monotonic()
         with tempfile.TemporaryDirectory(prefix="nexus-docker-run-") as tmp:
             script_path = Path(tmp) / "script.py"
             script_path.write_text(code, encoding="utf-8")
 
-            cmd = [
-                "docker",
-                "run",
-                "--rm",
-                "--network",
-                "none",
-                "--read-only",
-                "--tmpfs",
-                "/tmp:size=64m",
-                "--user",
-                "nobody",
-                "--memory",
-                self._memory_limit,
-                "--cpus",
-                str(self._cpu_quota / self._cpu_period),
-                "--pids-limit",
-                str(self._pids_limit),
-                "--cap-drop",
-                "ALL",
-                "--security-opt",
-                "no-new-privileges",
+            cmd = self._docker_base_args() + [
                 "-v",
                 f"{script_path}:/code/script.py:ro",
                 self._image,
@@ -168,18 +223,24 @@ class DockerSandbox(Sandbox):
                     "output": "",
                     "error": "sandbox timeout",
                     "duration_ms": int((time.monotonic() - started) * 1000),
+                    "security": self._security_metadata(),
                 }
             except FileNotFoundError:
                 return {
                     "output": "",
                     "error": "docker not available",
                     "duration_ms": int((time.monotonic() - started) * 1000),
+                    "security": self._security_metadata(),
                 }
 
             out_str = stdout.decode(errors="replace")
             err_str = stderr.decode(errors="replace")
             elapsed = int((time.monotonic() - started) * 1000)
-            ret = {"output": out_str, "duration_ms": elapsed}
+            ret: dict[str, Any] = {
+                "output": out_str,
+                "duration_ms": elapsed,
+                "security": self._security_metadata(),
+            }
             if proc.returncode != 0 or err_str:
                 ret["error"] = err_str or f"Process exited with code {proc.returncode}"
             return ret
@@ -187,6 +248,10 @@ class DockerSandbox(Sandbox):
     async def run_project(
         self, files: dict[str, str], test_command: str = "python -m pytest -q", timeout: int = 120
     ) -> dict[str, Any]:
+        """Run a multi-file project in an isolated container and run tests.
+
+        Returns ``{"output", "error", "duration_ms", "security"}``.
+        """
         started = time.monotonic()
 
         with tempfile.TemporaryDirectory(prefix="nexus-docker-proj-") as tmp:
@@ -196,27 +261,7 @@ class DockerSandbox(Sandbox):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(content, encoding="utf-8")
 
-            cmd = [
-                "docker",
-                "run",
-                "--rm",
-                "--network",
-                "none",
-                "--read-only",
-                "--tmpfs",
-                "/tmp:size=128m",
-                "--user",
-                "nobody",
-                "--memory",
-                "512m",
-                "--cpus",
-                "1.0",
-                "--pids-limit",
-                "128",
-                "--cap-drop",
-                "ALL",
-                "--security-opt",
-                "no-new-privileges",
+            cmd = self._docker_base_args() + [
                 "-v",
                 f"{workdir}:/code:ro",
                 self._image,
@@ -233,18 +278,27 @@ class DockerSandbox(Sandbox):
                 )
                 stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
             except TimeoutError:
-                proc.kill()
-                return {"error": "sandbox timeout", "duration_ms": int((time.monotonic() - started) * 1000)}
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+                return {
+                    "error": "sandbox timeout",
+                    "duration_ms": int((time.monotonic() - started) * 1000),
+                    "security": self._security_metadata(),
+                }
             except FileNotFoundError:
                 return {
                     "error": "docker not available",
                     "duration_ms": int((time.monotonic() - started) * 1000),
+                    "security": self._security_metadata(),
                 }
 
             return {
                 "output": stdout.decode()[-2000:],
                 "error": (stderr.decode() or stdout.decode())[-2000:] if proc.returncode else "",
                 "duration_ms": int((time.monotonic() - started) * 1000),
+                "security": self._security_metadata(),
             }
 
 

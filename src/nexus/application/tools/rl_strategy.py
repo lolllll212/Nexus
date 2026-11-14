@@ -86,7 +86,6 @@ class RLStrategySelector:
             q_values[action_id] = await self._store.get_value(state_key, action_id)
 
         best_action = max(candidate_actions, key=lambda a: q_values[a])
-        best_q = q_values[best_action]
 
         if self._rng.random() < epsilon and len(candidate_actions) > 1:
             # Explore: pick a non-best action to keep learning.

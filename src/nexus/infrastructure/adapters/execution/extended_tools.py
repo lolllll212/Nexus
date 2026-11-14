@@ -661,8 +661,15 @@ async def _terminate_process_group(proc: asyncio.subprocess.Process) -> None:
     if proc.returncode is not None:
         return
 
+    # On Windows, signal.SIGKILL doesn't exist and os.killpg is unavailable.
+    # Use proc.terminate() (SIGTERM equivalent) and proc.kill() (TerminateProcess).
+    # On POSIX, prefer killpg to reap the whole process group.
+    has_killpg = hasattr(os, "killpg")
+    has_sigkill = hasattr(signal, "SIGKILL")
+    has_sigterm = hasattr(signal, "SIGTERM")
+
     def _signal_group(sig: signal.Signals) -> bool:
-        if not hasattr(os, "killpg"):
+        if not has_killpg:
             return False
         try:
             os.killpg(proc.pid, sig)
@@ -670,22 +677,38 @@ async def _terminate_process_group(proc: asyncio.subprocess.Process) -> None:
         except (ProcessLookupError, PermissionError, OSError):
             return False
 
-    if not _signal_group(signal.SIGTERM):
+    # Try process-group SIGTERM (POSIX) or proc.terminate() (Windows)
+    if has_sigterm and not _signal_group(signal.SIGTERM):
         try:
             proc.terminate()
         except ProcessLookupError:
             return
+    elif not has_sigterm:
+        # Windows: no SIGTERM, just terminate
+        try:
+            proc.terminate()
+        except ProcessLookupError:
+            return
+
     try:
         await asyncio.wait_for(proc.wait(), timeout=1.0)
         return
     except TimeoutError:
         pass
 
-    if not _signal_group(signal.SIGKILL):
+    # Try process-group SIGKILL (POSIX) or proc.kill() (Windows)
+    if has_sigkill and not _signal_group(signal.SIGKILL):
         try:
             proc.kill()
         except ProcessLookupError:
             return
+    elif not has_sigkill:
+        # Windows: no SIGKILL, use kill() which calls TerminateProcess
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            return
+
     try:
         await asyncio.wait_for(proc.wait(), timeout=1.0)
     except TimeoutError:
@@ -12416,6 +12439,7 @@ EXTENDED_HANDLERS: dict[str, Any] = {
     "git_commit": _git_commit,
     "git_push": _git_push,
     "git_pull": _git_pull,
+    "git_diff": _git_diff,
     "http_request": _http_request,
     "grep": _grep,
     "system_info": _system_info,

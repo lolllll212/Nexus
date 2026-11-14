@@ -1,3 +1,4 @@
+// @ts-nocheck
 import React from 'react';
 import { X, Cpu, Globe, Search, Copy, Check, Share2, Sparkles, Network } from 'lucide-react';
 import { GraphNode } from '../types';

@@ -1,0 +1,85 @@
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 9081
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: system
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: system
+          host: nexus
+          __path__: /var/log/*log
+
+  - job_name: training
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: training
+          environment: training
+        __path__: /logs/training/*log
+
+  - job_name: application
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: application
+          environment: production
+        __path__: /logs/application/*log
+
+  - job_name: docker
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: docker
+        __path__: /var/lib/docker/containers/*/*log
+
+  - job_name: kubernetes
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: kubernetes
+        __path__: /var/log/pods/*/*/*.log
+
+  - job_name: nginx
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: nginx
+        __path__: /var/log/nginx/*log
+
+  - job_name: postgres
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: postgres
+        __path__: /var/log/postgresql/*log
+
+  - job_name: redis
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: redis
+        __path__: /var/log/redis/*log
+
+  - job_name: postgres_exporter
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: postgres_exporter
+        __path__: /var/log/postgres_exporter/*log

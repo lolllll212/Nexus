@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="A clean, accessible, agent-ready HTML5 starter template with semantic structure and observable state.">
+  <meta name="color-scheme" content="light dark">
+  <title>Agent-Ready HTML5 Starter</title>
+
+  <!-- Structured Data: Machine-readable schema for RAG crawlers and LLM agents -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebPage",
+    "name": "Agent-Ready HTML5 Starter",
+    "description": "Production-grade, accessible starter template engineered for human users and autonomous web agents.",
+    "publisher": {
+      "@type": "Organization",
+      "name": "HTML5 Starter Initiative"
+    }
+  }
+  </script>
+
+  <!-- Prevent FOUC: Execute theme preference before DOM rendering -->
+  <script>
+    (function () {
+      const saved = localStorage.getItem('theme');
+      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const theme = saved || (prefersDark ? 'dark' : 'light');
+      document.documentElement.setAttribute('data-theme', theme);
+    })();
+  </script>
+
+  <style>
+    :root {
+      --color-bg: #fafafa;
+      --color-text: #1a1a2e;
+      --color-primary: #2563eb;
+      --color-primary-hover: #1d4ed8;
+      --color-border: #e5e7eb;
+      --color-muted: #6b7280;
+      --color-card-bg: #ffffff;
+      --color-header-bg: #ffffff;
+      --color-footer-bg: #ffffff;
+      --color-focus: #2563eb;
+
+      --spacing-xs: 4px;
+      --spacing-sm: 8px;
+      --spacing-md: 16px;
+      --spacing-lg: 24px;
+      --spacing-xl: 32px;
+      --spacing-2xl: 48px;
+
+      --radius-sm: 4px;
+      --radius-md: 8px;
+      --max-width: 800px;
+
+      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+      --transition-base: 200ms ease;
+    }
+
+    [data-theme="dark"] {
+      --color-bg: #0f172a;
+      --color-text: #f1f5f9;
+      --color-primary: #3b82f6;
+      --color-primary-hover: #60a5fa;
+      --color-border: #334155;
+      --color-muted: #94a3b8;
+      --color-card-bg: #1e293b;
+      --color-header-bg: #1e293b;
+      --color-footer-bg: #1e293b;
+      --color-focus: #60a5fa;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      font-size: 16px;
+      -webkit-text-size-adjust: 100%;
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      line-height: 1.6;
+      color: var(--color-text);
+      background-color: var(--color-bg);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .skip-link {
+      position: absolute;
+      top: -100%;
+      left: var(--spacing-md);
+      padding: var(--spacing-sm) var(--spacing-md);
+      background: var(--color-primary);
+      color: #fff;
+      font-weight: 500;
+      text-decoration: none;
+      border-radius: var(--radius-sm);
+      z-index: 1000;
+      transition: top var(--transition-base);
+    }
+
+    .skip-link:focus {
+      top: var(--spacing-md);
+    }
+
+    header {
+      padding: var(--spacing-xl) var(--spacing-md);
+      background-color: var(--color-header-bg);
+      border-bottom: 1px solid var(--color-border);
+    }
+
+    .header-inner {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      max-width: var(--max-width);
+      margin: 0 auto;
+      gap: var(--spacing-md);
+    }
+
+    header h1 {
+      margin: 0 0 var(--spacing-xs);
+      font-size: clamp(1.5rem, 4vw, 2.25rem);
+      font-weight: 700;
+      line-height: 1.2;
+    }
+
+    header p {
+      margin: 0;
+      font-size: 0.95rem;
+      color: var(--color-muted);
+    }
+
+    main {
+      flex: 1;
+      width: 100%;
+      max-width: var(--max-width);
+      margin: 0 auto;
+      padding: var(--spacing-2xl) var(--spacing-md);
+    }
+
+    section {
+      margin-bottom: var(--spacing-2xl);
+    }
+
+    section h2 {
+      font-size: clamp(1.25rem, 3vw, 1.5rem);
+      font-weight: 600;
+      margin: 0 0 var(--spacing-md);
+    }
+
+    .card-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: var(--spacing-lg);
+    }
+
+    @media (min-width: 640px) {
+      .card-grid {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+
+    @media (min-width: 1024px) {
+      .card-grid {
+        grid-template-columns: repeat(3, 1fr);
+      }
+    }
+
+    .card {
+      background-color: var(--color-card-bg);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-md);
+      padding: var(--spacing-lg);
+      cursor: pointer;
+      position: relative;
+      transition: border-color var(--transition-base), box-shadow var(--transition-base), transform var(--transition-base);
+      user-select: none;
+    }
+
+    .card:hover {
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+      border-color: var(--color-primary);
+    }
+
+    .card:focus-visible {
+      outline: 2px solid var(--color-focus);
+      outline-offset: 3px;
+    }
+
+    .card[aria-expanded="true"] {
+      transform: translateY(-2px);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+      border-color: var(--color-primary);
+    }
+
+    .card h3 {
+      margin: 0 0 var(--spacing-sm);
+      font-size: 1.125rem;
+      font-weight: 600;
+    }
+
+    .card p {
+      margin: 0;
+      font-size: 0.925rem;
+      color: var(--color-muted);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: var(--spacing-sm);
+      padding: var(--spacing-sm) var(--spacing-lg);
+      font-family: inherit;
+      font-size: 0.95rem;
+      font-weight: 500;
+      color: #fff;
+      background: var(--color-primary);
+      border: 1px solid transparent;
+      border-radius: var(--radius-md);
+      cursor: pointer;
+      text-decoration: none;
+      position: relative;
+      overflow: hidden;
+      transition: background-color var(--transition-base), transform 100ms ease;
+    }
+
+    .btn:hover {
+      background: var(--color-primary-hover);
+    }
+
+    .btn:active {
+      transform: scale(0.97);
+    }
+
+    .btn:focus-visible {
+      outline: 2px solid var(--color-focus);
+      outline-offset: 3px;
+    }
+
+    .btn-secondary {
+      background: transparent;
+      color: var(--color-text);
+      border-color: var(--color-border);
+    }
+
+    .btn-secondary:hover {
+      background: var(--color-border);
+      color: var(--color-text);
+    }
+
+    .counter-card {
+      background: var(--color-card-bg);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-md);
+      padding: var(--spacing-xl);
+      text-align: center;
+    }
+
+    .counter-display {
+      font-size: clamp(2.5rem, 6vw, 3.5rem);
+      font-weight: 700;
+      color: var(--color-primary);
+      font-family: var(--font-mono);
+      margin: var(--spacing-md) 0;
+      transition: transform 120ms ease;
+    }
+
+    .counter-display.bump {
+      transform: scale(1.1);
+    }
+
+    .action-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--spacing-md);
+      justify-content: center;
+    }
+
+    footer {
+      padding: var(--spacing-xl) var(--spacing-md);
+      text-align: center;
+      background-color: var(--color-footer-bg);
+      border-top: 1px solid var(--color-border);
+      color: var(--color-muted);
+      font-size: 0.875rem;
+    }
+
+    /* Fixed Precompiled Keyframes */
+    @keyframes rippleAnimation {
+      to {
+        transform: scale(4);
+        opacity: 0;
+      }
+    }
+
+    @keyframes slideIn {
+      from { transform: translateY(20px); opacity: 0; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+
+    @keyframes slideOut {
+      from { transform: translateY(0); opacity: 1; }
+      to { transform: translateY(20px); opacity: 0; }
+    }
+
+    .ripple {
+      position: absolute;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.35);
+      transform: scale(0);
+      animation: rippleAnimation 0.6s linear;
+      pointer-events: none;
+      width: 20px;
+      height: 20px;
+      margin-left: -10px;
+      margin-top: -10px;
+    }
+
+    #toast-container {
+      position: fixed;
+      bottom: var(--spacing-xl);
+      right: var(--spacing-xl);
+      display: flex;
+      flex-direction: column;
+      gap: var(--spacing-sm);
+      z-index: 1000;
+      pointer-events: none;
+    }
+
+    .toast {
+      pointer-events: auto;
+      padding: var(--spacing-sm) var(--spacing-lg);
+      background: var(--color-text);
+      color: var(--color-bg);
+      border-radius: var(--radius-md);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+      font-size: 0.875rem;
+      font-weight: 500;
+      animation: slideIn 0.25s ease forwards;
+    }
+
+    .toast.dismissing {
+      animation: slideOut 0.25s ease forwards;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.001ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.001ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
+  <header role="banner">
+    <div class="header-inner">
+      <div>
+        <h1>HTML5 Starter Page</h1>
+        <p>A semantic, accessible, agent-ready template.</p>
+      </div>
+      <!-- data-testid & data-agent-action: explicit targeting hooks for automated tools -->
+      <button 
+        id="theme-toggle" 
+        class="btn btn-secondary" 
+        data-testid="theme-toggle-btn"
+        data-agent-action="toggle-theme"
+        aria-label="Switch color theme" 
+        aria-pressed="false"
+      >
+        <span id="theme-icon" aria-hidden="true">🌙</span>
+        <span id="theme-text">Dark</span>
+      </button>
+    </div>
+  </header>
+
+  <main id="main-content" role="main">
+    <section aria-labelledby="intro-heading">
+      <h2 id="intro-heading">Introduction</h2>
+      <p>This layout adheres to modern DOM practices, combining full human accessibility (WCAG 2.2 AA) with deterministic selectors for AI visual and DOM-tree agents.</p>
+    </section>
+
+    <section aria-labelledby="features-heading">
+      <h2 id="features-heading">Features</h2>
+      <div class="card-grid" data-testid="features-grid">
+        <article 
+          class="card" 
+          tabindex="0" 
+          role="button" 
+          aria-expanded="false" 
+          data-testid="card-semantic"
+          data-agent-action="expand-card"
+        >
+          <h3>Semantic HTML</h3>
+          <p>Structured with precise landmarks and heading hierarchies for quick screen-reader and scraper traversal.</p>
+        </article>
+
+        <article 
+          class="card" 
+          tabindex="0" 
+          role="button" 
+          aria-expanded="false" 
+          data-testid="card-agentic"
+          data-agent-action="expand-card"
+        >
+          <h3>Agent Determinism</h3>
+          <p>Equipped with standardized test IDs, ARIA-live telemetry, and exposed programmatic state APIs.</p>
+        </article>
+
+        <article 
+          class="card" 
+          tabindex="0" 
+          role="button" 
+          aria-expanded="false" 
+          data-testid="card-responsive"
+          data-agent-action="expand-card"
+        >
+          <h3>CSS Variables</h3>
+          <p>Tokenized theming with complete dark-mode synchronization across all headers, cards, and footers.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Interactive Component with Live Region for Assistant/Agent Telemetry -->
+    <section aria-labelledby="counter-heading">
+      <h2 id="counter-heading">Interactive Counter</h2>
+      <div class="counter-card">
+        <p id="counter-instructions" style="margin: 0 0 var(--spacing-md); color: var(--color-muted);">
+          Use buttons or keyboard (Arrow Up / Arrow Down / Escape) to adjust state.
+        </p>
+        <div 
+          id="counter-value" 
+          class="counter-display" 
+          data-testid="counter-display" 
+          data-current-value="0" 
+          aria-live="polite" 
+          aria-atomic="true"
+        >
+          0
+        </div>
+        <div class="action-group">
+          <button 
+            id="counter-decrement" 
+            class="btn btn-secondary" 
+            data-testid="counter-dec-btn"
+            data-agent-action="decrement"
+            aria-label="Decrement counter"
+          >
+            -
+          </button>
+          <button 
+            id="counter-reset" 
+            class="btn btn-secondary" 
+            data-testid="counter-reset-btn"
+            data-agent-action="reset"
+            aria-label="Reset counter to zero"
+          >
+            Reset
+          </button>
+          <button 
+            id="counter-increment" 
+            class="btn" 
+            data-testid="counter-inc-btn"
+            data-agent-action="increment"
+            aria-label="Increment counter"
+          >
+            +
+          </button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Live Toast Container for System Feedback -->
+  <div id="toast-container" aria-live="polite" aria-atomic="true" role="status"></div>
+
+  <footer role="contentinfo">
+    <p>&copy; 2026 Starter Infrastructure. Clean HTML5, zero external dependencies.</p>
+  </footer>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // --- 1. CORE STATE & DISPATCHER ---
+      // Expose a structured bridge on window.__APP_STATE__ so automated agents
+      // can inspect and manipulate the system directly in headless environments.
+      const state = {
+        theme: document.documentElement.getAttribute('data-theme') || 'light',
+        count: 0
+      };
+
+      function emitAgentEvent(eventName, payload) {
+        document.dispatchEvent(new CustomEvent(`agent:${eventName}`, { detail: payload }));
+      }
+
+      // --- 2. THEME ENGINE ---
+      const themeToggle = document.getElementById('theme-toggle');
+      const themeIcon = document.getElementById('theme-icon');
+      const themeText = document.getElementById('theme-text');
+
+      function applyTheme(newTheme) {
+        state.theme = newTheme;
+        document.documentElement.setAttribute('data-theme', newTheme);
+        localStorage.setItem('theme', newTheme);
+
+        const isDark = newTheme === 'dark';
+        themeIcon.textContent = isDark ? '☀️' : '🌙';
+        themeText.textContent = isDark ? 'Light' : 'Dark';
+        themeToggle.setAttribute('aria-pressed', String(isDark));
+
+        emitAgentEvent('theme-change', { theme: newTheme });
+      }
+
+      themeToggle.addEventListener('click', () => {
+        applyTheme(state.theme === 'dark' ? 'light' : 'dark');
+      });
+
+      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
+        if (!localStorage.getItem('theme')) {
+          applyTheme(e.matches ? 'dark' : 'light');
+        }
+      });
+
+      // Synchronize initial UI state with DOM
+      applyTheme(state.theme);
+
+      // --- 3. ACCESSIBLE CARDS (Expand/Collapse) ---
+      const cards = document.querySelectorAll('.card');
+      cards.forEach((card) => {
+        function toggleCard() {
+          const isExpanded = card.getAttribute('aria-expanded') === 'true';
+          const nextState = !isExpanded;
+          card.setAttribute('aria-expanded', String(nextState));
+          emitAgentEvent('card-toggle', {
+            id: card.getAttribute('data-testid'),
+            expanded: nextState
+          });
+        }
+
+        card.addEventListener('click', toggleCard);
+        card.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            toggleCard();
+          }
+        });
+      });
+
+      // --- 4. COUNTER ENGINE ---
+      const counterValue = document.getElementById('counter-value');
+      const incBtn = document.getElementById('counter-increment');
+      const decBtn = document.getElementById('counter-decrement');
+      const resetBtn = document.getElementById('counter-reset');
+
+      function setCounter(val) {
+        state.count = val;
+        counterValue.textContent = String(val);
+        counterValue.setAttribute('data-current-value', String(val));
+
+        counterValue.classList.add('bump');
+        setTimeout(() => counterValue.classList.remove('bump'), 120);
+
+        emitAgentEvent('counter-change', { count: state.count });
+      }
+
+      incBtn.addEventListener('click', () => setCounter(state.count + 1));
+      decBtn.addEventListener('click', () => setCounter(state.count - 1));
+      resetBtn.addEventListener('click', () => setCounter(0));
+
+      document.addEventListener('keydown', (e) => {
+        if (['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
+        if (e.key === 'ArrowUp') setCounter(state.count + 1);
+        if (e.key === 'ArrowDown') setCounter(state.count - 1);
+        if (e.key === 'Escape') setCounter(0);
+      });
+
+      // --- 5. TOAST NOTIFICATION ENGINE ---
+      const toastContainer = document.getElementById('toast-container');
+
+      function showToast(message) {
+        const toast = document.createElement('div');
+        toast.className = 'toast';
+        toast.textContent = message;
+        toastContainer.appendChild(toast);
+
+        emitAgentEvent('toast-shown', { message });
+
+        setTimeout(() => {
+          toast.classList.add('dismissing');
+          setTimeout(() => toast.remove(), 250);
+        }, 3000);
+      }
+
+      // --- 6. BUTTON RIPPLE (Clean DOM lifecycle) ---
+      document.querySelectorAll('.btn').forEach((btn) => {
+        btn.addEventListener('click', function (e) {
+          const rect = this.getBoundingClientRect();
+          const ripple = document.createElement('span');
+          ripple.className = 'ripple';
+          ripple.style.left = `${e.clientX - rect.left}px`;
+          ripple.style.top = `${e.clientY - rect.top}px`;
+          this.appendChild(ripple);
+          setTimeout(() => ripple.remove(), 600);
+        });
+      });
+
+      // Keyboard Help Shortcut
+      document.addEventListener('keydown', (e) => {
+        if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          showToast('Shortcuts: ↑ (+1) | ↓ (-1) | Esc (Reset) | Click cards to expand');
+        }
+      });
+
+      // --- 7. AGENT PROGRAMMATIC INTERFACE ---
+      // Exposed directly to allow browser agents (e.g. Playwright, Puppeteer, CDP)
+      // to execute tasks or read application states deterministically without UI fuzzy-matching.
+      window.__APP_STATE__ = {
+        getState: () => ({ ...state }),
+        setTheme: applyTheme,
+        setCount: setCounter,
+        showToast: showToast
+      };
+    })();
+  </script>
+</body>
+</html>
