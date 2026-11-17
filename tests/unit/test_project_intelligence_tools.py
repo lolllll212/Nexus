@@ -1,4 +1,4 @@
-"""Project-intelligence tool coverage.
+﻿"""Project-intelligence tool coverage.
 
 The release/security helpers are deliberately read-only: they should expose
 enough evidence to make a ship/no-ship decision, draft release notes from real
@@ -86,8 +86,8 @@ def test_project_intelligence_tools_are_registered_and_prompted() -> None:
     assert PROJECT_INTELLIGENCE_TOOLS <= defined
     assert PROJECT_INTELLIGENCE_TOOLS <= registered
     assert PROJECT_INTELLIGENCE_TOOLS <= set(EXTENDED_HANDLERS)
-    assert len(registered) == 57
-    assert len(EXTENDED_HANDLERS) == 60
+    assert len(registered) == 66
+    assert len(EXTENDED_HANDLERS) == 83
     for tool_id in PROJECT_INTELLIGENCE_TOOLS:
         assert f'"tool_id": "{tool_id}"' in REACT_SYSTEM_PROMPT
     assert "never print a full suspected secret" in REACT_SYSTEM_PROMPT
@@ -300,3 +300,4 @@ def test_simulation_routes_and_formats_project_intelligence_tools() -> None:
     assert "## Added" in reconstructed
     assert "add calculator (`abc123`)" in reconstructed
     assert "bounded tool observation" in reconstructed
+

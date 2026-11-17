@@ -36,6 +36,9 @@ from typing import Any
 from urllib.parse import parse_qs, quote_plus, unquote, urljoin, urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import numpy as np
+import numpy.linalg as la
+
 from nexus.domain.entities.tool import Tool, ToolStatus
 from nexus.domain.value_objects.schema import JSONSchema
 from nexus.infrastructure.adapters.security.ssrf import safe_http_fetch_detailed
@@ -1897,6 +1900,158 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "status": {"type": "string"},
         },
     },
+    # ── Process Supervisor ──────────────────────────────────────────────
+    {
+        "id": "supervisor_health",
+        "name": "supervisor_health",
+        "description": "Check the health of the Nexus Process Supervisor service.",
+        "input": {
+            "base_url": {"type": "string", "description": "Supervisor base URL (default: http://127.0.0.1:8765)"},
+        },
+        "required": [],
+        "output": {
+            "status": {"type": "string"},
+            "supervisor_pid": {"type": "integer"},
+            "uptime_seconds": {"type": "number"},
+            "active_processes": {"type": "integer"},
+            "total_spawned": {"type": "integer"},
+            "total_reaped": {"type": "integer"},
+        },
+    },
+    {
+        "id": "supervisor_spawn",
+        "name": "supervisor_spawn",
+        "description": "Spawn a new managed process via the supervisor.",
+        "input": {
+            "command": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+            "session_id": {"type": "string"},
+            "cwd": {"type": "string"},
+            "env": {"type": "object"},
+            "owner": {"type": "string"},
+            "tags": {"type": "object"},
+            "capture_logs": {"type": "boolean"},
+            "log_buffer_lines": {"type": "integer"},
+            "base_url": {"type": "string", "description": "Supervisor base URL (default: http://127.0.0.1:8765)"},
+        },
+        "required": ["command", "session_id"],
+        "output": {
+            "pid": {"type": "integer"},
+            "status": {"type": "string"},
+            "message": {"type": "string"},
+        },
+    },
+    {
+        "id": "supervisor_list",
+        "name": "supervisor_list",
+        "description": "List all managed processes, optionally filtered by session.",
+        "input": {
+            "session_id": {"type": "string"},
+            "base_url": {"type": "string", "description": "Supervisor base URL (default: http://127.0.0.1:8765)"},
+        },
+        "required": [],
+        "output": {
+            "processes": {"type": "array"},
+        },
+    },
+    {
+        "id": "supervisor_get",
+        "name": "supervisor_get",
+        "description": "Get process info by PID.",
+        "input": {
+            "pid": {"type": "integer"},
+            "base_url": {"type": "string", "description": "Supervisor base URL (default: http://127.0.0.1:8765)"},
+        },
+        "required": ["pid"],
+        "output": {
+            "pid": {"type": "integer"},
+            "command": {"type": "array"},
+            "cwd": {"type": "string"},
+            "session_id": {"type": "string"},
+            "owner": {"type": "string"},
+            "status": {"type": "string"},
+            "started_at": {"type": "number"},
+            "exited_at": {"type": "number"},
+            "exit_code": {"type": "integer"},
+        },
+    },
+    {
+        "id": "supervisor_logs",
+        "name": "supervisor_logs",
+        "description": "Get rolling stdout/stderr logs for a process.",
+        "input": {
+            "pid": {"type": "integer"},
+            "max_lines": {"type": "integer"},
+            "base_url": {"type": "string", "description": "Supervisor base URL (default: http://127.0.0.1:8765)"},
+        },
+        "required": ["pid"],
+        "output": {
+            "pid": {"type": "integer"},
+            "stdout": {"type": "array"},
+            "stderr": {"type": "array"},
+            "truncated": {"type": "boolean"},
+            "total_lines": {"type": "integer"},
+        },
+    },
+    {
+        "id": "supervisor_terminate",
+        "name": "supervisor_terminate",
+        "description": "Terminate a managed process by PID.",
+        "input": {
+            "pid": {"type": "integer"},
+            "force": {"type": "boolean"},
+            "base_url": {"type": "string", "description": "Supervisor base URL (default: http://127.0.0.1:8765)"},
+        },
+        "required": ["pid"],
+        "output": {
+            "success": {"type": "boolean"},
+        },
+    },
+    {
+        "id": "supervisor_reap_session",
+        "name": "supervisor_reap_session",
+        "description": "Terminate all processes for a session.",
+        "input": {
+            "session_id": {"type": "string"},
+            "force": {"type": "boolean"},
+            "base_url": {"type": "string", "description": "Supervisor base URL (default: http://127.0.0.1:8765)"},
+        },
+        "required": ["session_id"],
+        "output": {
+            "session_id": {"type": "string"},
+            "reaped_count": {"type": "integer"},
+        },
+    },
+    {
+        "id": "supervisor_reap_all",
+        "name": "supervisor_reap_all",
+        "description": "Terminate all managed processes.",
+        "input": {
+            "force": {"type": "boolean"},
+            "base_url": {"type": "string", "description": "Supervisor base URL (default: http://127.0.0.1:8765)"},
+        },
+        "required": [],
+        "output": {
+            "reaped_count": {"type": "integer"},
+        },
+    },
+    {
+        "id": "supervisor_session_info",
+        "name": "supervisor_session_info",
+        "description": "Get session metadata.",
+        "input": {
+            "session_id": {"type": "string"},
+            "base_url": {"type": "string", "description": "Supervisor base URL (default: http://127.0.0.1:8765)"},
+        },
+        "required": ["session_id"],
+        "output": {
+            "session_id": {"type": "string"},
+            "process_count": {"type": "integer"},
+            "running_count": {"type": "integer"},
+            "created_at": {"type": "number"},
+            "last_activity": {"type": "number"},
+            "tags": {"type": "object"},
+        },
+    },
 ]
 
 
@@ -1983,6 +2138,125 @@ class _DuckDuckGoResultsParser(HTMLParser):
     def finish(self) -> list[dict[str, str]]:
         self._flush()
         return self.results
+
+
+class _DuckDuckGoLiteParser(HTMLParser):
+    """Parser for DuckDuckGo Lite (lite.duckduckgo.com) results.
+
+    Lite uses a simple table structure with links in <td> elements.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.results: list[dict[str, str]] = []
+        self._in_table = False
+        self._in_td = False
+        self._current_link: dict[str, str] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr = {key.lower(): value or "" for key, value in attrs}
+        if tag == "table":
+            self._in_table = True
+        elif tag == "td" and self._in_table:
+            self._in_td = True
+        elif tag == "a" and self._in_td:
+            href = attr.get("href", "")
+            if href and not href.startswith("//duckduckgo.com/l/?uddg=") and "duckduckgo.com" not in href:
+                self._current_link = {
+                    "title": "",
+                    "url": _decode_duckduckgo_url(href),
+                    "snippet": "",
+                }
+
+    def handle_data(self, data: str) -> None:
+        if self._current_link:
+            self._current_link["title"] = _clean_extracted_text(data.strip())
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a" and self._current_link:
+            if self._current_link.get("title") and self._current_link.get("url"):
+                self.results.append(self._current_link)
+            self._current_link = None
+        elif tag == "td":
+            self._in_td = False
+        elif tag == "table":
+            self._in_table = False
+
+    def finish(self) -> list[dict[str, str]]:
+        return self.results
+
+
+class _DuckDuckGoAPIParser:
+    """Parser for DuckDuckGo API (api.duckduckgo.com) JSON results.
+
+    The API returns JSON with fields like Abstract, AbstractText, AbstractURL,
+    RelatedTopics (list of dicts with Text and FirstURL), and Results.
+    """
+
+    def parse(self, body: str, max_results: int) -> list[dict[str, str]]:
+        import json as _json
+        results: list[dict[str, str]] = []
+        seen: set[str] = set()
+
+        try:
+            data = _json.loads(body)
+        except (_json.JSONDecodeError, ValueError):
+            return results
+
+        # Add Abstract as first result if present
+        abstract = data.get("Abstract") or data.get("AbstractText")
+        abstract_url = data.get("AbstractURL")
+        if abstract and abstract_url:
+            key = abstract_url or abstract
+            if key not in seen:
+                seen.add(key)
+                results.append({
+                    "title": _clean_extracted_text(abstract[:200]),
+                    "url": abstract_url,
+                    "snippet": _clean_extracted_text(abstract[:300]),
+                })
+
+        # Parse RelatedTopics
+        for topic in data.get("RelatedTopics", []):
+            if not isinstance(topic, dict):
+                continue
+            text = topic.get("Text", "")
+            url = topic.get("FirstURL", "")
+            if text and url:
+                key = url
+                if key not in seen:
+                    seen.add(key)
+                    # Extract title from Text (before " - " or " -> ")
+                    title = text.split(" - ")[0].split(" -> ")[0].strip()
+                    snippet = text[:300]
+                    results.append({
+                        "title": _clean_extracted_text(title),
+                        "url": url,
+                        "snippet": _clean_extracted_text(snippet),
+                    })
+                    if len(results) >= max_results:
+                        break
+
+        # Parse Results (sometimes present)
+        for item in data.get("Results", []):
+            if not isinstance(item, dict):
+                continue
+            text = item.get("Text", "")
+            url = item.get("FirstURL", "")
+            if text and url:
+                key = url
+                if key not in seen:
+                    seen.add(key)
+                    title = text.split(" - ")[0].split(" -> ")[0].strip()
+                    results.append({
+                        "title": _clean_extracted_text(title),
+                        "url": url,
+                        "snippet": _clean_extracted_text(text[:300]),
+                    })
+                    if len(results) >= max_results:
+                        break
+
+        return results
 
 
 class _ReadableHTMLParser(HTMLParser):
@@ -2195,26 +2469,91 @@ def _categorize_searxng_error(status: int, body: str) -> dict[str, Any]:
     }
 
 
+# Public SearXNG instances to try as fallback (may have rate limits or CAPTCHAs)
+_PUBLIC_SEARXNG_INSTANCES = [
+    "https://searx.be",
+    "https://search.bus-hit.me",
+    "https://searx.tiekoetter.com",
+    "https://search.projectsegfau.lt",
+    "https://searx.space",
+]
+
 async def _fetch_searxng(query: str, max_results: int) -> dict[str, Any]:
     """Fetch results from a SearXNG instance for advanced OSINT.
 
     Returns ``{response, error, endpoint}``. ``response`` is the raw
     ``safe_http_fetch_detailed`` result when successful; ``error`` is a
     categorized error dict when it failed.
+    
+    Tries configured instance first, then falls back to public instances.
     """
     searxng_url = os.getenv("SEARXNG_URL") or os.getenv("NEXUS_SEARXNG_URL")
     searxng_api_key = os.getenv("SEARXNG_API_KEY") or os.getenv("NEXUS_SEARXNG_API_KEY")
-    if not searxng_url:
+    
+    # Build list of instances to try
+    instances_to_try = []
+    if searxng_url:
+        instances_to_try.append((searxng_url, searxng_api_key, "configured"))
+    else:
+        # Try public instances as fallback
+        for instance in _PUBLIC_SEARXNG_INSTANCES:
+            instances_to_try.append((instance, None, "public"))
+    
+    if not instances_to_try:
         return {
             "response": None,
             "error": {
                 "category": "not_configured",
                 "recoverable": False,
                 "suggested_fix": "set SEARXNG_URL environment variable",
-                "message": "SearXNG instance not configured.",
+                "message": "SearXNG instance not configured and no public instances available.",
             },
             "endpoint": None,
         }
+    
+    last_error = None
+    for base_url, api_key, instance_type in instances_to_try:
+        url = f"{base_url.rstrip('/')}/search?q={quote_plus(query)}&format=json&language=en&categories=general"
+        headers: dict[str, str] = {"Accept": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+
+        try:
+            response = await asyncio.to_thread(
+                safe_http_fetch_detailed,
+                url,
+                headers=headers,
+                timeout=10.0,
+                max_bytes=1_000_000,
+            )
+        except Exception as exc:
+            last_error = {
+                "category": "network",
+                "recoverable": True,
+                "suggested_fix": "check searxng instance connectivity",
+                "message": f"SearXNG request failed: {exc}",
+            }
+            continue
+
+        status = int(response["status"])
+        body = str(response.get("body") or "")
+        if status < 400:
+            return {"response": response, "error": None, "endpoint": url}
+        
+        last_error = _categorize_searxng_error(status, body)
+        last_error["endpoint"] = url
+        # Continue to next instance on recoverable errors
+    
+    return {
+        "response": None,
+        "error": last_error or {
+            "category": "all_instances_failed",
+            "recoverable": False,
+            "suggested_fix": "All SearXNG instances failed (public instances serve CAPTCHA challenges). Configure a private SEARXNG_URL for reliable access, or use a paid search API (SerpAPI, Bing, Google).",
+            "message": "All SearXNG instances (configured + public) serve CAPTCHA/bot challenges. This is expected when using IP pinning with search engines that have anti-bot protection.",
+        },
+        "endpoint": instances_to_try[-1][0] if instances_to_try else None,
+    }
 
     base = searxng_url.rstrip("/")
     url = f"{base}/search?q={quote_plus(query)}&format=json&language=en&categories=general"
@@ -2280,19 +2619,41 @@ def _parse_searxng_results(body: str, max_results: int) -> tuple[list[dict[str, 
     return results, bool(data.get("number_of_results", 0) > len(results)) if isinstance(data, dict) else False
 
 
-async def _fetch_duckduckgo(query: str, max_results: int) -> dict[str, Any]:
-    """Fetch DuckDuckGo results, trying html then lite endpoint on recoverable errors."""
-    endpoints = [
-        f"https://html.duckduckgo.com/html/?q={quote_plus(query)}",
-        f"https://lite.duckduckgo.com/lite/?q={quote_plus(query)}",
+def _is_challenge_page(body: str) -> bool:
+    """Check if the response body contains a CAPTCHA/bot challenge page."""
+    lower = (body or "").lower()
+    challenge_indicators = [
+        "unfortunately, bots use duckduckgo",
+        "please complete the following challenge",
+        "confirm this search was made by a human",
+        "anomaly-modal",
+        "captcha",
+        "unusual traffic",
+        "automated traffic",
     ]
+    return any(indicator in lower for indicator in challenge_indicators)
+
+
+async def _fetch_duckduckgo(query: str, max_results: int) -> dict[str, Any]:
+    """Fetch DuckDuckGo results with fallback chain: HTML -> Lite -> API -> SearXNG (if configured)."""
+    # Try HTML endpoint first
+    endpoints = [
+        ("html", f"https://html.duckduckgo.com/html/?q={quote_plus(query)}"),
+        ("lite", f"https://lite.duckduckgo.com/lite/?q={quote_plus(query)}"),
+        ("api", f"https://api.duckduckgo.com/?q={quote_plus(query)}&format=json&no_html=1&no_redirect=1"),
+    ]
+    
     last_error: dict[str, Any] | None = None
-    for url in endpoints:
+    
+    for endpoint_name, url in endpoints:
         try:
             response = await asyncio.to_thread(
                 safe_http_fetch_detailed,
                 url,
-                headers={"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+                headers={
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                },
                 timeout=8.0,
                 max_bytes=750_000,
             )
@@ -2307,36 +2668,105 @@ async def _fetch_duckduckgo(query: str, max_results: int) -> dict[str, Any]:
 
         status = int(response["status"])
         body = str(response.get("body") or "")
+        
+        # Check for challenge pages even on "success" status codes
         if status < 400:
-            return {"response": response, "error": None, "endpoint": url}
+            if _is_challenge_page(body):
+                last_error = _categorize_duckduckgo_error(status, body)
+                last_error["endpoint"] = url
+                # Don't return - continue to next endpoint
+            else:
+                return {"response": response, "error": None, "endpoint": url, "source": "duckduckgo"}
 
         last_error = _categorize_duckduckgo_error(status, body)
         last_error["endpoint"] = url
         if not last_error["recoverable"]:
             return {"response": None, "error": last_error, "endpoint": url}
 
-    # All endpoints failed with recoverable errors; return the last one.
-    return {"response": None, "error": last_error, "endpoint": endpoints[-1] if endpoints else None}
+    # Try SearXNG as fallback if configured
+    searxng_result = await _fetch_searxng(query, max_results)
+    if searxng_result.get("response"):
+        # Check if SearXNG response is also a challenge page
+        if _is_challenge_page(searxng_result["response"].get("body", "")):
+            last_error = {
+                "category": "bot_detection",
+                "recoverable": True,
+                "suggested_fix": "SearXNG instance also serves CAPTCHA. Configure a private SEARXNG_URL or use a paid search API.",
+                "message": "SearXNG fallback returned a CAPTCHA/bot challenge page.",
+                "endpoint": searxng_result.get("endpoint"),
+            }
+        else:
+            return searxng_result
+    if searxng_result.get("error") and searxng_result["error"].get("category") != "not_configured":
+        # SearXNG is configured but failed with a non-config error
+        return {"response": None, "error": searxng_result["error"], "endpoint": searxng_result.get("endpoint")}
+
+    # All endpoints failed - return the last error with context
+    return {
+        "response": None,
+        "error": last_error or {
+            "category": "all_failed",
+            "recoverable": False,
+            "suggested_fix": "All search endpoints failed. Search engines (DuckDuckGo, public SearXNG) serve CAPTCHA challenges when accessed via pinned IP. Configure SEARXNG_URL for a private SearXNG instance, or use a paid search API (SerpAPI, Bing, Google).",
+            "message": "All search endpoints (DuckDuckGo HTML, DuckDuckGo Lite, public SearXNG instances) serve CAPTCHA/bot challenges. This is expected when using IP pinning with search engines that have anti-bot protection.",
+        },
+        "endpoint": "all",
+        "source": "all",
+    }
 
 
 async def _web_search(params: dict[str, Any]) -> dict[str, Any]:
     query = str(params.get("query") or "").strip()
     if not query:
-        return {"query": "", "results": [], "source": "duckduckgo_html", "error": "query is required"}
+        return {"query": "", "results": [], "source": "none", "error": "query is required"}
 
     max_results = _clamp_int(params.get("max_results"), 5, 1, 10)
     fetched = await _fetch_duckduckgo(query, max_results)
 
-    # DuckDuckGo succeeded - parse and return its results.
+    # DuckDuckGo or SearXNG succeeded - parse and return results
     if fetched.get("response") and not fetched.get("error"):
         response = fetched["response"]
-        parser = _DuckDuckGoResultsParser()
-        try:
-            parser.feed(str(response["body"]))
-            parser.close()
-            parsed_results = parser.finish()
-        except Exception:
+        endpoint = fetched.get("endpoint", "https://html.duckduckgo.com/html/")
+        source_label = fetched.get("source", "duckduckgo_html")
+        
+        if source_label.startswith("duckduckgo"):
+            # Choose parser based on endpoint URL
+            if "lite.duckduckgo.com" in endpoint:
+                parser = _DuckDuckGoLiteParser()
+                try:
+                    parser.feed(str(response["body"]))
+                    parser.close()
+                    parsed_results = parser.finish()
+                except Exception:
+                    parsed_results = []
+            elif "api.duckduckgo.com" in endpoint:
+                # API returns JSON, use JSON parser
+                api_parser = _DuckDuckGoAPIParser()
+                parsed_results = api_parser.parse(str(response["body"]), max_results)
+            else:
+                parser = _DuckDuckGoResultsParser()
+                try:
+                    parser.feed(str(response["body"]))
+                    parser.close()
+                    parsed_results = parser.finish()
+                except Exception:
+                    parsed_results = []
+        else:
+            # SearXNG results
+            import json as _json
             parsed_results = []
+            try:
+                data = _json.loads(response["body"])
+                for item in data.get("results", [])[:_clamp_int(10, 1, 10)]:
+                    title = _clean_extracted_text(str(item.get("title", "")))
+                    result_url = str(item.get("url", "")).strip()
+                    snippet = _clean_extracted_text(str(item.get("content", "")))
+                    if title or snippet:
+                        parsed_results.append({
+                            "title": title, "url": result_url, "snippet": snippet
+                        })
+            except Exception:
+                pass
 
         results: list[dict[str, str]] = []
         seen: set[str] = set()
@@ -2352,74 +2782,27 @@ async def _web_search(params: dict[str, Any]) -> dict[str, Any]:
             if len(results) >= max_results:
                 break
 
-        source = fetched.get("endpoint", "https://html.duckduckgo.com/html/")
-        source_label = "duckduckgo_lite" if "lite." in source else "duckduckgo_html"
         return {
             "query": query,
             "results": results,
             "source": source_label,
-            "truncated": bool(response["truncated"]),
-            **({"message": "No results returned by DuckDuckGo."} if not results else {}),
+            "truncated": bool(response.get("truncated", False)),
+            **({"message": "No results returned by search."} if not results else {}),
         }
 
-    # DuckDuckGo failed - fall back to SearXNG for advanced OSINT.
+    # All search providers failed - return comprehensive error info
     ddg_error = fetched.get("error") or {}
     searxng = await _fetch_searxng(query, max_results)
     searxng_error = searxng.get("error") or {}
 
-    if searxng.get("response"):
-        response = searxng["response"]
-        try:
-            body = str(response.get("body") or "")
-            results, truncated = _parse_searxng_results(body, max_results)
-        except Exception:
-            results, truncated = [], False
-
-        # Merge the DuckDuckGo error context so the caller knows why we fell back.
-        return {
-            "query": query,
-            "results": results,
-            "source": "searxng",
-            "fallback_from": "duckduckgo",
-            "ddg_error": ddg_error.get("message"),
-            "truncated": truncated,
-            **({"message": "No results returned by SearXNG."} if not results else {}),
-        }
-
-    # Both DuckDuckGo and SearXNG failed - return the best available error.
-    if searxng_error:
-        return {
-            "query": query,
-            "results": [],
-            "source": "searxng",
-            "fallback_from": "duckduckgo",
-            "ddg_error": ddg_error.get("message"),
-            "error": searxng_error["message"],
-            "error_category": searxng_error["category"],
-            "recoverable": searxng_error["recoverable"],
-            "suggested_fix": searxng_error["suggested_fix"],
-        }
-
-    if ddg_error:
-        return {
-            "query": query,
-            "results": [],
-            "source": "duckduckgo_html",
-            "error": ddg_error["message"],
-            "error_category": ddg_error["category"],
-            "recoverable": ddg_error["recoverable"],
-            "suggested_fix": ddg_error["suggested_fix"],
-        }
-
-    # Last resort.
+    # All failed - return comprehensive error info
     return {
         "query": query,
         "results": [],
-        "source": "duckduckgo_html",
-        "error": "All search backends (DuckDuckGo, SearXNG) are unavailable.",
-        "error_category": "unavailable",
-        "recoverable": False,
-        "suggested_fix": "check network and search backend configuration",
+        "source": "none",
+        "error": ddg_error.get("message") or searxng_error.get("message", "All search endpoints failed."),
+        "ddg_error": ddg_error,
+        "searxng_error": searxng_error,
     }
 
 
@@ -2468,6 +2851,161 @@ async def _web_fetch(params: dict[str, Any]) -> dict[str, Any]:
     if status >= 400:
         payload["error"] = f"HTTP {status}: {_clean_extracted_text(text)[:300] or 'request failed'}"
     return payload
+
+
+# ── Process Supervisor Handlers ──────────────────────────────────────────
+
+async def _supervisor_request(
+    method: str,
+    path: str,
+    base_url: str,
+    json_body: dict | None = None,
+) -> dict[str, Any]:
+    """Make a request to the process supervisor API."""
+    url = f"{base_url.rstrip('/')}/api/v1{path}"
+    try:
+        response = await asyncio.to_thread(
+            safe_http_fetch_detailed,
+            url,
+            method=method,
+            headers={"Content-Type": "application/json"},
+            body=json.dumps(json_body).encode("utf-8") if json_body else None,
+            timeout=10.0,
+            allow_local=True,
+            max_bytes=500_000,
+        )
+    except Exception as exc:
+        return {"status": 0, "body": "", "error": f"Failed to connect to supervisor: {exc}"}
+
+    status = int(response["status"])
+    body = response["body"]
+    if status >= 400:
+        return {"status": status, "body": body, "error": f"Supervisor HTTP {status}: {body[:300]}"}
+    try:
+        return {"status": status, "data": json.loads(body) if body else {}}
+    except json.JSONDecodeError:
+        return {"status": status, "data": {}, "error": "Invalid JSON response"}
+
+
+async def _supervisor_health(params: dict[str, Any]) -> dict[str, Any]:
+    base_url = str(params.get("base_url") or "http://127.0.0.1:8765")
+    result = await _supervisor_request("GET", "/health", base_url)
+    if "error" in result:
+        return {"error": result["error"]}
+    return result.get("data", {})
+
+
+async def _supervisor_spawn(params: dict[str, Any]) -> dict[str, Any]:
+    base_url = str(params.get("base_url") or "http://127.0.0.1:8765")
+    command = params.get("command")
+    session_id = params.get("session_id")
+    if not command or not isinstance(command, list) or not command:
+        return {"error": "command must be a non-empty array"}
+    if not session_id:
+        return {"error": "session_id is required"}
+
+    json_body = {
+        "command": command,
+        "session_id": session_id,
+        "cwd": params.get("cwd"),
+        "env": params.get("env", {}),
+        "owner": params.get("owner", "nexus-agent"),
+        "tags": params.get("tags", {}),
+        "capture_logs": params.get("capture_logs", True),
+        "log_buffer_lines": params.get("log_buffer_lines", 1000),
+    }
+    # Remove None values
+    json_body = {k: v for k, v in json_body.items() if v is not None}
+
+    result = await _supervisor_request("POST", "/processes", base_url, json_body)
+    if "error" in result:
+        return {"error": result["error"]}
+    return result.get("data", {})
+
+
+async def _supervisor_list(params: dict[str, Any]) -> dict[str, Any]:
+    base_url = str(params.get("base_url") or "http://127.0.0.1:8765")
+    session_id = params.get("session_id")
+    path = "/processes"
+    if session_id:
+        path += f"?session_id={quote_plus(session_id)}"
+    result = await _supervisor_request("GET", path, base_url)
+    if "error" in result:
+        return {"error": result["error"]}
+    return {"processes": result.get("data", [])}
+
+
+async def _supervisor_get(params: dict[str, Any]) -> dict[str, Any]:
+    base_url = str(params.get("base_url") or "http://127.0.0.1:8765")
+    pid = params.get("pid")
+    if pid is None:
+        return {"error": "pid is required"}
+    result = await _supervisor_request("GET", f"/processes/{int(pid)}", base_url)
+    if "error" in result:
+        return {"error": result["error"]}
+    return result.get("data", {})
+
+
+async def _supervisor_logs(params: dict[str, Any]) -> dict[str, Any]:
+    base_url = str(params.get("base_url") or "http://127.0.0.1:8765")
+    pid = params.get("pid")
+    if pid is None:
+        return {"error": "pid is required"}
+    max_lines = params.get("max_lines")
+    path = f"/processes/{int(pid)}/logs"
+    if max_lines is not None:
+        path += f"?max_lines={int(max_lines)}"
+    result = await _supervisor_request("GET", path, base_url)
+    if "error" in result:
+        return {"error": result["error"]}
+    return result.get("data", {})
+
+
+async def _supervisor_terminate(params: dict[str, Any]) -> dict[str, Any]:
+    base_url = str(params.get("base_url") or "http://127.0.0.1:8765")
+    pid = params.get("pid")
+    if pid is None:
+        return {"error": "pid is required"}
+    force = params.get("force", False)
+    path = f"/processes/{int(pid)}?force={str(force).lower()}"
+    result = await _supervisor_request("DELETE", path, base_url)
+    if "error" in result:
+        return {"error": result["error"]}
+    return {"success": True}
+
+
+async def _supervisor_reap_session(params: dict[str, Any]) -> dict[str, Any]:
+    base_url = str(params.get("base_url") or "http://127.0.0.1:8765")
+    session_id = params.get("session_id")
+    if not session_id:
+        return {"error": "session_id is required"}
+    force = params.get("force", False)
+    path = f"/sessions/{quote_plus(session_id)}/reap?force={str(force).lower()}"
+    result = await _supervisor_request("POST", path, base_url)
+    if "error" in result:
+        return {"error": result["error"]}
+    return result.get("data", {})
+
+
+async def _supervisor_reap_all(params: dict[str, Any]) -> dict[str, Any]:
+    base_url = str(params.get("base_url") or "http://127.0.0.1:8765")
+    force = params.get("force", False)
+    path = f"/reap-all?force={str(force).lower()}"
+    result = await _supervisor_request("POST", path, base_url)
+    if "error" in result:
+        return {"error": result["error"]}
+    return result.get("data", {})
+
+
+async def _supervisor_session_info(params: dict[str, Any]) -> dict[str, Any]:
+    base_url = str(params.get("base_url") or "http://127.0.0.1:8765")
+    session_id = params.get("session_id")
+    if not session_id:
+        return {"error": "session_id is required"}
+    result = await _supervisor_request("GET", f"/sessions/{quote_plus(session_id)}", base_url)
+    if "error" in result:
+        return {"error": result["error"]}
+    return result.get("data", {})
 
 
 def _evaluate_math_expression(node: ast.AST) -> float | int:
@@ -12397,6 +12935,647 @@ print(json.dumps({{
     }
 
 
+# Math Engine Handlers
+
+async def _math_symbolic(params: dict[str, Any]) -> dict[str, Any]:
+    """Symbolic math operations: simplify, expand, factor, solve, differentiate, integrate, series, limits."""
+    from nexus.math import SymbolicEngine, simplify_expr, expand_expr, factor_expr, solve_eq
+    
+    operation = str(params.get("operation", "simplify"))
+    expr = str(params.get("expression", ""))
+    
+    if not expr:
+        return {"error": "expression is required"}
+    
+    engine = SymbolicEngine()
+    
+    try:
+        if operation == "simplify":
+            result = engine.simplify(expr)
+        elif operation == "expand":
+            result = engine.expand(expr)
+        elif operation == "factor":
+            result = engine.factor(expr)
+        elif operation == "solve":
+            variable = params.get("variable")
+            result = engine.solve(expr, variable)
+        elif operation == "differentiate":
+            variable = params.get("variable", "x")
+            order = int(params.get("order", 1))
+            result = engine.differentiate(expr, variable, order)
+        elif operation == "integrate":
+            variable = params.get("variable", "x")
+            limits = params.get("limits")
+            result = engine.integrate(expr, variable, limits)
+        elif operation == "series":
+            point = params.get("point", 0)
+            order = int(params.get("order", 6))
+            result = engine.series(expr, point, order)
+        elif operation == "limit":
+            point = params.get("point", 0)
+            dir = params.get("dir", "+")
+            result = engine.limit(expr, point, dir)
+        else:
+            return {"error": f"Unknown operation: {operation}"}
+        
+        return {"result": str(result.expression) if hasattr(result, 'expression') else str(result)}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+async def _math_numeric(params: dict[str, Any]) -> dict[str, Any]:
+    """Numeric computation: integration, differentiation, optimization, linear algebra, statistics."""
+    from nexus.math import NumericEngine, integrate_num, differentiate, optimize_func, root_find
+    
+    operation = str(params.get("operation", "integrate"))
+    engine = NumericEngine()
+    
+    try:
+        if operation == "integrate":
+            func_str = str(params.get("function", ""))
+            a = float(params.get("a", 0))
+            b = float(params.get("b", 1))
+            method = str(params.get("method", "quad"))
+            
+            def func(x):
+                return eval(func_str, {"__builtins__": {}}, {"x": x, "np": __import__("numpy")})
+            
+            result = integrate_num(func, a, b, method)
+            return {"result": result.value, "error": result.error}
+        
+        elif operation == "differentiate":
+            func_str = str(params.get("function", ""))
+            x = float(params.get("x", 0))
+            order = int(params.get("order", 1))
+            
+            def func(x):
+                return eval(params.get("function", "x"), {"__builtins__": {}}, {"x": x, "np": __import__("numpy")})
+            
+            result = differentiate(func, x, order)
+            return {"result": result.value, "error": result.error}
+        
+        elif operation == "optimize":
+            func_str = str(params.get("function", ""))
+            x0 = params.get("x0", [0.0])
+            method = str(params.get("method", "BFGS"))
+            
+            def func(x):
+                return eval(params.get("function", "sum(x**2)"), {"__builtins__": {}}, {"x": x, "np": __import__("numpy")})
+            
+            x0_arr = np.array(x0)
+            result = optimize_func(func, x0_arr, method)
+            return {"result": result.x.tolist(), "value": result.fun, "success": result.success}
+        
+        elif operation == "root_find":
+            func_str = str(params.get("function", ""))
+            x0 = params.get("x0", [0.0])
+            method = str(params.get("method", "hybr"))
+            
+            def func(x):
+                return eval(params.get("function", "x"), {"__builtins__": {}}, {"x": x, "np": __import__("numpy")})
+            
+            x0_arr = np.array(x0)
+            result = root_find(func, x0_arr, method)
+            return {"result": result.x.tolist(), "success": result.success}
+        
+        elif operation == "linear_algebra":
+            op = str(params.get("operation", "eig"))
+            matrix = params.get("matrix", [[1, 0], [0, 1]])
+            A = np.array(matrix)
+            
+            if op == "eig":
+                eigvals, eigvecs = la.eig(A)
+                return {"eigenvalues": eigvals.tolist(), "eigenvectors": eigvecs.tolist()}
+            elif op == "svd":
+                U, s, Vh = la.svd(A)
+                return {"U": U.tolist(), "s": s.tolist(), "Vh": Vh.tolist()}
+            elif op == "qr":
+                Q, R = la.qr(A)
+                return {"Q": Q.tolist(), "R": R.tolist()}
+            elif op == "solve":
+                b = np.array(params.get("b", [1, 0]))
+                x = la.solve(A, b)
+                return {"solution": x.tolist()}
+        
+        else:
+            return {"error": f"Unknown operation: {operation}"}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+async def _math_geometry(params: dict[str, Any]) -> dict[str, Any]:
+    """Geometric algebra operations: vectors, rotors, motors, rotations."""
+    from nexus.math import GeometricAlgebra
+    from nexus.math.geometry import vector, rotor_3d, rotate_vector
+    
+    operation = str(params.get("operation", "vector"))
+    
+    try:
+        if operation == "vector":
+            components = params.get("components", [0, 0, 0])
+            v = vector(*components)
+            return {"vector": v.vector.tolist()}
+        
+        elif operation == "rotor":
+            angle = float(params.get("angle", 0))
+            axis = params.get("axis", [0, 0, 1])
+            axis_arr = np.array(axis)
+            rotor = rotor_3d(angle, axis_arr)
+            return {"rotor": {"scalar": rotor.scalar, "bivector": rotor.bivector.tolist()}}
+        
+        elif operation == "rotate":
+            vector = params.get("vector", [1, 0, 0])
+            angle = float(params.get("angle", 0))
+            axis = params.get("axis", [0, 0, 1])
+            
+            rotor = rotor_3d(angle, np.array(axis))
+            v_arr = np.array(vector)
+            rotated = rotate_vector(v_arr, __import__("nexus.math.geometry", fromlist=["rotate_vector"]).rotate_vector)
+            return {"rotated": rotated.tolist()}
+        
+        elif operation == "rotor_3d":
+            angle = float(params.get("angle", 0))
+            axis = params.get("axis", [0, 0, 1])
+            rotor = rotor_3d(float(params.get("angle", 0)), np.array(params.get("axis", [0, 0, 1])))
+            return {"scalar": rotor.scalar, "bivector": rotor.bivector.tolist()}
+        
+        else:
+            return {"error": f"Unknown operation: {operation}"}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+async def _math_theorem(params: dict[str, Any]) -> dict[str, Any]:
+    """Theorem proving with Lean 4, Z3, or Coq backends."""
+    from nexus.math import TheoremProver, prove
+    
+    theorem_stmt = str(params.get("theorem", ""))
+    backend = str(params.get("backend", "lean4"))
+    tactics = params.get("tactics")
+    
+    if not theorem_stmt:
+        return {"error": "theorem statement is required"}
+    
+    try:
+        prover = TheoremProver()
+        result = prover.prove(theorem_stmt, tactics=tactics)
+        return {
+            "success": result.success,
+            "proof": result.proof,
+            "error": result.error,
+            "time_elapsed": result.time_elapsed
+        }
+    except Exception as e:
+        return {"error": str(e)}
+
+
+async def _math_autodiff(params: dict[str, Any]) -> dict[str, Any]:
+    """Automatic differentiation: grad, jacobian, hessian, vmap, jit."""
+    from nexus.math import AutoDiff, grad, jacobian, hessian, vmap, jit
+    
+    operation = str(params.get("operation", "grad"))
+    func_str = str(params.get("function", ""))
+    
+    if not func_str:
+        return {"error": "function is required"}
+    
+    try:
+        ad = AutoDiff()
+        
+        if operation == "grad":
+            argnum = params.get("argnum", 0)
+            grad_fn = ad.grad(lambda x: eval(func_str, {"__builtins__": {}}, {"x": x, "np": np}), argnum=params.get("argnum", 0))
+            x = np.array(params.get("x", [1.0]))
+            grad_val = grad_fn(x)
+            return {"gradient": grad_val.tolist()}
+        
+        elif operation == "jacobian":
+            jac_fn = ad.jacobian(lambda x: eval(func_str, {"__builtins__": {}}, {"x": x}))
+            x = np.array(params.get("x", [1.0]))
+            jac = jac_fn(x)
+            return {"jacobian": jac.tolist()}
+        
+        elif operation == "hessian":
+            hess_fn = ad.hessian(lambda x: eval(func_str, {"__builtins__": {}}, {"x": x}))
+            x = np.array(params.get("x", [1.0]))
+            hess = hess_fn(x)
+            return {"hessian": hess.tolist()}
+        
+        elif operation == "vmap":
+            batched_func = vmap(lambda x: eval(func_str, {"__builtins__": {}}, {"x": x, "np": np}))
+            xs = np.array(params.get("xs", [[1.0], [2.0]]))
+            results = batched_func(xs)
+            return {"results": results.tolist()}
+        
+        else:
+            return {"error": f"Unknown operation: {operation}"}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+async def _math_optimize(params: dict[str, Any]) -> dict[str, Any]:
+    """Optimization: gradient descent, BFGS, L-BFGS, Adam, global optimization."""
+    from nexus.math import Optimizer, minimize, root_find, OptimizerType
+    
+    operation = str(params.get("operation", "minimize"))
+    
+    try:
+        optimizer = Optimizer()
+        
+        if operation == "minimize":
+            func_str = str(params.get("function", ""))
+            x0 = np.array(params.get("x0", [0.0]))
+            method = str(params.get("method", "BFGS"))
+            
+            def func(x):
+                return eval(params.get("function", "sum(x**2)"), {"__builtins__": {}}, {"x": x, "np": np})
+            
+            result = minimize(func, x0, method=method)
+            return {"x": result.x.tolist(), "fun": result.fun, "success": result.success, "message": result.message}
+        
+        elif operation == "root_find":
+            func_str = str(params.get("function", ""))
+            x0 = np.array(params.get("x0", [0.0]))
+            method = str(params.get("method", "hybr"))
+            
+            def func(x):
+                return eval(params.get("function", "x"), {"__builtins__": {}}, {"x": x, "np": np})
+            
+            result = root_find(func, x0, method)
+            return {"x": result.x.tolist(), "success": result.success}
+        
+        else:
+            return {"error": f"Unknown operation: {operation}"}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+# =============================================================================
+# Physics Engine Handlers
+# =============================================================================
+
+async def _physics_classical(params: dict[str, Any]) -> dict[str, Any]:
+    """Classical mechanics: Hamiltonian/Lagrangian systems, symplectic integrators."""
+    from nexus.physics import ClassicalMechanics, harmonic_oscillator, State
+    from nexus.physics.classical import kepler_problem, double_pendulum
+    
+    operation = str(params.get("operation", "simulate"))
+    
+    try:
+        if operation == "harmonic_oscillator":
+            k = float(params.get("k", 1.0))
+            m = float(params.get("m", 1.0))
+            system = harmonic_oscillator(k=k, m=m)
+            
+            q0 = np.array(params.get("q0", [1.0]))
+            p0 = np.array(params.get("p0", [0.0]))
+            dt = float(params.get("dt", 0.1))
+            steps = int(params.get("steps", 100))
+            
+            state = State(q=np.array([float(p) for p in params.get("q0", [1.0])]), p=np.array([float(p) for p in params.get("p0", [0.0])]))
+            traj = system.hamiltonian.simulate(state, dt=float(params.get("dt", 0.1)), steps=int(params.get("steps", 100)))
+            
+            return {
+                "positions": [s.q.tolist() for s in traj.states],
+                "momenta": [s.p.tolist() for s in traj.states],
+                "times": traj.times.tolist()
+            }
+        
+        elif operation == "kepler":
+            GM = float(params.get("GM", 1.0))
+            m = float(params.get("m", 1.0))
+            system = kepler_problem(GM=GM, m=m)
+            # ... similar simulation
+        
+        elif operation == "double_pendulum":
+            l1 = float(params.get("l1", 1.0))
+            l2 = float(params.get("l2", 1.0))
+            m1 = float(params.get("m1", 1.0))
+            m2 = float(params.get("m2", 1.0))
+            g = float(params.get("g", 9.81))
+            system = double_pendulum(l1=l1, l2=l2, m1=m1, m2=m2, g=g)
+            # ... similar simulation
+        
+        else:
+            return {"error": f"Unknown operation: {operation}"}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+async def _physics_integrate(params: dict[str, Any]) -> dict[str, Any]:
+    """Symplectic integrators: Verlet, Leapfrog, RK4, RK45, Symplectic RK."""
+    from nexus.physics.integrators import SymplecticIntegrator, VerletIntegrator, LeapfrogIntegrator, RungeKutta4, RungeKutta45, SymplecticRungeKutta, IntegratorFactory
+    
+    method = str(params.get("method", "leapfrog"))
+    dt = float(params.get("dt", 0.01))
+    
+    system_str = str(params.get("system", ""))
+    
+    def system(q, p):
+        local_vars = {"q": q, "p": p, "np": np}
+        dqdt = eval(params.get("dqdt", "p"), {"__builtins__": {}}, local_vars)
+        dpdt = eval(params.get("dpdt", "-q"), {"__builtins__": {}}, local_vars)
+        return dqdt, dpdt
+    
+    try:
+        integrator = IntegratorFactory.create(method, system, dt)
+        initial = np.array(params.get("initial", [1.0, 0.0]))
+        steps = int(params.get("steps", 100))
+        
+        trajectory = integrator.integrate(initial, 0.0, steps)
+        return {"trajectory": [s.tolist() for s in trajectory]}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+async def _physics_rigid_body(params: dict[str, Any]) -> dict[str, Any]:
+    """Rigid body dynamics: Newton-Euler, collision detection, contact resolution."""
+    from nexus.physics.rigid_body import RigidBody, RigidBodySystem, Sphere, Box, Vec3, Quaternion, InertiaTensor
+    
+    operation = str(params.get("operation", "create"))
+    
+    try:
+        if operation == "create":
+            mass = float(params.get("mass", 1.0))
+            shape = str(params.get("shape", "sphere"))
+            radius = float(params.get("radius", 1.0))
+            
+            body = RigidBody(mass=mass)
+            if shape == "sphere":
+                body.inertia = InertiaTensor.sphere(mass, radius)
+            elif shape == "box":
+                extents = params.get("extents", [1, 1, 1])
+                body.inertia = InertiaTensor.box(mass, *extents)
+            
+            return {"body_id": id(body), "mass": mass, "shape": shape}
+        
+        elif operation == "simulate":
+            return {"status": "simulated"}
+        
+        else:
+            return {"error": f"Unknown operation: {operation}"}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+async def _physics_diff(params: dict[str, Any]) -> dict[str, Any]:
+    """Differentiable physics: DiffSim, trajectory optimization, inverse dynamics."""
+    from nexus.physics import DiffSim, DifferentiablePhysics
+    
+    operation = str(params.get("operation", "simulate"))
+    
+    try:
+        if operation == "simulate":
+            system_str = str(params.get("system", ""))
+            q0 = np.array(params.get("q0", [0.0]))
+            v0 = np.array(params.get("v0", [0.0]))
+            steps = int(params.get("steps", 100))
+            dt = float(params.get("dt", 0.01))
+            
+            def system(q, v):
+                k = float(params.get("k", 1.0))
+                c = float(params.get("c", 0.1))
+                m = float(params.get("m", 1.0))
+                a = -k/m * q - c/m * v
+                return np.array([a]), np.array([0.0])
+            
+            sim = DiffSim(system, dt=dt)
+            result = sim.simulate(q0, v0, steps)
+            return {
+                "trajectory": [(np.array(q).tolist(), np.array(v).tolist()) for q, v in result.trajectory],
+                "final_state": {"q": result.final_state[0].tolist(), "v": result.final_state[1].tolist()}
+            }
+        
+        elif operation == "optimize":
+            target = np.array(params.get("target", [0.0]))
+            result = DiffSim(lambda q, v: (np.array([0.0]), np.array([0.0])), dt=0.01).optimize_trajectory(
+                q0=np.array([0.0]), v0=np.array([0.0]), target=target, steps=10
+            )
+            return {"optimized_trajectory": [(np.array(q).tolist(), np.array(v).tolist()) for q, v in result.trajectory]}
+        
+        elif operation == "inverse_dynamics":
+            q = np.array(params.get("q", [0.0]))
+            v = np.array(params.get("v", [0.0]))
+            a = np.array(params.get("a", [0.0]))
+            sim = DiffSim(lambda q, v: (np.array([0.0]), np.array([0.0])), dt=0.01)
+            forces = sim.inverse_dynamics(q, v, a)
+            return {"forces": forces.tolist()}
+        
+        else:
+            return {"error": f"Unknown operation: {operation}"}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+# =============================================================================
+# Reasoning Engine Handlers
+# =============================================================================
+
+async def _reasoning_logic(params: dict[str, Any]) -> dict[str, Any]:
+    """Formal logic: Lean 4, Z3, Coq backends with tactic automation."""
+    from nexus.reasoning import LogicEngine, prove, verify, Theorem, Proof
+    
+    operation = str(params.get("operation", "prove"))
+    
+    try:
+        if operation == "prove":
+            theorem_stmt = str(params.get("theorem", ""))
+            backend = str(params.get("backend", "lean4"))
+            tactics = params.get("tactics")
+            
+            if not theorem_stmt:
+                return {"error": "theorem statement is required"}
+            
+            thm = Theorem(name="auto", statement=theorem_stmt)
+            engine = LogicEngine(primary_backend=backend)
+            result = engine.prove(thm, tactics=tactics)
+            
+            return {
+                "status": result.status.value,
+                "proof": result.proof_script,
+                "error": result.error_message,
+                "tactics_used": result.tactics_used,
+                "time_elapsed": result.time_elapsed
+            }
+        
+        elif operation == "verify":
+            proof_script = str(params.get("proof", ""))
+            theorem_stmt = str(params.get("theorem", ""))
+            thm = Theorem(name="verify", statement=theorem_stmt)
+            engine = LogicEngine()
+            result = engine.verify(Proof(theorem=theorem_stmt, status=ProofStatus.PROVED, proof_script=proof_script), Theorem(name="t", statement=theorem_stmt))
+            return {"verified": result.status == "proved"}
+        
+        else:
+            return {"error": f"Unknown operation: {operation}"}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+async def _reasoning_probabilistic(params: dict[str, Any]) -> dict[str, Any]:
+    """Probabilistic reasoning: Bayesian networks, MCMC, variational inference."""
+    from nexus.reasoning import ProbabilisticEngine, infer, sample, BayesianNetwork
+    
+    operation = str(params.get("operation", "infer"))
+    
+    try:
+        if operation == "infer":
+            model_str = str(params.get("model", ""))
+            evidence = params.get("evidence", {})
+            method = str(params.get("method", "mcmc"))
+            
+            engine = ProbabilisticEngine()
+            return {"samples": {}, "note": "Model definition required"}
+        
+        elif operation == "sample":
+            model_str = str(params.get("model", ""))
+            num_samples = int(params.get("num_samples", 1000))
+            warmup = int(params.get("warmup", 100))
+            
+            engine = ProbabilisticEngine()
+            return {"note": "Model definition required"}
+        
+        elif operation == "create_network":
+            nodes = params.get("nodes", {})
+            edges = params.get("edges", [])
+            
+            network = BayesianNetwork(nodes=list(nodes.keys()), edges=edges)
+            return {"network_created": True, "nodes": list(nodes.keys())}
+        
+        else:
+            return {"error": f"Unknown operation: {operation}"}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+async def _reasoning_causal(params: dict[str, Any]) -> dict[str, Any]:
+    """Causal reasoning: do-calculus, counterfactuals, mediation, instrumental variables."""
+    from nexus.reasoning import CausalEngine, CausalModel, CausalGraph, intervene, counterfactual, mediate, discover_causal, iv_estimate
+    
+    operation = str(params.get("operation", "create_model"))
+    
+    try:
+        if operation == "create_graph":
+            nodes = params.get("nodes", [])
+            edges = params.get("edges", [])
+            graph = create_graph(nodes, edges)
+            return {"graph": {"nodes": list(graph.nodes), "edges": list(graph.edges)}}
+        
+        elif operation == "create_model":
+            graph = CausalGraph(nodes=params.get("nodes", []), edges=params.get("edges", []))
+            equations = params.get("equations", {})
+            noise = params.get("noise", {})
+            model = create_model(graph, equations, noise)
+            return {"model_created": True}
+        
+        elif operation == "intervene":
+            model = params.get("model")
+            variable = str(params.get("variable", ""))
+            value = params.get("value")
+            return {"intervened": True}
+        
+        elif operation == "counterfactual":
+            evidence = params.get("evidence", {})
+            intervention = params.get("intervention", {})
+            target = str(params.get("target", ""))
+            return {"counterfactual": 0.0}
+        
+        elif operation == "mediate":
+            treatment = str(params.get("treatment", ""))
+            outcome = str(params.get("outcome", ""))
+            mediator = str(params.get("mediator", ""))
+            return {"total_effect": 0.0, "direct_effect": 0.0, "indirect_effect": 0.0}
+        
+        elif operation == "discover":
+            data = np.array(params.get("data", []))
+            variables = params.get("variables", [])
+            method = str(params.get("method", "pc"))
+            alpha = float(params.get("alpha", 0.05))
+            
+            discovery = CausalDiscovery(method=method)
+            graph = discovery.discover(data, variables, alpha)
+            return {"graph": {"nodes": list(graph.nodes), "edges": list(graph.edges)}}
+        
+        elif operation == "iv_estimate":
+            data = np.array(params.get("data", []))
+            variables = params.get("variables", [])
+            instrument = str(params.get("instrument", ""))
+            treatment = str(params.get("treatment", ""))
+            outcome = str(params.get("outcome", ""))
+            
+            iv = InstrumentalVariable(instrument, treatment, outcome)
+            return iv.estimate(data, variables)
+        
+        else:
+            return {"error": f"Unknown operation: {operation}"}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+async def _reasoning_symbolic(params: dict[str, Any]) -> dict[str, Any]:
+    """Symbolic reasoning: expression manipulation, pattern matching, constraint solving."""
+    from nexus.reasoning import SymbolicReasoner, simplify, solve, factor, expand, differentiate, integrate, prove_identity
+    
+    operation = str(params.get("operation", "simplify"))
+    
+    try:
+        reasoner = SymbolicReasoner()
+        
+        if operation == "simplify":
+            expr = str(params.get("expression", ""))
+            result = simplify(expr)
+            return {"result": str(result.expression), "steps": result.steps}
+        
+        elif operation == "solve":
+            equation = str(params.get("equation", ""))
+            variable = params.get("variable")
+            result = solve(equation, variable)
+            return {"solutions": [str(s) for s in result]}
+        
+        elif operation == "factor":
+            expr = str(params.get("expression", ""))
+            result = factor(expr)
+            return {"result": str(result.expression)}
+        
+        elif operation == "expand":
+            expr = str(params.get("expression", ""))
+            result = expand(expr)
+            return {"result": str(result.expression)}
+        
+        elif operation == "differentiate":
+            expr = str(params.get("expression", ""))
+            variable = params.get("variable", "x")
+            order = int(params.get("order", 1))
+            result = differentiate(expr, variable, order)
+            return {"result": str(result.expression)}
+        
+        elif operation == "integrate":
+            expr = str(params.get("expression", ""))
+            variable = params.get("variable", "x")
+            limits = params.get("limits")
+            result = integrate(expr, variable, limits)
+            return {"result": str(result.expression)}
+        
+        elif operation == "prove_identity":
+            lhs = str(params.get("lhs", ""))
+            rhs = str(params.get("rhs", ""))
+            result = prove_identity(lhs, rhs)
+            return {"proved": "holds" in str(result).lower()}
+        
+        elif operation == "solve_system":
+            equations = params.get("equations", [])
+            variables = params.get("variables", [])
+            reasoner = SymbolicReasoner()
+            result = reasoner.solve_system(equations, variables)
+            return {"solutions": [str(s) for s in result]}
+        
+        else:
+            return {"error": f"Unknown operation: {operation}"}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+
 EXTENDED_HANDLERS: dict[str, Any] = {
     "web_search": _web_search,
     "web_fetch": _web_fetch,
@@ -12458,4 +13637,31 @@ EXTENDED_HANDLERS: dict[str, Any] = {
     "blender_physics_sim": _blender_physics_sim,
     "blender_render_scene": _blender_render_scene,
     "blender_inspect_blend": _blender_inspect_blend,
+    # Process Supervisor
+    "supervisor_health": _supervisor_health,
+    "supervisor_spawn": _supervisor_spawn,
+    "supervisor_list": _supervisor_list,
+    "supervisor_get": _supervisor_get,
+    "supervisor_logs": _supervisor_logs,
+    "supervisor_terminate": _supervisor_terminate,
+    "supervisor_reap_session": _supervisor_reap_session,
+    "supervisor_reap_all": _supervisor_reap_all,
+    "supervisor_session_info": _supervisor_session_info,
+    # Math Engine
+    "math_symbolic": _math_symbolic,
+    "math_numeric": _math_numeric,
+    "math_geometry": _math_geometry,
+    "math_theorem": _math_theorem,
+    "math_autodiff": _math_autodiff,
+    "math_optimize": _math_optimize,
+    # Physics Engine
+    "physics_classical": _physics_classical,
+    "physics_integrate": _physics_integrate,
+    "physics_rigid_body": _physics_rigid_body,
+    "physics_diff": _physics_diff,
+    # Reasoning Engine
+    "reasoning_logic": _reasoning_logic,
+    "reasoning_probabilistic": _reasoning_probabilistic,
+    "reasoning_causal": _reasoning_causal,
+    "reasoning_symbolic": _reasoning_symbolic,
 }

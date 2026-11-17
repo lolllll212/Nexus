@@ -190,7 +190,20 @@ def build_react_prompt(
     return messages
 
 
-REACT_THINKING_PROMPT = """## EXTENDED THINKING MODE
+# Effort-specific thinking prompts
+REACT_THINKING_PROMPT_LOW = """## EXTENDED THINKING MODE (Low Effort)
+
+Before acting, briefly consider:
+1. What is the user asking? What's the simplest path to answer?
+2. Do I need any tools, or can I answer directly from knowledge/memory?
+3. If tools needed: which ONE tool will give the most evidence?
+
+Output your reasoning concisely, then:
+- TOOL_CALL: {"tool_id": "...", "params": {...}} to act, or
+- FINAL ANSWER: <response> when you have sufficient evidence.
+"""
+
+REACT_THINKING_PROMPT_MEDIUM = """## EXTENDED THINKING MODE (Medium Effort)
 
 Before making any tool call or final answer, reason through the problem step by step:
 
@@ -206,6 +219,72 @@ Output your reasoning as structured thinking, then either:
 
 Do not skip thinking — even simple requests benefit from explicitly stating your plan before acting.
 """
+
+REACT_THINKING_PROMPT_HIGH = """## EXTENDED THINKING MODE (High Effort)
+
+Engage in thorough, multi-step reasoning before ANY action:
+
+1. **Decompose the problem**: Break the request into sub-problems. What are the dependencies between them?
+2. **Audit assumptions**: What am I assuming? What if those assumptions are wrong?
+3. **Evaluate approaches**: For each sub-problem, list 2-3 approaches with tradeoffs. Select the best.
+4. **Plan tool sequence**: For the chosen approach, specify exact tools, params, and expected evidence.
+5. **Risk analysis**: What could go wrong at each step? What's the recovery plan?
+6. **Verification criteria**: How will I know the answer is correct? What specific evidence is needed?
+
+Output your reasoning as structured thinking blocks. You may use multiple thinking iterations:
+- THINK: <reasoning> → TOOL_CALL → OBSERVE → THINK → TOOL_CALL → OBSERVE → FINAL ANSWER
+
+Do not skip thinking. High-effort tasks require explicit, thorough reasoning before acting.
+"""
+
+REACT_THINKING_PROMPT_MAX = """## EXTENDED THINKING MODE (Maximum Effort)
+
+EXHAUSTIVE REASONING REQUIRED. Do not produce a final answer until all criteria are met:
+
+1. **Problem Specification**: Restate the request in your own words. Identify all explicit/implicit constraints, success criteria, and edge cases.
+2. **Knowledge Inventory**: What do I know for certain? What requires verification? What are the unknown unknowns?
+3. **Approach Comparison**: For each major decision point, compare 3+ approaches with pros/cons/risks. Justify selection.
+4. **Detailed Execution Plan**: Step-by-step tool sequence with exact params, expected outputs, and fallback for each step.
+5. **Pre-mortem**: Imagine the solution failed. Why? What would the failure mode be? How would I detect it early?
+6. **Verification Protocol**: Specific tests/checks to run after each tool call. Define "done" precisely.
+
+You may iterate thinking → tool → observation multiple times. Only emit FINAL ANSWER when:
+- Every sub-problem has verified evidence
+- All constraints are satisfied
+- Edge cases are addressed
+- No unanswered questions remain
+
+Thinking budget is generous — use it fully.
+"""
+
+# Default for backward compatibility
+REACT_THINKING_PROMPT = REACT_THINKING_PROMPT_MEDIUM
+
+THINKING_PROMPTS_BY_EFFORT = {
+    "low": REACT_THINKING_PROMPT_LOW,
+    "medium": REACT_THINKING_PROMPT_MEDIUM,
+    "high": REACT_THINKING_PROMPT_HIGH,
+    "max": REACT_THINKING_PROMPT_MAX,
+}
+
+
+def get_thinking_prompt(effort: str) -> str:
+    """Get the thinking prompt for a given effort level."""
+    return THINKING_PROMPTS_BY_EFFORT.get(effort, REACT_THINKING_PROMPT_MEDIUM)
+
+
+def render_prompt_prefix(prompt_content: str, *, thinking: bool = False, thinking_effort: str = "medium") -> list[str]:
+    """Render the stable leading blocks of the ReAct prompt.
+
+    Returns the blocks that do not depend on the user's message, the recalled
+    memories, or the workspace: exactly the bytes that can be reused (and
+    provider-cached) across requests. The caller turns each block into its own
+    system message.
+    """
+    blocks = [prompt_content]
+    if thinking:
+        blocks.append(get_thinking_prompt(thinking_effort))
+    return blocks
 
 
 def build_react_prompt_with_thinking(

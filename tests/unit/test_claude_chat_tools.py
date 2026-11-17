@@ -285,7 +285,7 @@ def test_tools_api_exposes_schemas_approvals_and_admin_execution(client_and_fake
     assert tools["create_repository"]["input_schema"]["required"] == ["name"]
     assert "react-vite" in tools["create_repository"]["input_schema"]["properties"]["template"]["enum"]
     assert CODING_POWER_TOOLS <= set(tools)
-    assert len(tools) == 57
+    assert len(tools) == 66
     assert tools["project_scan"]["category"] == "projects"
     assert tools["find_files"]["category"] == "files"
     assert tools["file_outline"]["category"] == "code"

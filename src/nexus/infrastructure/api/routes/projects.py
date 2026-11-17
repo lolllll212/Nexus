@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from nexus.domain.entities.project import Project
@@ -47,7 +47,7 @@ def _to_response(project: Project) -> ProjectResponse:
     return ProjectResponse(**project.as_dict())
 
 
-def _get_project_repo(request: Any) -> Any:
+def _get_project_repo(request: Request) -> Any:
     return get_container(request).project_repository
 
 

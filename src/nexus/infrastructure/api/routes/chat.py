@@ -126,6 +126,7 @@ class ChatRequest(BaseModel):
     model: str | None = None  # "auto" (default) or specific model id
     effort: Literal["auto", "fast", "balanced", "deep", "max"] = "auto"
     extended_thinking: bool = False
+    thinking_effort: Literal["auto", "low", "medium", "high", "max"] = "auto"
     deep_research: bool = False
     artifacts: bool = True
     # Structured output: single-shot JSON reply (no tools, no ReAct markers).
@@ -284,6 +285,7 @@ async def chat(
             effort=request_effort,
             mode=request_mode,
             tool_choice=req.tool_choice,
+            thinking_effort=req.thinking_effort,
         )
     finally:
         set_execution_context(None)
@@ -396,6 +398,7 @@ async def chat_stream(
                     llm=llm_override,
                     effort=request_effort,
                     mode=request_mode,
+                    thinking_effort=req.thinking_effort,
                 )
             )
 

@@ -1,4 +1,4 @@
-"""Fast coding/workspace power-tool coverage.
+﻿"""Fast coding/workspace power-tool coverage.
 
 These tests exercise the tools Nexus uses for work larger than scaffolding a
 repository: mapping an existing project, finding code and problems, editing
@@ -152,7 +152,7 @@ def test_coding_power_tools_are_registered_and_prompted() -> None:
     assert POWER_TOOLS <= defined
     assert POWER_TOOLS <= registered
     assert POWER_TOOLS <= set(EXTENDED_HANDLERS)
-    assert len(registered) == 57
+    assert len(registered) == 66
     for tool_id in POWER_TOOLS:
         assert f'"tool_id": "{tool_id}"' in REACT_SYSTEM_PROMPT
 
@@ -670,3 +670,4 @@ async def test_frontend_and_polyglot_repository_templates_are_clean(tmp_path: Pa
             assert item["passed"] is True, item
         else:
             assert item["tool_available"] is False
+

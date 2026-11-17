@@ -11,6 +11,9 @@ redis>=5.0
 neo4j>=5.15
 qdrant-client>=1.9
 
+# Distributed state / CRDT
+conflux-state>=0.9.3
+
 openai>=1.12
 aiohttp>=3.9
 

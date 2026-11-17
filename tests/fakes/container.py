@@ -10,6 +10,7 @@ from nexus.application.autonomy.goals import (
     ApproveGoalUseCase,
     AutonomyLoopUseCase,
     CancelGoalUseCase,
+    CreateGoalFromProposalUseCase,
     CreateGoalUseCase,
     GetGoalUseCase,
     ListGoalsUseCase,
@@ -119,6 +120,18 @@ class FakeContainer:
         self.column_registry = FakeCorticalColumnRegistry()
         self.policy_store = FakeActionPolicyStore()
         self.goal_repo = InMemoryGoalRepository()
+        # Real in-memory adapters: the projects and prompts routes read these
+        # directly (not through a use case), so a missing attribute turned every
+        # sweep of those routes into a 500 instead of the 200/401 they expect.
+        from nexus.infrastructure.adapters.persistence.inmemory_project_repository import (
+            InMemoryProjectRepository,
+        )
+        from nexus.infrastructure.adapters.persistence.inmemory_prompt_store import (
+            InMemoryPromptStore,
+        )
+
+        self.project_repository = InMemoryProjectRepository()
+        self.prompt_store = InMemoryPromptStore()
         self.autonomy_policy = DefaultAutonomyPolicy(
             rate_limiter=self.rate_limiter, hourly_budget=0, allowlist=["tool_selfheal"]
         )
@@ -199,6 +212,7 @@ class FakeContainer:
             tenant_id="default",
         )
         self.create_goal = CreateGoalUseCase(self.goal_repo)
+        self.create_goal_from_proposal = CreateGoalFromProposalUseCase(self.goal_repo, max_active=10)
         self.approve_goal = ApproveGoalUseCase(self.goal_repo)
         self.cancel_goal = CancelGoalUseCase(self.goal_repo)
         self.list_goals = ListGoalsUseCase(self.goal_repo)
@@ -208,6 +222,17 @@ class FakeContainer:
             self.autonomy_policy,
             CortexStepExecutor(self.background_process_message),
         )
+        # The autonomous goal pipeline needs an LLM-backed spec generator and a
+        # check runner, so it is not wired in the fake container. The routes
+        # return 503 when these are None; without the attributes they raised
+        # AttributeError and the whole route sweep saw a 500.
+        self.goal_screener = None
+        self.goal_shadow = None
+        self.goal_pivot = None
+        self.goal_check_runner = None
+        self.goal_evaluation_use_case = None
+        self.goal_generator = None
+        self.autonomous_goal_cycle = None
         self.register_agent = RegisterAgentUseCase(self.agent_repo)
         self.list_agents = ListAgentsUseCase(self.agent_repo)
         self.get_agent = GetAgentUseCase(self.agent_repo)

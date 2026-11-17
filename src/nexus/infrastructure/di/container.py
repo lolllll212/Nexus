@@ -27,12 +27,18 @@ if _root_env.exists() and "pytest" not in sys.modules and "PYTEST_CURRENT_TEST" 
 
 logger = logging.getLogger(__name__)
 
+from nexus.application.autonomy.goal_generator import (
+    AutonomousGoalCycleUseCase,
+    GoalEvaluatorUseCase,
+    GoalGeneratorUseCase,
+)
 from nexus.application.autonomy.goals import (
     ApproveGoalUseCase,
     AutonomyLoopUseCase,
     CancelGoalUseCase,
     CreateGoalUseCase,
     GetGoalUseCase,
+    GoalEvaluationUseCase,
     ListGoalsUseCase,
 )
 
@@ -75,6 +81,7 @@ from nexus.domain.ports.speech import SpeechToText, TextToSpeech
 from nexus.domain.ports.swarm import AgentRepository, SwarmRepository
 from nexus.domain.ports.tool_registry import ToolRegistry
 from nexus.domain.ports.workspace_repository import WorkspaceRepository
+from nexus.domain.ports.process_supervisor import ProcessSupervisorPort
 from nexus.domain.value_objects.execution_quality import normalize_effort
 from nexus.domain.value_objects.synapse import SynapseConfig
 
@@ -97,6 +104,12 @@ class AIExecutionConfig(TypedDict):
     native_tool_calling_enabled: bool
     quality_max_repairs: int
     default_effort: str
+    # Extended Thinking
+    thinking_enabled: bool
+    thinking_effort_levels: list[str]
+    thinking_max_tokens: int
+    thinking_budget_tokens: int
+    thinking_separate_block: bool
 
 
 @dataclass
@@ -189,6 +202,42 @@ class Config:
         ]
     )
     goals_max_active: int = field(default_factory=lambda: int(os.getenv("NEXUS_GOALS_MAX_ACTIVE", "10")))
+    # ---- Autonomous goal formation (P2+) - REAL implementation ----
+    autonomous_goals_enabled: bool = field(
+        default_factory=lambda: os.getenv("NEXUS_AUTONOMOUS_GOALS_ENABLED", "false").lower() not in {"0", "false", "no", "off"}
+    )
+    autonomous_goals_shadow_mode: bool = field(
+        default_factory=lambda: os.getenv("NEXUS_AUTONOMOUS_GOALS_SHADOW", "true").lower() not in {"0", "false", "no", "off"}
+    )
+    autonomous_goals_budget_share_pct: int = field(
+        default_factory=lambda: int(os.getenv("NEXUS_AUTONOMOUS_GOALS_BUDGET_SHARE", "10"))
+    )
+    autonomous_goals_max_per_cycle: int = field(
+        default_factory=lambda: int(os.getenv("NEXUS_AUTONOMOUS_GOALS_MAX_PER_CYCLE", "3"))
+    )
+    autonomous_goals_cycle_interval_seconds: int = field(
+        default_factory=lambda: int(os.getenv("NEXUS_AUTONOMOUS_GOALS_CYCLE_INTERVAL", "3600"))
+    )
+    # Per-source enable flags
+    autonomous_goals_source_patterns: bool = field(
+        default_factory=lambda: os.getenv("NEXUS_AUTONOMOUS_GOALS_SOURCE_PATTERNS", "true").lower() not in {"0", "false", "no", "off"}
+    )
+    autonomous_goals_source_dreams: bool = field(
+        default_factory=lambda: os.getenv("NEXUS_AUTONOMOUS_GOALS_SOURCE_DREAMS", "false").lower() not in {"0", "false", "no", "off"}
+    )
+    autonomous_goals_source_synthesis: bool = field(
+        default_factory=lambda: os.getenv("NEXUS_AUTONOMOUS_GOALS_SOURCE_SYNTHESIS", "false").lower() not in {"0", "false", "no", "off"}
+    )
+    # Screening thresholds
+    autonomous_goals_similarity_threshold: float = field(
+        default_factory=lambda: float(os.getenv("NEXUS_AUTONOMOUS_GOALS_SIMILARITY_THRESHOLD", "0.85"))
+    )
+    autonomous_goals_min_voi: float = field(
+        default_factory=lambda: float(os.getenv("NEXUS_AUTONOMOUS_GOALS_MIN_VOI", "0.3"))
+    )
+    autonomous_goals_max_blast_radius: str = field(
+        default_factory=lambda: os.getenv("NEXUS_AUTONOMOUS_GOALS_MAX_BLAST_RADIUS", "reversible")
+    )
     # ---- Per-tenant daily quotas (P2). 0 = unlimited. ----
     quota_chat_per_day: int = field(default_factory=lambda: int(os.getenv("NEXUS_QUOTA_CHAT_PER_DAY", "0")))
     quota_tool_gen_per_day: int = field(
@@ -232,6 +281,26 @@ class Config:
         default_factory=lambda: max(0, min(5, int(os.getenv("NEXUS_AI_QUALITY_MAX_REPAIRS", "3"))))
     )
     ai_default_effort: str = field(default_factory=lambda: os.getenv("NEXUS_AI_DEFAULT_EFFORT", "auto"))
+    # ---- Extended Thinking (P2+) ----
+    ai_thinking_enabled: bool = field(
+        default_factory=lambda: os.getenv("NEXUS_AI_THINKING_ENABLED", "true").lower()
+        not in {"0", "false", "no", "off"}
+    )
+    ai_thinking_effort_levels: list = field(
+        default_factory=lambda: [
+            e.strip() for e in os.getenv("NEXUS_AI_THINKING_EFFORT_LEVELS", "low,medium,high").split(",") if e.strip()
+        ]
+    )
+    ai_thinking_max_tokens: int = field(
+        default_factory=lambda: int(os.getenv("NEXUS_AI_THINKING_MAX_TOKENS", "4096"))
+    )
+    ai_thinking_budget_tokens: int = field(
+        default_factory=lambda: int(os.getenv("NEXUS_AI_THINKING_BUDGET_TOKENS", "8192"))
+    )
+    ai_thinking_separate_block: bool = field(
+        default_factory=lambda: os.getenv("NEXUS_AI_THINKING_SEPARATE_BLOCK", "true").lower()
+        not in {"0", "false", "no", "off"}
+    )
     # ---- Plugins ----
     plugins_dir: str = field(default_factory=lambda: os.getenv("NEXUS_PLUGINS_DIR", "plugins"))
     # ---- Sandbox (P1 security) ----
@@ -313,6 +382,9 @@ class Container:
         self.agent_repo: AgentRepository = self._build_agent_repo()
         self.swarm_repo: SwarmRepository = self._build_swarm_repo()
 
+        # ---- Process Supervisor ----
+        self.process_supervisor: ProcessSupervisorPort = self._build_process_supervisor()
+
         # ---- Use cases (application) ----
         self.session_manager = SessionManager(self.working_memory)
         self.process_message = ProcessMessageUseCase(
@@ -393,19 +465,137 @@ class Container:
         )
         self.rl_strategy = RLStrategySelector(self.policy_store)
 
+        # ---- Process Supervisor Use Cases ----
+        from nexus.application.process.use_cases import (
+            HealthCheckUseCase,
+            SpawnProcessUseCase,
+            ListProcessesUseCase,
+            GetProcessUseCase,
+            GetProcessLogsUseCase,
+            TerminateProcessUseCase,
+            ReapSessionUseCase,
+            ReapAllUseCase,
+            GetSessionInfoUseCase,
+            CleanupExitedUseCase,
+        )
+
+        self.health_check = HealthCheckUseCase(self.process_supervisor)
+        self.spawn_process = SpawnProcessUseCase(self.process_supervisor)
+        self.list_processes = ListProcessesUseCase(self.process_supervisor)
+        self.get_process = GetProcessUseCase(self.process_supervisor)
+        self.get_process_logs = GetProcessLogsUseCase(self.process_supervisor)
+        self.terminate_process = TerminateProcessUseCase(self.process_supervisor)
+        self.reap_session = ReapSessionUseCase(self.process_supervisor)
+        self.reap_all = ReapAllUseCase(self.process_supervisor)
+        self.get_session_info = GetSessionInfoUseCase(self.process_supervisor)
+        self.cleanup_exited = CleanupExitedUseCase(self.process_supervisor)
+
         # ---- Autonomous goals (P2) ----
         from nexus.infrastructure.adapters.autonomy.executor import CortexStepExecutor
+        from nexus.application.autonomy.goal_check_runner import GoalCheckRunnerUseCase
+        from nexus.application.autonomy.goal_screener import GoalScreener
+        from nexus.application.autonomy.goal_shadow import GoalShadowUseCase
+        from nexus.application.autonomy.goal_pivot import GoalPivotUseCase, LLMPivotProposer
+        from nexus.application.autonomy.goals import (
+            CreateGoalFromProposalUseCase,
+            GoalEvaluationUseCase,
+        )
 
         self.create_goal = CreateGoalUseCase(self.goal_repo, max_active=self.config.goals_max_active)
+        self.create_goal_from_proposal = CreateGoalFromProposalUseCase(self.goal_repo, max_active=self.config.goals_max_active)
         self.approve_goal = ApproveGoalUseCase(self.goal_repo)
         self.cancel_goal = CancelGoalUseCase(self.goal_repo)
         self.list_goals = ListGoalsUseCase(self.goal_repo)
         self.get_goal = GetGoalUseCase(self.goal_repo)
-        self.autonomy_loop = AutonomyLoopUseCase(
-            self.goal_repo,
-            self.autonomy_policy,
-            CortexStepExecutor(self.background_process_message),
+
+        # Check runner (executable verification)
+        self.goal_check_runner = GoalCheckRunnerUseCase(
+            sandbox=self.sandbox,
+            tool_executor=self.executor,
         )
+
+        # Autonomous goal formation (P2+) - REAL implementation
+        if self.config.autonomous_goals_enabled:
+            # Screener: gates proposals before they become active
+            self.goal_screener = GoalScreener(
+                goal_repo=self.goal_repo,
+                memory_repo=self.memory_repo,
+                embedder=self.embedder,
+                similarity_threshold=self.config.autonomous_goals_similarity_threshold,
+                min_voi_score=self.config.autonomous_goals_min_voi,
+                max_blast_radius=self.config.autonomous_goals_max_blast_radius,
+            )
+
+            # Shadow mode: evaluation without execution
+            self.goal_shadow = GoalShadowUseCase(
+                check_runner=self.goal_check_runner,
+                goal_repo=self.goal_repo,
+                event_bus=self.event_bus,
+                enabled=self.config.autonomous_goals_shadow_mode,
+            )
+
+            # Pivot: supersedes stalled goals
+            self.pivot_proposer = LLMPivotProposer(llm=self.background_llm)
+            self.goal_pivot = GoalPivotUseCase(
+                goal_repo=self.goal_repo,
+                pivot_proposer=self.pivot_proposer,
+                event_bus=self.event_bus,
+            )
+
+            # Check-based evaluation with pivot integration
+            self.goal_evaluation_use_case = GoalEvaluationUseCase(
+                repo=self.goal_repo,
+                check_runner=self.goal_check_runner,
+                pivot_use_case=self.goal_pivot,
+            )
+
+            # Autonomy loop with check-based evaluation
+            self.autonomy_loop = AutonomyLoopUseCase(
+                self.goal_repo,
+                self.autonomy_policy,
+                CortexStepExecutor(self.background_process_message),
+                evaluator=self.goal_evaluation_use_case,
+                evaluation_interval_steps=5,
+            )
+
+            # Pattern-based goal generator (only source enabled by default)
+            if self.config.autonomous_goals_source_patterns:
+                from nexus.application.autonomy.goal_generator import GoalGeneratorUseCase
+                self.goal_generator = GoalGeneratorUseCase(
+                    llm=self.background_llm,
+                    pattern_detection=self.pattern_detection,
+                    dream_session=self.dream_session,
+                    entity_synthesis=self.entity_synthesis,
+                    event_bus=self.event_bus,
+                    memory_repo=self.memory_repo,
+                )
+            else:
+                self.goal_generator = None
+
+            # Autonomous cycle with budget share enforcement
+            if self.goal_generator:
+                from nexus.application.autonomy.goal_generator import AutonomousGoalCycleUseCase
+                self.autonomous_goal_cycle = AutonomousGoalCycleUseCase(
+                    goal_generator=self.goal_generator,
+                    create_goal_use_case=self.create_goal,
+                    event_bus=self.event_bus,
+                    max_auto_goals_per_cycle=self.config.autonomous_goals_max_per_cycle,
+                )
+            else:
+                self.autonomous_goal_cycle = None
+        else:
+            self.goal_screener = None
+            self.goal_shadow = None
+            self.goal_pivot = None
+            self.pivot_proposer = None
+            self.goal_evaluation_use_case = None
+            self.autonomy_loop = AutonomyLoopUseCase(
+                self.goal_repo,
+                self.autonomy_policy,
+                CortexStepExecutor(self.background_process_message),
+            )
+            self.goal_generator = None
+            self.autonomous_goal_cycle = None
 
         # ---- Swarm (P4) ----
         from nexus.application.swarm.swarm import (
@@ -437,16 +627,25 @@ class Container:
         self.thalamus = ThalamicGatingUseCase(self.column_registry, self.event_bus)
         self.basal_ganglia = BasalGangliaUseCase(self.column_registry, self.policy_store, self.event_bus)
         self.amygdala = AmygdalaUseCase(self.event_bus)
+
+        # Cycle store for idempotent autonomous cycles
+        from nexus.infrastructure.adapters.autonomy.cycle_store import InMemoryCycleStore
+        self.cycle_store = InMemoryCycleStore()
+
         self.subconscious = SubconsciousCoordinator(
             event_bus=self.event_bus,
             entity_synthesis=self.entity_synthesis,
             pattern_detection=self.pattern_detection,
             dream_session=self.dream_session,
+            autonomous_goal_cycle=self.autonomous_goal_cycle,
+            goal_repo=self.goal_repo,
+            autonomy_budget_share_pct=self.config.autonomous_goals_budget_share_pct,
             dream_hour=int(os.getenv("NEXUS_DREAM_HOUR", "3")),
             pattern_interval_seconds=int(os.getenv("NEXUS_PATTERN_INTERVAL_SECONDS", "1800")),
             thalamus=self.thalamus,
             basal_ganglia=self.basal_ganglia,
             amygdala=self.amygdala,
+            cycle_store=self.cycle_store,
         )
 
     # ------------------------------------------------------------------ #
@@ -853,6 +1052,12 @@ class Container:
             "native_tool_calling_enabled": bool(self.config.ai_native_tool_calling_enabled),
             "quality_max_repairs": max(0, min(5, int(self.config.ai_quality_max_repairs))),
             "default_effort": normalize_effort(self.config.ai_default_effort),
+            # Extended Thinking
+            "thinking_enabled": bool(self.config.ai_thinking_enabled),
+            "thinking_effort_levels": list(self.config.ai_thinking_effort_levels),
+            "thinking_max_tokens": int(self.config.ai_thinking_max_tokens),
+            "thinking_budget_tokens": int(self.config.ai_thinking_budget_tokens),
+            "thinking_separate_block": bool(self.config.ai_thinking_separate_block),
         }
 
     def _build_tool_registry(self) -> ToolRegistry:
@@ -930,6 +1135,12 @@ class Container:
         from nexus.infrastructure.adapters.cognition import InMemoryActionPolicyStore
 
         return InMemoryActionPolicyStore()
+
+    def _build_process_supervisor(self) -> ProcessSupervisorPort:
+        from nexus.infrastructure.adapters.process.supervisor import ProcessSupervisorAdapter
+
+        log_buffer_lines = int(os.getenv("NEXUS_LOG_BUFFER_LINES", "1000"))
+        return ProcessSupervisorAdapter(default_log_buffer_lines=log_buffer_lines)
 
     def _build_goal_repo(self) -> GoalRepository:
         if self.config.infra_backend != "memory":

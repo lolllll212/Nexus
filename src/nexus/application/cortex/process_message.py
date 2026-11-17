@@ -32,6 +32,7 @@ from nexus.application.cortex.react_prompt import (
     REACT_PROMPT_NAME,
     REACT_SYSTEM_PROMPT,
     REACT_THINKING_PROMPT,
+    get_thinking_prompt,
 )
 from nexus.domain.entities.conversation import Conversation, MessageRole
 from nexus.domain.entities.memory import EmotionalWeight, Memory, MemoryType
@@ -397,6 +398,7 @@ class ProcessMessageUseCase:
         mode: str = "general",
         prompt_name: str | None = None,
         tool_choice: str = "auto",
+        thinking_effort: str = "auto",
     ) -> MessageResult:
         started = time.perf_counter()
         response_id = str(uuid4())
@@ -417,6 +419,7 @@ class ProcessMessageUseCase:
             extended_thinking="EXTENDED THINKING:" in (system_prompt or ""),
             deep_research="DEEP RESEARCH:" in (system_prompt or ""),
             tool_choice=tool_choice,
+            thinking_effort=thinking_effort,
         )
 
         # --- Resolve prompt version ---
@@ -452,6 +455,7 @@ class ProcessMessageUseCase:
                 system_prompt=system_prompt,
                 has_images=bool(image_urls),
                 tool_choice=tool_choice,
+                thinking_effort=thinking_effort,
             )
 
             if input_decision.blocked:
@@ -810,6 +814,7 @@ class ProcessMessageUseCase:
         system_prompt: str | None = None,
         has_images: bool = False,
         tool_choice: str = "auto",
+        thinking_effort: str = "auto",
     ) -> ExecutionProfile:
         user_turns = [
             str(message.content)
@@ -826,6 +831,7 @@ class ProcessMessageUseCase:
             extended_thinking="EXTENDED THINKING:" in (system_prompt or ""),
             deep_research="DEEP RESEARCH:" in (system_prompt or ""),
             tool_choice=tool_choice,
+            thinking_effort=thinking_effort,
         )
 
     def _record_quality_metrics(
@@ -1477,15 +1483,26 @@ class ProcessMessageUseCase:
             if on_event is not None:
                 await on_event({"type": "thought", "content": display_reasoning})
 
+            # Extract thinking blocks from reasoning
+            cleaned_reasoning, thinking_blocks = self._extract_thinking_and_reasoning(reasoning)
+            
+            # Emit thinking blocks as separate thought events
+            for thinking in thinking_blocks:
+                if thinking.strip():
+                    thinking_thought = Thought(content=thinking.strip(), thought_type=ThoughtType.REASONING)
+                    thoughts.append(thinking_thought)
+                    if on_event is not None:
+                        await on_event({"type": "thinking", "content": thinking.strip()})
+
             # 0. CHECK FOR QUESTION MARKER - if the model asks a clarifying question
-            question_data = self._parse_question(reasoning)
+            question_data = self._parse_question(cleaned_reasoning)
             if question_data:
                 question_text = question_data.get("text", "")
                 question_options = question_data.get("options")
                 if question_text:
                     answer = await self._ask_question(question_text, question_options, conversation, on_event)
                     # Add the Q&A to context and continue
-                    context.append({"role": "assistant", "content": reasoning})
+                    context.append({"role": "assistant", "content": cleaned_reasoning})
                     context.append(
                         {
                             "role": "user",
@@ -1498,10 +1515,10 @@ class ProcessMessageUseCase:
             # 1. PARSE TOOL CALL(S) FIRST before checking for final answer.
             # Multiple TOOL_CALL markers in one turn are executed in parallel.
             try:
-                tool_calls = self._parse_tool_calls(reasoning)
+                tool_calls = self._parse_tool_calls(cleaned_reasoning)
             except InvalidToolCallError as err:
                 # Feed syntax error back to model as observation to allow self-correction
-                context.append({"role": "assistant", "content": reasoning})
+                context.append({"role": "assistant", "content": cleaned_reasoning})
                 context.append(
                     {
                         "role": "system",
@@ -1521,7 +1538,7 @@ class ProcessMessageUseCase:
                 # one tool before it may answer. Nudge instead of answering.
                 # Skip if no tools are available — otherwise we'd loop forever.
                 if profile.tool_choice in ("required", "any") and tool_catalog:
-                    context.append({"role": "assistant", "content": reasoning})
+                    context.append({"role": "assistant", "content": cleaned_reasoning})
                     context.append(
                         {
                             "role": "system",
@@ -1534,8 +1551,8 @@ class ProcessMessageUseCase:
                     )
                     total_tokens += self._estimate_tokens(context[-2:])
                     continue
-                if self._is_final_answer(reasoning):
-                    candidate = self._extract_answer(reasoning)
+                if self._is_final_answer(cleaned_reasoning):
+                    candidate = self._extract_answer(cleaned_reasoning)
                     report = self._assess_candidate(
                         profile,
                         candidate,
@@ -2316,7 +2333,10 @@ class ProcessMessageUseCase:
 
         # 6. Extended-thinking directive, after the reasoning framework.
         if thinking_enabled:
-            sys_msgs.append({"role": "system", "content": REACT_THINKING_PROMPT})
+            # Map effective_effort to thinking effort level
+            effort_map = {"fast": "low", "balanced": "medium", "deep": "high", "max": "max"}
+            thinking_effort = effort_map.get(execution_profile.effective_effort, "medium")
+            sys_msgs.append({"role": "system", "content": get_thinking_prompt(thinking_effort)})
 
         # System messages always precede the conversation so providers can
         # cache a stable prefix.
@@ -2799,3 +2819,49 @@ class ProcessMessageUseCase:
         """Backward-compatible wrapper: returns the first tool call found."""
         calls = self._parse_tool_calls(reasoning)
         return calls[0] if calls else None
+
+    def _parse_thinking(self, reasoning: str) -> tuple[str, list[str]]:
+        """
+        Parse thinking blocks from reasoning.
+        
+        Supports formats:
+        - THINK: <content>
+        - <thinking>...</thinking>
+        - <think>...</think>
+        
+        Returns (remaining_content, thinking_blocks) where thinking_blocks is a list of extracted thinking content.
+        """
+        thinking_blocks: list[str] = []
+        remaining = reasoning
+        
+        # Pattern 1: THINK: content (until next TOOL_CALL, FINAL ANSWER, or end)
+        import re
+        think_pattern = r'THINK:\s*(.*?)(?=(?:TOOL_CALL:|FINAL ANSWER:|THINK:|$))'
+        for match in re.finditer(think_pattern, remaining, re.DOTALL | re.IGNORECASE):
+            thinking_blocks.append(match.group(1).strip())
+        
+        # Pattern 2: <thinking>...</thinking>
+        thinking_pattern = r'<thinking>(.*?)</thinking>'
+        for match in re.finditer(thinking_pattern, remaining, re.DOTALL | re.IGNORECASE):
+            thinking_blocks.append(match.group(1).strip())
+        
+        # Pattern 3: <think>...</think>
+        think_pattern2 = r'<think>(.*?)</think>'
+        for match in re.finditer(think_pattern2, remaining, re.DOTALL | re.IGNORECASE):
+            thinking_blocks.append(match.group(1).strip())
+        
+        # Remove thinking blocks from remaining content
+        if thinking_blocks:
+            remaining = re.sub(think_pattern, '', remaining, flags=re.DOTALL | re.IGNORECASE)
+            remaining = re.sub(thinking_pattern, '', remaining, flags=re.DOTALL | re.IGNORECASE)
+            remaining = re.sub(think_pattern2, '', remaining, flags=re.DOTALL | re.IGNORECASE)
+            remaining = remaining.strip()
+        
+        return remaining, thinking_blocks
+
+    def _extract_thinking_and_reasoning(self, reasoning: str) -> tuple[str, list[str]]:
+        """
+        Extract thinking blocks and return cleaned reasoning for tool/final answer parsing.
+        """
+        remaining, thinking_blocks = self._parse_thinking(reasoning)
+        return remaining, thinking_blocks

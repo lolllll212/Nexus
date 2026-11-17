@@ -347,6 +347,7 @@ def build_execution_profile(
     brief: SolutionBrief | None = None,
     coding_focus: str | None = None,
     tool_choice: str = "auto",
+    thinking_effort: str = "auto",
 ) -> ExecutionProfile:
     """Build the effort/evidence profile for one user request."""
 
@@ -469,7 +470,16 @@ def build_execution_profile(
     temperature_by_effort = {"fast": 0.35, "balanced": 0.3, "deep": 0.22, "max": 0.18}
     temperature = temperature_by_effort[effective]
 
-    thinking_budget = {"fast": 0, "balanced": 0, "deep": 1000, "max": 2000}[effective]
+    # Determine thinking budget based on thinking_effort (overrides effective effort for thinking)
+    thinking_effort_levels = {
+        "auto": effective,
+        "low": "fast",
+        "medium": "balanced",
+        "high": "deep",
+        "max": "max",
+    }
+    thinking_effort_normalized = thinking_effort_levels.get(thinking_effort, effective)
+    thinking_budget = {"fast": 0, "balanced": 0, "deep": 1000, "max": 2000}[thinking_effort_normalized]
     if extended_thinking:
         thinking_budget = max(thinking_budget, 1000)
 

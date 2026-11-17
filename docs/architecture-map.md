@@ -182,7 +182,7 @@ through the output guardrail, and computes personal/admin-tenant quality
 summaries from `domain/value_objects/ai_feedback.py`. See
 [Modern AI Platform](ai-platform.md) for the API and operator contract.
 
-## Built-in tools (60)
+## Built-in tools (83)
 
 Registered by `BuiltinToolRegistry(default_builtin_tools())`; handlers live in
 `infrastructure/adapters/execution/extended_tools.py`.
@@ -200,7 +200,18 @@ Registered by `BuiltinToolRegistry(default_builtin_tools())`; handlers live in
 `csv_query`, `memory_graph_query`, `code_search_semantic`, `dependency_audit`,
 `regex_extract`, `screenshot`, `mouse_click`, `keyboard_type`,
 `blender_create_object`, `blender_set_transform`, `blender_set_material`,
-`blender_physics_sim`, `blender_render_scene`, `blender_inspect_blend`.
+`blender_physics_sim`, `blender_render_scene`, `blender_inspect_blend`,
+# Math Engine
+`math_symbolic`, `math_numeric`, `math_geometry`, `math_theorem`,
+`math_autodiff`, `math_optimize`,
+# Physics Engine
+`physics_classical`, `physics_integrate`, `physics_rigid_body`, `physics_diff`,
+# Reasoning Engine
+`reasoning_logic`, `reasoning_probabilistic`, `reasoning_causal`, `reasoning_symbolic`,
+# Process Supervisor
+`supervisor_spawn`, `supervisor_list`, `supervisor_session_info`, `supervisor_get`,
+`supervisor_logs`, `supervisor_health`, `supervisor_terminate`, `supervisor_reap_session`,
+`supervisor_reap_all`.
 
 The coding power tools are designed for existing projects larger than a
 single file. `project_scan` maps languages, manifests, frameworks,
@@ -233,13 +244,13 @@ non-empty targets unless overwrite is explicit; and returns the actual files,
 Git status, and next commands. It can configure an existing GitHub remote but
 never creates or pushes a remote repository by itself.
 
-## API route modules (23)
+## API route modules (28)
 
 `infrastructure/api/routes/`: `chat`, `memory`, `tools`, `coding`, `goals`,
 `swarm`, `graph`, `system`, `telemetry`, `research`, `analyze`, `workflows`,
 `mcp`, `multimodal`, `audio`, `nim`, `integrations`, `coding_assistant`,
 `workspace`, `history`, `models`, `ai_feedback`, `costs`, `llm`, `prompts`,
-`projects`, `rea`.
+`projects`, `rea`, `process_supervisor`.
 
 ### Chat history and model changer
 
@@ -418,6 +429,10 @@ mentions a variable the code never reads.
 | `NEXUS_PLUGINS_DIR` | Directory scanned by `PluginLoader` (`plugins`). |
 | `NEXUS_WORKSPACE_ROOT` | Root directory the file tools are confined to (`.`). |
 | `NEXUS_WEBHOOK_URL` | Resolved into `config.webhook_url`, consumed by `scripts/notify.py` webhook delivery (daemon-thread, 5s socket timeout, 10s hard join). |
+| `NEXUS_LOG_BUFFER_LINES` | Per-process ring buffer of captured stdout/stderr lines (`1000`), served by `GET /api/v1/processes/{id}/logs`. |
+| `NEXUS_REAP_ON_SHUTDOWN` | Terminate supervised children when the API process exits (`true`). `false` leaves long-running jobs alive across restarts. |
+| `NEXUS_SUPERVISOR_HOST` | Bind address used only when `process_supervisor.py` is run as a standalone app (`127.0.0.1`). |
+| `NEXUS_SUPERVISOR_PORT` | Bind port for that standalone app (`8765`). |
 
 ### Multi-agent upgrade layer
 
@@ -438,6 +453,37 @@ mentions a variable the code never reads.
 | `NEXUS_BRIDGE_ALLOWLIST` | Comma-separated op allowlist for the bridge; default is `ping,open`, with `run` and `edit` added only when the env explicitly includes them. |
 | `NEXUS_BRIDGE_RATE_LIMIT` | Maximum allowed bridge commands per op within the rate window (`10`). |
 | `NEXUS_BRIDGE_RATE_WINDOW_SECONDS` | Sliding window in seconds for bridge rate limiting (`60`). |
+
+### Autonomous goals
+
+The formation pipeline is off unless both `NEXUS_AUTONOMOUS_GOALS_ENABLED` and
+a runnable goal source are set. Screened proposals land in `SCREENED`; shadow
+mode holds them one gate earlier so an operator can inspect the plan before any
+step executes.
+
+| Variable | Effect |
+|---|---|
+| `NEXUS_AUTONOMOUS_GOALS_ENABLED` | Master switch for formation and the autonomous cycle endpoint (`false`). Without it the routes answer 503 rather than half-running. |
+| `NEXUS_AUTONOMOUS_GOALS_SHADOW` | Keep screened goals in `SHADOWED` until approved (`true`). `false` lets a passing proposal go straight to `SCREENED` and become runnable. |
+| `NEXUS_AUTONOMOUS_GOALS_BUDGET_SHARE` | Percent of the context/token budget autonomous work may consume (`10`). |
+| `NEXUS_AUTONOMOUS_GOALS_MAX_PER_CYCLE` | Proposals generated per cycle (`3`). |
+| `NEXUS_AUTONOMOUS_GOALS_CYCLE_INTERVAL` | Seconds between background cycles (`3600`). |
+| `NEXUS_AUTONOMOUS_GOALS_SOURCE_PATTERNS` | Use recurring failure patterns as a goal source (`true`). |
+| `NEXUS_AUTONOMOUS_GOALS_SOURCE_DREAMS` | Use dream-cycle recall gaps as a goal source (`false`). |
+| `NEXUS_AUTONOMOUS_GOALS_SOURCE_SYNTHESIS` | Use LLM synthesis over recent activity as a goal source (`false`). |
+| `NEXUS_AUTONOMOUS_GOALS_SIMILARITY_THRESHOLD` | Cosine similarity above which a proposal is rejected as a duplicate of an existing goal (`0.85`). |
+| `NEXUS_AUTONOMOUS_GOALS_MIN_VOI` | Minimum value-of-information score a proposal must reach (`0.3`); below it the goal is screened out, not queued. |
+| `NEXUS_AUTONOMOUS_GOALS_MAX_BLAST_RADIUS` | Largest acceptable blast radius (`reversible`): `reversible`, `contained`, or `irreversible`. Anything wider is rejected at screening. |
+
+### Extended thinking
+
+| Variable | Effect |
+|---|---|
+| `NEXUS_AI_THINKING_ENABLED` | Enables the thinking-mode capability advertised on `/v1/chat/capabilities` (`true`). |
+| `NEXUS_AI_THINKING_EFFORT_LEVELS` | Comma-separated effort levels surfaced to the client (`low,medium,high`). |
+| `NEXUS_AI_THINKING_MAX_TOKENS` | Ceiling on the visible answer after the thinking block (`4096`). |
+| `NEXUS_AI_THINKING_BUDGET_TOKENS` | Ceiling on the reasoning block itself (`8192`). Providers that emit `reasoning_content` stream it separately. |
+| `NEXUS_AI_THINKING_SEPARATE_BLOCK` | Return reasoning in its own block instead of inline with the answer (`true`). |
 
 ### Daemon and heal loop
 

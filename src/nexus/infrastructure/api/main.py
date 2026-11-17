@@ -51,6 +51,7 @@ from nexus.infrastructure.api.routes import (
     models,
     multimodal,
     nim,
+    process_supervisor,
     projects,
     prompts,
     rea,
@@ -180,6 +181,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     app.include_router(costs.router)
     app.include_router(prompts.router)
     app.include_router(projects.router)
+    app.include_router(process_supervisor.router)
 
     @app.api_route("/healthz", methods=["GET", "HEAD"], tags=["meta"], include_in_schema=False)
     async def healthz() -> dict:
