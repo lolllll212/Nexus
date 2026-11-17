@@ -1,0 +1,189 @@
+/* ============================================================================
+   NEXUS — Warm Light Design Tokens
+   ----------------------------------------------------------------------------
+   One design language for the whole product: warm paper surfaces, ink text,
+   clay accent. Imported by index.css so every entry point (Workplace OS and
+   the standalone chat surface) shares the same scale.
+
+   Contrast notes (on --nx-surface #fffdf9):
+     --nx-ink          ~14.8:1  body copy
+     --nx-ink-soft      ~8.1:1  secondary copy
+     --nx-ink-muted     ~5.0:1  labels, still AA for normal text
+     --nx-accent        ~4.9:1  AA for normal text on paper
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* ── Surfaces (warm paper) ─────────────────────────────────────────────── */
+  --nx-paper: #faf7f2;
+  --nx-paper-deep: #f2ede3;
+  --nx-surface: #fffdf9;
+  --nx-surface-raised: #ffffff;
+  --nx-surface-sunken: #f6f2e9;
+  --nx-scrim: rgba(34, 33, 30, 0.36);
+
+  /* ── Ink ───────────────────────────────────────────────────────────────── */
+  --nx-ink: #22211e;
+  --nx-ink-soft: #4f4c45;
+  --nx-ink-muted: #78746a;
+  --nx-ink-faint: #a9a49a;
+
+  /* ── Lines ─────────────────────────────────────────────────────────────── */
+  --nx-line: #e7e1d5;
+  --nx-line-soft: #f0ebe1;
+  --nx-line-strong: #d7cebd;
+
+  /* ── Brand: warm clay ──────────────────────────────────────────────────── */
+  --nx-accent: #bf5b38;
+  --nx-accent-hover: #a84c2d;
+  --nx-accent-soft: #e6a084;
+  --nx-accent-wash: #fbeee7;
+  --nx-accent-ring: rgba(191, 91, 56, 0.35);
+
+  /* ── Semantic ──────────────────────────────────────────────────────────── */
+  --nx-success: #47734f;
+  --nx-success-wash: #e9f1ea;
+  --nx-warning: #9a6b17;
+  --nx-warning-wash: #faf0dc;
+  --nx-danger: #a83c2c;
+  --nx-danger-wash: #fae8e4;
+  --nx-info: #40658a;
+  --nx-info-wash: #e9eff5;
+
+  /* ── Radii ─────────────────────────────────────────────────────────────── */
+  --nx-r-xs: 6px;
+  --nx-r-sm: 10px;
+  --nx-r-md: 14px;
+  --nx-r-lg: 20px;
+  --nx-r-xl: 28px;
+  --nx-r-full: 999px;
+
+  /* ── Shadows (warm, low contrast — never pure black) ───────────────────── */
+  --nx-shadow-xs: 0 1px 2px rgba(74, 62, 45, 0.06);
+  --nx-shadow-sm: 0 2px 6px rgba(74, 62, 45, 0.07), 0 1px 2px rgba(74, 62, 45, 0.04);
+  --nx-shadow-md: 0 8px 24px rgba(74, 62, 45, 0.09), 0 2px 6px rgba(74, 62, 45, 0.05);
+  --nx-shadow-lg: 0 18px 48px rgba(74, 62, 45, 0.12), 0 4px 12px rgba(74, 62, 45, 0.06);
+  --nx-shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+
+  /* ── Type ──────────────────────────────────────────────────────────────── */
+  --nx-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    'Helvetica Neue', Arial, sans-serif;
+  --nx-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, 'SF Mono', Menlo,
+    Consolas, 'Liberation Mono', monospace;
+  --nx-font-serif: 'Chakra Petch', 'Inter', Georgia, serif;
+
+  --nx-text-xs: 0.75rem;    /* 12px */
+  --nx-text-sm: 0.8125rem;  /* 13px */
+  --nx-text-base: 0.9375rem;/* 15px */
+  --nx-text-md: 1rem;       /* 16px */
+  --nx-text-lg: 1.125rem;   /* 18px */
+  --nx-text-xl: 1.375rem;   /* 22px */
+  --nx-text-2xl: 1.75rem;   /* 28px */
+  --nx-text-3xl: 2.25rem;   /* 36px */
+
+  --nx-leading-tight: 1.25;
+  --nx-leading-normal: 1.55;
+  --nx-leading-relaxed: 1.7;
+
+  /* ── Motion ────────────────────────────────────────────────────────────── */
+  --nx-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --nx-dur-fast: 120ms;
+  --nx-dur: 200ms;
+  --nx-dur-slow: 320ms;
+
+  /* ── Layout ────────────────────────────────────────────────────────────── */
+  --nx-sidebar-w: 264px;
+  --nx-header-h: 68px;
+  --nx-content-max: 1100px;
+  --nx-measure: 72ch;
+}
+
+/* Opt-in dark theme keeps the same token names so components need no changes.
+   This is explicit only — we never follow the OS setting implicitly. */
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --nx-paper: #131210;
+  --nx-paper-deep: #0d0c0b;
+  --nx-surface: #1a1815;
+  --nx-surface-raised: #211e1a;
+  --nx-surface-sunken: #151310;
+  --nx-scrim: rgba(0, 0, 0, 0.6);
+
+  --nx-ink: #f4efe6;
+  --nx-ink-soft: #c9c3b7;
+  --nx-ink-muted: #9b958a;
+  --nx-ink-faint: #6f6a61;
+
+  --nx-line: #322d26;
+  --nx-line-soft: #26221d;
+  --nx-line-strong: #443d33;
+
+  --nx-accent: #e07a55;
+  --nx-accent-hover: #ee8b66;
+  --nx-accent-soft: #7a4029;
+  --nx-accent-wash: #2c1c14;
+  --nx-accent-ring: rgba(224, 122, 85, 0.4);
+
+  --nx-success: #7fb48a;
+  --nx-success-wash: #1b2a1e;
+  --nx-warning: #d9a44a;
+  --nx-warning-wash: #2b2213;
+  --nx-danger: #e08270;
+  --nx-danger-wash: #2d1815;
+  --nx-info: #86a9c9;
+  --nx-info-wash: #16202a;
+
+  --nx-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --nx-shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.45);
+  --nx-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --nx-shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.6);
+  --nx-shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+/* ── Shared primitives ───────────────────────────────────────────────────── */
+.nx-surface {
+  background: var(--nx-surface);
+  border: 1px solid var(--nx-line);
+  border-radius: var(--nx-r-md);
+  box-shadow: var(--nx-shadow-sm);
+}
+
+.nx-mono {
+  font-family: var(--nx-font-mono);
+}
+
+/* Skeleton shimmer that works on warm paper. */
+.nx-skeleton {
+  position: relative;
+  overflow: hidden;
+  background: var(--nx-surface-sunken);
+  border-radius: var(--nx-r-sm);
+}
+
+.nx-skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.55),
+    transparent
+  );
+  animation: nx-shimmer 1.4s var(--nx-ease) infinite;
+}
+
+@keyframes nx-shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nx-skeleton::after {
+    animation: none;
+  }
+}

@@ -258,7 +258,10 @@ export const JarvisModal: React.FC<JarvisModalProps> = ({
                     prev.map((m) => (m.id === botMsgId ? { ...m, content: replyText } : m))
                   );
                 }
-              } catch (_) {}
+              } catch {
+                // The reply stream can abort mid-flight; the transcript keeps
+                // whatever arrived before the cancellation.
+              }
             }
           }
         }

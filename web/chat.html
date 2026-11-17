@@ -3,18 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Nexus Chat — Enterprise AI Workspace</title>
+    <title>Nexus Chat — AI workspace</title>
     <meta
       name="description"
-      content="Enterprise-grade AI chat with semantic memory, tool integration, and multi-model support."
+      content="Standalone Nexus Chat UI: chat, tools, files, repositories, models, voice, and backend history."
     />
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none'><rect width='32' height='32' rx='6' fill='%234f46e5'/><path d='M16 6L26 14V22L16 30L6 22V14L16 6Z' stroke='white' stroke-width='2' stroke-linejoin='round'/><path d='M16 6V30M6 14L26 22M6 22L26 14' stroke='white' stroke-width='1.5' stroke-linecap='round' opacity='0.6'/></svg>" />
+    <meta name="theme-color" content="#faf7f2" />
+    <meta name="color-scheme" content="light" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23bf5b38'><circle cx='12' cy='12' r='10' stroke='%23bf5b38' stroke-width='2' fill='none'/><circle cx='12' cy='12' r='4' fill='%23bf5b38'/></svg>" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/src/chat/ChatStyles.css">
+    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   </head>
-  <body>
+  <body class="bg-[#faf7f2] text-[#22211e] overflow-hidden antialiased">
     <div id="root"></div>
     <script type="module" src="/src/chat-main.tsx"></script>
   </body>

@@ -35,8 +35,6 @@ export const MultimodalBridgeModal: React.FC<MultimodalBridgeModalProps> = ({
   onInjectIntoGraph,
   onInjectPrompt,
 }) => {
-  if (!isOpen) return null;
-
   const [mediaType, setMediaType] = useState<'image' | 'video'>('image');
   const [selectedSample, setSelectedSample] = useState<string>('sample-1');
   const [userQuestion, setUserQuestion] = useState<string>('Describe the visual layout, center element, and theme colors.');
@@ -146,6 +144,9 @@ Operate with full visual perception. Use the spatial grid, OCR inscriptions, and
     setCopiedPrompt(true);
     setTimeout(() => setCopiedPrompt(false), 2000);
   };
+
+  // Guard after the hooks — see the note in CanvasBuilderModal.
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xl animate-fade-in select-none">

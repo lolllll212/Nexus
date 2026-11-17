@@ -1,129 +1,141 @@
 /**
- * Main App Component
- * Enterprise Nexus with routing, auth, and layout
+ * Workplace OS router.
+ *
+ * Fixes over the previous version:
+ *   - `Layout` (sidebar + top bar) is actually mounted as a layout route, so
+ *     every page has shared chrome and a content gutter.
+ *   - `ProtectedRoute` is real: it waits for identity resolution, redirects
+ *     unauthenticated visitors with a return path, and honours `adminOnly`
+ *     (it used to render children unconditionally, leaving `/admin` open).
+ *   - An error boundary wraps the routed tree, so one bad render no longer
+ *     blanks the app.
+ *   - Routes that JSX already linked to but the router did not define
+ *     (`/dashboard`, `/conversations/:id`, `/projects/:id`, `/conversations/new`,
+ *     `/projects/new`) now resolve instead of being swallowed by the catch-all.
  */
 
 import React, { Suspense, lazy } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider } from './components/enterprise/Layout';
-import './App.css';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { AuthProvider, useAuth } from './components/enterprise/Layout';
+import Layout from './components/enterprise/Layout';
+import { ErrorBoundary } from './components/ui';
 
-// Lazy load pages for code splitting
-const Dashboard = lazy(() => import('./pages/Dashboard').then(module => ({ default: module.default })));
-const Projects = lazy(() => import('./pages/Projects').then(module => ({ default: module.default })));
-const Conversations = lazy(() => import('./pages/Conversations').then(module => ({ default: module.default })));
-const Memory = lazy(() => import('./pages/Memory').then(module => ({ default: module.default })));
-const Tools = lazy(() => import('./pages/Tools').then(module => ({ default: module.default })));
-const Admin = lazy(() => import('./pages/Admin').then(module => ({ default: module.default })));
-const Settings = lazy(() => import('./pages/Settings').then(module => ({ default: module.default })));
-const Login = lazy(() => import('./pages/Login').then(module => ({ default: module.default })));
-const Register = lazy(() => import('./pages/Register').then(module => ({ default: module.default })));
-const MFAVerify = lazy(() => import('./pages/MFAVerify').then(module => ({ default: module.default })));
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Projects = lazy(() => import('./pages/Projects'));
+const Conversations = lazy(() => import('./pages/Conversations'));
+const Memory = lazy(() => import('./pages/Memory'));
+const Tools = lazy(() => import('./pages/Tools'));
+const Admin = lazy(() => import('./pages/Admin'));
+const Settings = lazy(() => import('./pages/Settings'));
+const Login = lazy(() => import('./pages/Login'));
 
-// Loading fallback
-const LoadingFallback = () => (
-  <div className="app-loading">
-    <div className="loading-spinner" />
-    <p>Loading Nexus...</p>
+/** Suspense fallback sized for the content column, not the whole viewport. */
+const RouteFallback: React.FC = () => (
+  <div className="nx-state" role="status" aria-live="polite">
+    <div className="nx-skeleton-rows">
+      <div className="nx-skeleton nx-skeleton-row" style={{ height: 56 }} />
+      <div className="nx-skeleton nx-skeleton-row" />
+      <div className="nx-skeleton nx-skeleton-row" />
+    </div>
+    <span className="nx-state-caption">Loading…</span>
   </div>
 );
 
-// Protected route wrapper
-const ProtectedRoute: React.FC<{ children: React.ReactNode; adminOnly?: boolean }> = ({
-  children,
-  adminOnly = false,
-}) => {
-  // In a real app, this would check auth context
-  // For now, we'll rely on the Layout component to handle auth
+interface ProtectedRouteProps {
+  children: React.ReactNode;
+  adminOnly?: boolean;
+}
+
+const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, adminOnly = false }) => {
+  const { user, initializing, error } = useAuth();
+  const location = useLocation();
+
+  if (initializing) {
+    return (
+      <div className="nx-app-boot" role="status" aria-live="polite">
+        <div className="nx-boot-spinner" aria-hidden="true" />
+        <p>Connecting to NEXUS…</p>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <Navigate
+        to="/login"
+        replace
+        state={{ from: `${location.pathname}${location.search}`, reason: error }}
+      />
+    );
+  }
+
+  if (adminOnly && user.is_admin !== true) {
+    return <Navigate to="/" replace />;
+  }
+
   return <>{children}</>;
 };
 
-const App: React.FC = () => {
-  return (
-    <BrowserRouter>
-      <AuthProvider>
-        <div className="app">
-          <Suspense fallback={<LoadingFallback />}>
-            <Routes>
-              {/* Public routes */}
-              <Route path="/login" element={<Login />} />
-              <Route path="/register" element={<Register />} />
-              <Route path="/mfa/verify" element={<MFAVerify />} />
+/** `/login` should bounce straight through when a session is already live. */
+const PublicOnly: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user, initializing } = useAuth();
+  if (initializing) return <RouteFallback />;
+  if (user) return <Navigate to="/" replace />;
+  return <>{children}</>;
+};
 
-              {/* Protected routes */}
+export const App: React.FC = () => (
+  <BrowserRouter>
+    <AuthProvider>
+      <ErrorBoundary label="Nexus">
+        <Suspense fallback={<RouteFallback />}>
+          <Routes>
+            <Route
+              path="/login"
+              element={
+                <PublicOnly>
+                  <Login />
+                </PublicOnly>
+              }
+            />
+            {/* The old JWT-era screens are consolidated into /login. */}
+            <Route path="/register" element={<Navigate to="/login" replace />} />
+            <Route path="/mfa/verify" element={<Navigate to="/login" replace />} />
+
+            <Route
+              element={
+                <ProtectedRoute>
+                  <Layout />
+                </ProtectedRoute>
+              }
+            >
+              <Route index element={<Dashboard />} />
+              <Route path="dashboard" element={<Navigate to="/" replace />} />
+              <Route path="projects" element={<Projects />} />
+              <Route path="projects/new" element={<Projects />} />
+              <Route path="projects/:projectId" element={<Conversations />} />
+              <Route path="conversations" element={<Conversations />} />
+              <Route path="conversations/new" element={<Conversations />} />
+              <Route path="conversations/:conversationId" element={<Conversations />} />
+              <Route path="memory" element={<Memory />} />
+              <Route path="tools" element={<Tools />} />
+              <Route path="settings" element={<Settings />} />
               <Route
-                path="/"
-                element={
-                  <ProtectedRoute>
-                    <Dashboard />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/projects"
-                element={
-                  <ProtectedRoute>
-                    <Projects />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/projects/:projectId"
-                element={
-                  <ProtectedRoute>
-                    <Conversations />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/conversations"
-                element={
-                  <ProtectedRoute>
-                    <Conversations />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/memory"
-                element={
-                  <ProtectedRoute>
-                    <Memory />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/tools"
-                element={
-                  <ProtectedRoute>
-                    <Tools />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/admin"
+                path="admin"
                 element={
                   <ProtectedRoute adminOnly>
                     <Admin />
                   </ProtectedRoute>
                 }
               />
-              <Route
-                path="/settings"
-                element={
-                  <ProtectedRoute>
-                    <Settings />
-                  </ProtectedRoute>
-                }
-              />
+            </Route>
 
-              {/* Redirect */}
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </Suspense>
-        </div>
-      </AuthProvider>
-    </BrowserRouter>
-  );
-};
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </Suspense>
+      </ErrorBoundary>
+    </AuthProvider>
+  </BrowserRouter>
+);
 
 export default App;

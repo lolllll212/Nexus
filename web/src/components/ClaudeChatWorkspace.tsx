@@ -785,7 +785,9 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
           headers: { 'Content-Type': 'application/json' },
         });
         if (res.ok) setRlMetrics(await res.json());
-      } catch {}
+      } catch {
+        // Metrics are advisory; a failed poll just keeps the last sample.
+      }
     };
     poll();
     timer = setInterval(poll, 10000);
@@ -2227,7 +2229,7 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
           <Toggle
             enabled={Boolean(value)}
             label={name}
-            onToggle={() => setParamValues((current) => ({ ...current, [name]: !Boolean(current[name]) }))}
+            onToggle={() => setParamValues((current) => ({ ...current, [name]: !current[name] }))}
           />
         </div>
       );
@@ -3229,12 +3231,15 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
               <span className="nexus-gradient-orb flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-white shadow-[0_8px_20px_rgba(124,108,240,0.22)] transition-transform group-hover:scale-105">
                 <Sparkles className="h-4 w-4" />
               </span>
-              <span className="min-w-0">
-                <span className="flex items-center gap-1 font-serif text-[24px] leading-none text-[#262624]">
+              {/* No `min-w-0` here: the column must take its own width, or the
+                  nowrap tagline is clipped by the shrink-to-fit brand button. */}
+              <span>
+                <span className="flex items-baseline gap-1 font-serif text-[22px] leading-none tracking-[-0.01em] text-[#262624]">
                   Nexus
-                  <ChevronDown className="mt-0.5 h-3.5 w-3.5 text-[#85817a]" />
                 </span>
-                <span className="nexus-gradient-text mt-1 block text-[9px] font-bold uppercase tracking-[0.18em]">Solve · Build · Create</span>
+                <span className="nexus-gradient-text mt-[3px] block whitespace-nowrap text-[8px] font-bold uppercase leading-none tracking-[0.12em]">
+                  Solve · Build · Create
+                </span>
               </span>
             </button>
             <span className="ml-auto flex items-center gap-1.5 rounded-full bg-white/70 px-2 py-1 text-[10px] font-medium text-[#85817a]">

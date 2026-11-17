@@ -1,330 +1,178 @@
-/**
- * Enterprise API Service
- * Centralized API client with auth, error handling, and retry logic
+﻿/**
+ * Enterprise API service â€” talks to the NEXUS backend that actually exists.
+ *
+ * ---------------------------------------------------------------------------
+ * Why this file was rewritten
+ * ---------------------------------------------------------------------------
+ * The enterprise UI was originally written against a JWT auth server:
+ *   /auth/login, /auth/register, /auth/mfa/verify, /users/me,
+ *   /organizations, /organizations/{id}/projects, /conversations,
+ *   /memory/search, /admin/stats, /admin/users, /admin/audit ...
+ *
+ * None of those routes exist. NEXUS authenticates with a static API key
+ * (`NEXUS_API_KEYS`, e.g. {"sk-local-dev": {...}}), every resource is
+ * tenant-scoped from that key, and the real routes live at:
+ *
+ *   projects       POST/GET/PATCH/DELETE /api/projects
+ *   conversations  GET/POST/PATCH/DELETE /api/history/sessions
+ *   memory         GET /v1/memory/search, GET /v1/memory/concepts
+ *   tools          GET /v1/tools, POST /v1/tools/execute
+ *   usage          GET /v1/costs
+ *   health         GET /v1/system/health
+ *
+ * The old client also ran a 401 -> refresh -> hard-redirect interceptor. With
+ * no `/auth/refresh` route that fired on the login request itself, reloaded the
+ * page, and made the "Invalid credentials" message unreachable. Auth errors are
+ * now surfaced to the caller instead of yanking the window.
+ *
+ * Method names are kept stable so pages did not have to be rewritten around a
+ * different SDK; only the transport underneath changed.
  */
 
-import axios, { AxiosError, AxiosInstance, InternalAxiosRequestConfig } from 'axios';
+import axios, { AxiosError, AxiosInstance, AxiosRequestConfig } from 'axios';
 
-const API_BASE = import.meta.env.VITE_API_BASE || '/api/v1';
+/** Base is empty: routes are absolute so `/api/...` and `/v1/...` both work. */
+const API_BASE = '';
+/** Exported for the Settings diagnostics panel — shows where requests go. */
+export const API_ORIGIN = `${typeof window === 'undefined' ? '' : window.location.origin}${API_BASE}`;
 
-class ApiService {
-  private client: AxiosInstance;
-  private refreshPromise: Promise<string> | null = null;
+const API_KEY_STORAGE = 'nexus_api_key';
+/** The backend accepts `Authorization: Bearer <key>` and `X-API-Key: <key>`. */
+const LEGACY_TOKEN_STORAGE = 'access_token';
+const DEFAULT_API_KEY = 'sk-local-dev';
 
-  constructor() {
-    this.client = axios.create({
-      baseURL: API_BASE,
-      timeout: 30000,
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      withCredentials: true,
-    });
+/** Raised for any non-2xx response so callers can render the real reason. */
+export class ApiError extends Error {
+  status: number;
+  detail: string;
 
-    this.setupInterceptors();
-  }
-
-  private setupInterceptors() {
-    // Request interceptor - add auth token
-    this.client.interceptors.request.use(
-      (config: InternalAxiosRequestConfig) => {
-        const accessToken = localStorage.getItem('access_token');
-        if (accessToken && config.headers) {
-          config.headers.Authorization = `Bearer ${accessToken}`;
-        }
-        return config;
-      },
-      (error) => Promise.reject(error)
-    );
-
-    // Response interceptor - handle 401 and token refresh
-    this.client.interceptors.response.use(
-      (response) => response,
-      async (error: AxiosError) => {
-        const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
-
-        if (error.response?.status === 401 && !originalRequest._retry) {
-          originalRequest._retry = true;
-
-          try {
-            const newToken = await this.refreshAccessToken();
-            if (originalRequest.headers) {
-              originalRequest.headers.Authorization = `Bearer ${newToken}`;
-            }
-            return this.client(originalRequest);
-          } catch {
-            // Refresh failed - redirect to login
-            this.clearAuth();
-            window.location.href = '/login';
-            return Promise.reject(error);
-          }
-        }
-
-        return Promise.reject(error);
-      }
-    );
-  }
-
-  private async refreshAccessToken(): Promise<string> {
-    if (this.refreshPromise) {
-      return this.refreshPromise;
-    }
-
-    this.refreshPromise = (async () => {
-      const refreshToken = localStorage.getItem('refresh_token');
-      if (!refreshToken) throw new Error('No refresh token');
-
-      const response = await axios.post(`${API_BASE}/auth/refresh`, { refresh_token: refreshToken });
-      const { access_token, refresh_token } = response.data;
-
-      localStorage.setItem('access_token', access_token);
-      localStorage.setItem('refresh_token', refresh_token);
-
-      return access_token;
-    })();
-
-    try {
-      return await this.refreshPromise;
-    } finally {
-      this.refreshPromise = null;
-    }
-  }
-
-  private clearAuth() {
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('refresh_token');
-    localStorage.removeItem('user');
-    localStorage.removeItem('organization');
-  }
-
-  // Auth
-  async login(email: string, password: string, orgId?: string) {
-    const response = await this.client.post('/auth/login', { email, password, organization_id: orgId });
-    const { access_token, refresh_token, user, organization } = response.data;
-
-    localStorage.setItem('access_token', access_token);
-    localStorage.setItem('refresh_token', refresh_token);
-    localStorage.setItem('user', JSON.stringify(user));
-    if (organization) localStorage.setItem('organization', JSON.stringify(organization));
-
-    return response.data;
-  }
-
-  async register(data: { email: string; username: string; password: string; full_name?: string; org_name?: string }) {
-    const response = await this.client.post('/auth/register', data);
-    const { access_token, refresh_token, user, organization } = response.data;
-
-    localStorage.setItem('access_token', access_token);
-    localStorage.setItem('refresh_token', refresh_token);
-    localStorage.setItem('user', JSON.stringify(user));
-    if (organization) localStorage.setItem('organization', JSON.stringify(organization));
-
-    return response.data;
-  }
-
-  async logout() {
-    const refreshToken = localStorage.getItem('refresh_token');
-    if (refreshToken) {
-      try {
-        await this.client.post('/auth/logout', { refresh_token: refreshToken });
-      } catch {
-        // Ignore logout errors
-      }
-    }
-    this.clearAuth();
-  }
-
-  async verifyMfa(userId: string, code: string, method: string = 'totp') {
-    const response = await this.client.post('/auth/mfa/verify', { user_id: userId, code, method });
-    const { access_token, refresh_token, user } = response.data;
-
-    localStorage.setItem('access_token', access_token);
-    localStorage.setItem('refresh_token', refresh_token);
-    localStorage.setItem('user', JSON.stringify(user));
-
-    return response.data;
-  }
-
-  // Users
-  async getCurrentUser() {
-    const response = await this.client.get('/users/me');
-    return response.data;
-  }
-
-  async updateProfile(data: Partial<User>) {
-    const response = await this.client.patch('/users/me', data);
-    localStorage.setItem('user', JSON.stringify(response.data));
-    return response.data;
-  }
-
-  // Organizations
-  async getOrganizations() {
-    const response = await this.client.get('/organizations');
-    return response.data;
-  }
-
-  async getOrganization(orgId: string) {
-    const response = await this.client.get(`/organizations/${orgId}`);
-    return response.data;
-  }
-
-  async createOrganization(data: { name: string; slug: string }) {
-    const response = await this.client.post('/organizations', data);
-    return response.data;
-  }
-
-  async updateOrganization(orgId: string, data: Partial<Organization>) {
-    const response = await this.client.patch(`/organizations/${orgId}`, data);
-    return response.data;
-  }
-
-  async getOrganizationMembers(orgId: string) {
-    const response = await this.client.get(`/organizations/${orgId}/members`);
-    return response.data;
-  }
-
-  async inviteMember(orgId: string, email: string, role: string) {
-    const response = await this.client.post(`/organizations/${orgId}/members`, { email, role });
-    return response.data;
-  }
-
-  async updateMemberRole(orgId: string, memberId: string, role: string) {
-    const response = await this.client.patch(`/organizations/${orgId}/members/${memberId}`, { role });
-    return response.data;
-  }
-
-  async removeMember(orgId: string, memberId: string) {
-    const response = await this.client.delete(`/organizations/${orgId}/members/${memberId}`);
-    return response.data;
-  }
-
-  // Projects
-  async getProjects(orgId: string) {
-    const response = await this.client.get(`/organizations/${orgId}/projects`);
-    return response.data;
-  }
-
-  async createProject(orgId: string, data: { name: string; description?: string }) {
-    const response = await this.client.post(`/organizations/${orgId}/projects`, data);
-    return response.data;
-  }
-
-  async getProject(projectId: string) {
-    const response = await this.client.get(`/projects/${projectId}`);
-    return response.data;
-  }
-
-  // Conversations
-  async getConversations(projectId?: string) {
-    const params = projectId ? { project_id: projectId } : {};
-    const response = await this.client.get('/conversations', { params });
-    return response.data;
-  }
-
-  async createConversation(data: { project_id?: string; title?: string }) {
-    const response = await this.client.post('/conversations', data);
-    return response.data;
-  }
-
-  async getConversation(convId: string) {
-    const response = await this.client.get(`/conversations/${convId}`);
-    return response.data;
-  }
-
-  async updateConversation(convId: string, data: Partial<Conversation>) {
-    const response = await this.client.patch(`/conversations/${convId}`, data);
-    return response.data;
-  }
-
-  async deleteConversation(convId: string) {
-    const response = await this.client.delete(`/conversations/${convId}`);
-    return response.data;
-  }
-
-  // Chat/Completion
-  async sendMessage(data: ChatRequest) {
-    const response = await this.client.post('/chat', data, {
-      timeout: 120000,
-    });
-    return response.data;
-  }
-
-  async streamMessage(data: ChatRequest, onChunk: (chunk: string) => void) {
-    const response = await this.client.post('/chat/stream', data, {
-      responseType: 'stream',
-      timeout: 120000,
-    });
-
-    const reader = response.data.getReader();
-    const decoder = new TextDecoder();
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      const chunk = decoder.decode(value);
-      const lines = chunk.split('\n');
-
-      for (const line of lines) {
-        if (line.startsWith('data: ')) {
-          try {
-            const parsed = JSON.parse(line.slice(6));
-            if (parsed.token) onChunk(parsed.token);
-            if (parsed.done) return parsed;
-          } catch {
-            // Ignore parse errors
-          }
-        }
-      }
-    }
-  }
-
-  // Memory
-  async searchMemory(query: string, options?: { project_id?: string; limit?: number }) {
-    const response = await this.client.post('/memory/search', { query, ...options });
-    return response.data;
-  }
-
-  async getMemoryStats() {
-    const response = await this.client.get('/memory/stats');
-    return response.data;
-  }
-
-  // Tools
-  async getTools() {
-    const response = await this.client.get('/tools');
-    return response.data;
-  }
-
-  async executeTool(toolId: string, params: Record<string, any>) {
-    const response = await this.client.post(`/tools/${toolId}/execute`, params);
-    return response.data;
-  }
-
-  // Admin
-  async getAdminStats() {
-    const response = await this.client.get('/admin/stats');
-    return response.data;
-  }
-
-  async getAdminUsers(params?: { page?: number; limit?: number; search?: string }) {
-    const response = await this.client.get('/admin/users', { params });
-    return response.data;
-  }
-
-  async getAdminOrganizations(params?: { page?: number; limit?: number; search?: string }) {
-    const response = await this.client.get('/admin/organizations', { params });
-    return response.data;
-  }
-
-  async getAuditLogs(params?: { org_id?: string; user_id?: string; action?: string; limit?: number }) {
-    const response = await this.client.get('/admin/audit', { params });
-    return response.data;
+  constructor(status: number, detail: string) {
+    super(detail);
+    this.name = 'ApiError';
+    this.status = status;
+    this.detail = detail;
   }
 }
 
-// Type definitions
-interface User {
+function readEnvKey(): string | undefined {
+  const env = import.meta.env as Record<string, string | undefined>;
+  return env.VITE_NEXUS_API_KEY;
+}
+
+export function getApiKey(): string {
+  try {
+    return (
+      localStorage.getItem(API_KEY_STORAGE) ||
+      localStorage.getItem(LEGACY_TOKEN_STORAGE) ||
+      readEnvKey() ||
+      DEFAULT_API_KEY
+    );
+  } catch {
+    return readEnvKey() || DEFAULT_API_KEY;
+  }
+}
+
+export function setApiKey(key: string): void {
+  const trimmed = key.trim();
+  if (!trimmed) return;
+  try {
+    localStorage.setItem(API_KEY_STORAGE, trimmed);
+    // Mirrored so anything still reading the old token slot keeps working.
+    localStorage.setItem(LEGACY_TOKEN_STORAGE, trimmed);
+  } catch {
+    /* storage can be unavailable in hardened browser contexts */
+  }
+  api.reloadAuth();
+}
+
+export function clearApiKey(): void {
+  try {
+    localStorage.removeItem(API_KEY_STORAGE);
+    localStorage.removeItem(LEGACY_TOKEN_STORAGE);
+  } catch {
+    /* ignore */
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Wire types (exactly what the backend returns)
+// ---------------------------------------------------------------------------
+
+interface RawProject {
+  project_id: string;
+  name: string;
+  tenant_id: string;
+  file_index: Record<string, string>;
+  created_at: string;
+  updated_at: string;
+  metadata: Record<string, string>;
+}
+
+interface RawSession {
+  id: string;
+  title?: string;
+  model?: string | null;
+  created_at: string;
+  updated_at: string;
+  message_count?: number;
+  preview?: string;
+  messages?: RawMessage[];
+}
+
+interface RawMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  timestamp?: string;
+  model?: string;
+}
+
+interface RawMemory {
+  id: string;
+  content: string;
+  memory_type: string;
+  access_count?: number;
+}
+
+/** Knowledge-graph concept. Real nodes, not memories: the Memory page shows
+ *  them in a separate column rather than pretending they are search hits. */
+export interface Concept {
+  id: string;
+  label: string;
+  concept_type: string;
+  strength: number;
+  access_count: number;
+}
+
+interface RawTool {
+  id: string;
+  name: string;
+  description: string;
+  status: string;
+  use_count: number;
+  success_rate: number;
+  is_self_generated: boolean;
+  requires_approval: boolean;
+  category: string;
+  input_schema?: Record<string, unknown>;
+}
+
+interface RawCosts {
+  tenant_id: string;
+  requests: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  cached_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+  by_model: Record<string, { requests: number; total_tokens: number; cost_usd: number }>;
+}
+
+// ---------------------------------------------------------------------------
+// View types (what the pages consume)
+// ---------------------------------------------------------------------------
+
+export interface User {
   id: string;
   email: string;
   username: string;
@@ -335,42 +183,719 @@ interface User {
   mfa_enabled: boolean;
   created_at: string;
   last_login_at?: string;
+  is_admin: boolean;
 }
 
-interface Organization {
+export interface Organization {
   id: string;
   name: string;
   slug: string;
   description?: string;
-  logo_url?: string;
-  owner_id: string;
   plan: string;
-  max_users: number;
-  max_projects: number;
-  settings: Record<string, any>;
+  settings: Record<string, unknown>;
   created_at: string;
   is_active: boolean;
 }
 
-interface Conversation {
+export interface Project {
   id: string;
-  project_id?: string;
+  name: string;
+  description?: string;
+  visibility: string;
+  owner_id: string;
+  tenant_id: string;
+  created_at: string;
+  updated_at: string;
+  /** Real: number of files stored on the project. */
+  file_count: number;
+  /** Not tracked by the backend; kept for layout compatibility. */
+  conversation_count: number;
+  member_count: number;
+}
+
+export interface Conversation {
+  id: string;
   title: string;
   visibility: string;
   owner_id: string;
+  model?: string;
+  message_count: number;
   created_at: string;
   updated_at: string;
+  last_message?: string;
 }
 
-interface ChatRequest {
+export interface Message {
+  id: string;
+  conversation_id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  metadata?: Record<string, unknown>;
+  created_at: string;
+}
+
+export type MemoryType = 'conversation' | 'insight' | 'fact' | 'code' | 'decision';
+
+export interface MemoryItem {
+  id: string;
+  type: MemoryType;
+  title: string;
+  content: string;
+  summary?: string;
+  tags: string[];
+  relevance_score?: number;
+  created_at: string;
+  updated_at: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface MemorySearchResult {
+  items: MemoryItem[];
+  total: number;
+  query: string;
+  took_ms: number;
+}
+
+export interface MemoryStats {
+  total_items: number;
+  by_type: Record<string, number>;
+  total_concepts: number;
+  /** Sessions that fed memory; the backend does not track this separately. */
+  total_conversations: number;
+  storage_used_mb: number;
+}
+
+export interface Tool {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  tags: string[];
+  version: string;
+  author: string;
+  downloads: number;
+  rating: number;
+  installed: boolean;
+  approved: boolean;
+  requires_approval: boolean;
+  is_self_generated: boolean;
+  use_count: number;
+  success_rate: number;
+  status: string;
+  input_schema?: Record<string, unknown>;
+}
+
+export interface ChatRequest {
   message: string;
   model?: string;
   session_id?: string;
-  image_urls?: string[];
   temperature?: number;
   max_tokens?: number;
-  stream?: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Mappers
+// ---------------------------------------------------------------------------
+
+const LOCAL_USER_ID = 'local';
+
+function toProject(raw: RawProject): Project {
+  return {
+    id: raw.project_id,
+    name: raw.name,
+    description: raw.metadata?.description || '',
+    visibility: raw.metadata?.visibility || 'private',
+    owner_id: raw.metadata?.owner_id || LOCAL_USER_ID,
+    tenant_id: raw.tenant_id,
+    created_at: raw.created_at,
+    updated_at: raw.updated_at,
+    file_count: Object.keys(raw.file_index || {}).length,
+    conversation_count: 0,
+    member_count: 1,
+  };
+}
+
+function toConversation(raw: RawSession): Conversation {
+  return {
+    id: raw.id,
+    title: raw.title || 'Untitled conversation',
+    visibility: 'private',
+    owner_id: LOCAL_USER_ID,
+    model: raw.model || undefined,
+    message_count: raw.message_count ?? raw.messages?.length ?? 0,
+    created_at: raw.created_at,
+    updated_at: raw.updated_at,
+    last_message: raw.preview || '',
+  };
+}
+
+function toMessage(raw: RawMessage, conversationId: string): Message {
+  return {
+    id: raw.id,
+    conversation_id: conversationId,
+    role: raw.role,
+    content: raw.content,
+    created_at: raw.timestamp || new Date().toISOString(),
+  };
+}
+
+const KNOWN_MEMORY_TYPES: MemoryType[] = ['conversation', 'insight', 'fact', 'code', 'decision'];
+
+function toMemoryType(raw: string): MemoryType {
+  const candidate = (raw || '').toLowerCase() as MemoryType;
+  return KNOWN_MEMORY_TYPES.includes(candidate) ? candidate : 'fact';
+}
+
+function toMemory(raw: RawMemory): MemoryItem {
+  const firstLine = raw.content.split('\n').find((line) => line.trim()) || 'Memory';
+  return {
+    id: raw.id,
+    type: toMemoryType(raw.memory_type),
+    title: firstLine.slice(0, 80),
+    content: raw.content,
+    tags: [],
+    relevance_score: raw.access_count ? Math.min(1, raw.access_count / 10) : undefined,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+    metadata: { access_count: raw.access_count ?? 0 },
+  };
+}
+
+function toTool(raw: RawTool): Tool {
+  return {
+    id: raw.id,
+    name: raw.name,
+    description: raw.description || '',
+    category: raw.category || 'general',
+    tags: [raw.category].filter(Boolean),
+    version: '1.0.0',
+    author: raw.is_self_generated ? 'NEXUS (self-generated)' : 'NEXUS core',
+    downloads: raw.use_count ?? 0,
+    rating: raw.success_rate ?? 0,
+    installed: raw.status === 'ready' || raw.status === 'active',
+    approved: !raw.requires_approval,
+    requires_approval: Boolean(raw.requires_approval),
+    is_self_generated: Boolean(raw.is_self_generated),
+    use_count: raw.use_count ?? 0,
+    success_rate: raw.success_rate ?? 0,
+    status: raw.status,
+    input_schema: raw.input_schema,
+  };
+}
+
+function errorDetail(error: unknown): { status: number; detail: string } {
+  const axiosError = error as AxiosError<{ detail?: unknown }>;
+  if (axiosError?.isAxiosError) {
+    const status = axiosError.response?.status ?? 0;
+    const payload = axiosError.response?.data;
+    let detail = '';
+
+    if (payload && typeof payload === 'object' && 'detail' in payload) {
+      const raw = (payload as { detail: unknown }).detail;
+      detail = typeof raw === 'string' ? raw : JSON.stringify(raw);
+    }
+    if (!detail) detail = axiosError.message;
+
+    if (status === 0) {
+      detail = `Cannot reach the NEXUS backend (${axiosError.message}). Is it running on port 8000?`;
+    } else if (status === 401) {
+      detail = 'The NEXUS API key was rejected. Set a key listed in NEXUS_API_KEYS.';
+    } else if (status === 403) {
+      detail = 'This API key does not have access to that resource.';
+    }
+    return { status, detail };
+  }
+
+  return { status: 0, detail: error instanceof Error ? error.message : String(error) };
+}
+
+// ---------------------------------------------------------------------------
+// Service
+// ---------------------------------------------------------------------------
+
+class ApiService {
+  private client: AxiosInstance;
+  private tenantId = 'default';
+
+  constructor() {
+    this.client = axios.create({
+      baseURL: API_BASE,
+      timeout: 30000,
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+    this.setupInterceptors();
+  }
+
+  /** Re-attach the current API key (called after the key is changed). */
+  reloadAuth(): void {
+    // Nothing to tear down with a static header; the request interceptor reads
+    // the key on every call. Kept as an explicit hook for callers.
+  }
+
+  /** The tenant every scoped call belongs to, as reported by the backend. */
+  getTenantId(): string {
+    return this.tenantId;
+  }
+
+  private setupInterceptors() {
+    this.client.interceptors.request.use((config) => {
+      const key = getApiKey();
+      if (key) {
+        config.headers.set('Authorization', `Bearer ${key}`);
+        config.headers.set('X-API-Key', key);
+      }
+      return config;
+    });
+
+    this.client.interceptors.response.use(
+      (response) => response,
+      (error) => {
+        const { status, detail } = errorDetail(error);
+        return Promise.reject(new ApiError(status, detail));
+      }
+    );
+  }
+
+  private async request<T>(config: AxiosRequestConfig): Promise<T> {
+    const response = await this.client.request<T>(config);
+    return response.data;
+  }
+
+  // â”€â”€ Health / identity â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  /** Public liveness probe; works without a valid key. */
+  async getHealth(): Promise<{ status: string; tools_loaded?: number }> {
+    return this.request({ method: 'GET', url: '/v1/system/health', timeout: 8000 });
+  }
+
+  /**
+   * There is no user directory: the API key *is* the identity. We return a
+   * local-mode user, and use the call to prove the key is accepted.
+   */
+  async getCurrentUser(): Promise<User> {
+    const health = await this.getHealth();
+    if (health.status !== 'healthy') {
+      throw new ApiError(503, `Backend reported status "${health.status}".`);
+    }
+
+    const projects = await this.getProjects();
+    const tenant = projects.projects.find((p) => p.tenant_id)?.tenant_id;
+    if (tenant) this.tenantId = tenant;
+
+    return {
+      id: LOCAL_USER_ID,
+      email: 'local@nexus',
+      username: LOCAL_USER_ID,
+      full_name: 'Local operator',
+      is_active: true,
+      is_verified: true,
+      mfa_enabled: false,
+      created_at: new Date().toISOString(),
+      is_admin: true,
+    };
+  }
+
+  /** Single-tenant deployment: the only organization is the local workspace. */
+  async getOrganizations(): Promise<Organization[]> {
+    return [
+      {
+        id: this.tenantId,
+        name: 'Local Workspace',
+        slug: this.tenantId,
+        description: 'Self-hosted NEXUS instance',
+        plan: 'self-hosted',
+        settings: {},
+        created_at: new Date().toISOString(),
+        is_active: true,
+      },
+    ];
+  }
+
+  async getOrganization(orgId: string): Promise<Organization> {
+    const orgs = await this.getOrganizations();
+    const found = orgs.find((o) => o.id === orgId);
+    if (!found) throw new ApiError(404, `Organization ${orgId} not found.`);
+    return found;
+  }
+
+  /** The API key replaces the password; kept so the login form still works. */
+  async login(email: string, password: string, _orgId?: string) {
+    void email;
+    if (!password.trim()) throw new ApiError(400, 'Enter the NEXUS API key.');
+    setApiKey(password);
+    const user = await this.getCurrentUser();
+    const [organization] = await this.getOrganizations();
+    return { user, organization };
+  }
+
+  /** Registration is a server-side config concern, not a browser action. */
+  async register(_data: unknown): Promise<never> {
+    throw new ApiError(
+      501,
+      'Registration is disabled: this NEXUS instance is configured from NEXUS_API_KEYS on the server.'
+    );
+  }
+
+  async logout(): Promise<void> {
+    clearApiKey();
+  }
+
+  async verifyMfa(_userId?: string, _code?: string, _method?: string): Promise<never> {
+    throw new ApiError(501, 'MFA is not offered by this deployment.');
+  }
+
+  async updateProfile(data: Partial<User>): Promise<User> {
+    const user = await this.getCurrentUser();
+    return { ...user, ...data };
+  }
+
+  // â”€â”€ Projects â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  async getProjects(_orgId?: string): Promise<{ projects: Project[] }> {
+    void _orgId; // tenant comes from the API key, not the URL
+    const raw = await this.request<RawProject[]>({ method: 'GET', url: '/api/projects' });
+    return { projects: (raw ?? []).map(toProject) };
+  }
+
+  async createProject(
+    _orgId: string | undefined,
+    data: { name: string; description?: string }
+  ): Promise<Project> {
+    const raw = await this.request<RawProject>({
+      method: 'POST',
+      url: '/api/projects',
+      data: { name: data.name, metadata: data.description ? { description: data.description } : {} },
+    });
+    return toProject(raw);
+  }
+
+  async getProject(projectId: string): Promise<Project> {
+    return toProject(
+      await this.request<RawProject>({ method: 'GET', url: `/api/projects/${projectId}` })
+    );
+  }
+
+  async updateProject(
+    projectId: string,
+    data: { name?: string; description?: string }
+  ): Promise<Project> {
+    const raw = await this.request<RawProject>({
+      method: 'PATCH',
+      url: `/api/projects/${projectId}`,
+      data: {
+        name: data.name,
+        metadata: data.description !== undefined ? { description: data.description } : undefined,
+      },
+    });
+    return toProject(raw);
+  }
+
+  async deleteProject(projectId: string): Promise<void> {
+    await this.request({ method: 'DELETE', url: `/api/projects/${projectId}` });
+  }
+
+  // â”€â”€ Conversations (backed by the chat history store) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  async getConversations(_projectId?: string): Promise<{ conversations: Conversation[] }> {
+    void _projectId; // sessions are not project-scoped on the backend
+    const raw = await this.request<{ sessions: RawSession[] }>({
+      method: 'GET',
+      url: '/api/history/sessions',
+    });
+    return { conversations: (raw.sessions ?? []).map(toConversation) };
+  }
+
+  async createConversation(data: { project_id?: string; title?: string }): Promise<Conversation> {
+    const raw = await this.request<{ session: RawSession }>({
+      method: 'POST',
+      url: '/api/history/sessions',
+      data: { title: data.title },
+    });
+    return toConversation(raw.session);
+  }
+
+  async getConversation(convId: string): Promise<{ conversation: Conversation; messages: Message[] }> {
+    const raw = await this.request<{ session: RawSession }>({
+      method: 'GET',
+      url: `/api/history/sessions/${convId}`,
+    });
+    return {
+      conversation: toConversation(raw.session),
+      messages: (raw.session.messages ?? []).map((m) => toMessage(m, convId)),
+    };
+  }
+
+  async updateConversation(convId: string, data: { title?: string }): Promise<Conversation> {
+    const raw = await this.request<{ session: RawSession }>({
+      method: 'PATCH',
+      url: `/api/history/sessions/${convId}`,
+      data: { title: data.title },
+    });
+    return toConversation(raw.session);
+  }
+
+  async deleteConversation(convId: string): Promise<void> {
+    await this.request({ method: 'DELETE', url: `/api/history/sessions/${convId}` });
+  }
+
+  async appendMessages(
+    convId: string,
+    messages: Array<{ id?: string; role: string; content: string }>,
+    title?: string
+  ): Promise<Conversation> {
+    const raw = await this.request<{ session: RawSession }>({
+      method: 'POST',
+      url: `/api/history/sessions/${convId}/messages`,
+      data: { messages, title },
+    });
+    return toConversation(raw.session);
+  }
+
+  // â”€â”€ Chat â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  async sendMessage(data: ChatRequest) {
+    return this.request<Record<string, unknown>>({
+      method: 'POST',
+      url: '/v1/chat',
+      data,
+      timeout: 180000,
+    });
+  }
+
+  /** SSE over fetch: axios cannot hand out a `ReadableStream` in the browser. */
+  async streamMessage(
+    data: ChatRequest,
+    onChunk: (chunk: string) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const response = await fetch('/v1/chat/stream', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        Authorization: `Bearer ${getApiKey()}`,
+        'X-API-Key': getApiKey(),
+      },
+      body: JSON.stringify({ ...data, stream: true }),
+      signal,
+    });
+
+    if (!response.ok) {
+      let detail = `Stream failed with ${response.status}`;
+      try {
+        const body = await response.json();
+        if (body?.detail) detail = String(body.detail);
+      } catch {
+        /* non-JSON error body */
+      }
+      throw new ApiError(response.status, detail);
+    }
+    if (!response.body) throw new ApiError(0, 'Streaming is not supported by this browser.');
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      // Frames are separated by a blank line; a read can split mid-frame.
+      let boundary = buffer.indexOf('\n\n');
+      while (boundary !== -1) {
+        const frame = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        for (const line of frame.split('\n')) {
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+          try {
+            const parsed = JSON.parse(payload);
+            const token = parsed.token ?? parsed.delta ?? parsed.content;
+            if (typeof token === 'string') onChunk(token);
+          } catch {
+            onChunk(payload);
+          }
+        }
+        boundary = buffer.indexOf('\n\n');
+      }
+    }
+  }
+
+  // â”€â”€ Memory â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  async searchMemory(
+    query: string,
+    options?: { project_id?: string; limit?: number }
+  ): Promise<MemorySearchResult> {
+    const started = performance.now();
+    const raw = await this.request<RawMemory[]>({
+      method: 'GET',
+      url: '/v1/memory/search',
+      params: { query, limit: options?.limit ?? 10 },
+    });
+    const items = (raw ?? []).map(toMemory);
+    return {
+      items,
+      total: items.length,
+      query,
+      took_ms: Math.round(performance.now() - started),
+    };
+  }
+
+  async getMemoryStats(): Promise<MemoryStats> {
+    const [concepts, recent, conversations] = await Promise.all([
+      this.request<Concept[]>({ method: 'GET', url: '/v1/memory/concepts', params: { limit: 200 } }),
+      this.searchMemory('insight OR decision OR learning', { limit: 50 }).catch(() => null),
+      this.getConversations().catch(() => ({ conversations: [] as Conversation[] })),
+    ]);
+
+    const byType: Record<string, number> = {};
+    for (const concept of concepts ?? []) {
+      byType[concept.concept_type] = (byType[concept.concept_type] ?? 0) + 1;
+    }
+
+    const bytes = (recent?.items ?? []).reduce((sum, item) => sum + item.content.length, 0);
+    return {
+      total_items: recent?.total ?? 0,
+      by_type: byType,
+      total_concepts: (concepts ?? []).length,
+      total_conversations: conversations.conversations.length,
+      storage_used_mb: Math.round((bytes / (1024 * 1024)) * 100) / 100,
+    };
+  }
+
+  async getConcepts(limit = 100): Promise<Concept[]> {
+    return this.request<Concept[]>({
+      method: 'GET',
+      url: '/v1/memory/concepts',
+      params: { limit },
+    });
+  }
+
+  // â”€â”€ Tools â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  async getTools(): Promise<{ tools: Tool[] }> {
+    const raw = await this.request<RawTool[]>({ method: 'GET', url: '/v1/tools' });
+    return { tools: (raw ?? []).map(toTool) };
+  }
+
+  async executeTool(toolId: string, params: Record<string, unknown>) {
+    return this.request<{ tool_id: string; result: unknown }>({
+      method: 'POST',
+      url: '/v1/tools/execute',
+      data: { tool_id: toolId, params },
+      timeout: 180000,
+    });
+  }
+
+  // â”€â”€ Usage / stats â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  async getCosts(): Promise<RawCosts> {
+    return this.request<RawCosts>({ method: 'GET', url: '/v1/costs' });
+  }
+
+  /**
+   * Aggregated overview for the dashboard. Composed from endpoints that exist
+   * instead of the old (nonexistent) `/admin/stats`.
+   */
+  async getOverviewStats() {
+    const [projects, conversations, memory, costs] = await Promise.all([
+      this.getProjects().catch(() => ({ projects: [] as Project[] })),
+      this.getConversations().catch(() => ({ conversations: [] as Conversation[] })),
+      this.getMemoryStats().catch(() => ({
+        total_items: 0,
+        by_type: {},
+        total_concepts: 0,
+        storage_used_mb: 0,
+      })),
+      this.getCosts().catch(() => null),
+    ]);
+
+    return {
+      total_projects: projects.projects.length,
+      total_conversations: conversations.conversations.length,
+      total_memory_items: memory.total_items,
+      total_concepts: memory.total_concepts,
+      total_tokens_used: costs?.total_tokens ?? 0,
+      api_calls_today: costs?.requests ?? 0,
+      active_users: 1,
+      storage_used_mb: memory.storage_used_mb,
+    };
+  }
+
+  /** Back-compat alias; the dashboard used to call the admin endpoint. */
+  async getAdminStats() {
+    return this.getOverviewStats();
+  }
+
+  /**
+   * No user directory exists. Returning `supported: false` lets the Admin page
+   * say so plainly instead of rendering fabricated rows.
+   */
+  async getAdminUsers(_params?: unknown) {
+    return { users: [] as User[], total: 0, supported: false };
+  }
+
+  async getAdminOrganizations(_params?: unknown) {
+    return { organizations: [] as Organization[], total: 0, supported: false };
+  }
+
+  async getAuditLogs(_params?: unknown) {
+    return { logs: [] as Array<Record<string, unknown>>, total: 0, supported: false };
+  }
+
+  // ── System operations (real endpoints, admin-guarded) ─────────────────────
+
+  /** Completed dream cycles from the activity feed. */
+  async getDreams(limit = 20) {
+    return this.request<
+      Array<{
+        session_id: string;
+        duration_seconds: number;
+        tenant_id: string;
+        recall_probes: number;
+        recall_hit_rate_before: number | null;
+        recall_hit_rate_after: number | null;
+        recall_delta: number | null;
+      }>
+    >({ method: 'GET', url: '/v1/system/dreams', params: { limit } });
+  }
+
+  /** Force a dream cycle now. Returns the session id and the next scheduled run. */
+  async triggerDream() {
+    return this.request<{ triggered: boolean; session_id: string; next_dream_at: string }>({
+      method: 'POST',
+      url: '/v1/system/dream',
+      timeout: 120000,
+    });
+  }
+
+  /** Run the autonomous tool self-heal pass. */
+  async triggerSelfHeal() {
+    return this.request<{ status: string; message: string }>({
+      method: 'POST',
+      url: '/v1/system/self-heal',
+      timeout: 60000,
+    });
+  }
+
+  // â”€â”€ Workspace â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  async getWorkspace() {
+    return this.request<Record<string, unknown>>({ method: 'GET', url: '/api/workspace/current' });
+  }
+
+  async getUpgradeSpaces() {
+    return this.request<Record<string, unknown>>({
+      method: 'GET',
+      url: '/api/system/upgrade-spaces',
+    });
+  }
 }
 
 export const api = new ApiService();
 export default api;
+

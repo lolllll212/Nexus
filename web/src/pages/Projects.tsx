@@ -1,152 +1,153 @@
 /**
- * Projects Page
- * Project management with CRUD, members, and settings
+ * Projects — file-backed workspaces.
+ *
+ * Fixes:
+ *   - `if (!organization) return;` sat before the try/finally, so a null
+ *     organization left `loading` true forever (permanent skeleton).
+ *   - Delete was a client-side lie that removed the row but kept the project on
+ *     the server; it now calls `DELETE /api/projects/{id}`.
+ *   - Stats showed "conversations / members", neither of which the backend
+ *     tracks. The card now reports real file counts.
+ *   - The create modal used raw divs with no dialog semantics; it uses the
+ *     shared accessible Modal.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { api } from '@services/api';
-import { useAuth } from '@components/enterprise/Layout';
+import { FileText, FolderKanban, Plus, Trash2 } from 'lucide-react';
+import { api, ApiError, type Project } from '@services/api';
+import { EmptyState, ErrorState, LoadingState, Modal, Notice, PageHeader } from '@components/ui';
+import { formatDate } from '@utils/format';
 import './Projects.css';
 
-// Types
-interface Project {
-  id: string;
-  name: string;
-  description?: string;
-  visibility: string;
-  owner_id: string;
-  created_at: string;
-  updated_at: string;
-  conversation_count: number;
-  member_count: number;
-}
-
-interface Organization {
-  id: string;
-  name: string;
-  slug: string;
-}
-
 const Projects: React.FC = () => {
-  const { organization } = useAuth();
   const navigate = useNavigate();
+
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [newProjectName, setNewProjectName] = useState('');
-  const [newProjectDescription, setNewProjectDescription] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  const [showCreate, setShowCreate] = useState(false);
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await api.getProjects();
+      setProjects(data.projects);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : 'Could not load projects.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    const loadProjects = async () => {
-      if (!organization) return;
-      try {
-        const data = await api.getProjects(organization.id);
-        setProjects(data.projects || []);
-      } catch (error) {
-        console.error('Failed to load projects:', error);
-      } finally {
-        setLoading(false);
-      }
-    };
+    void load();
+  }, [load]);
 
-    loadProjects();
-  }, [organization]);
+  const openCreate = () => {
+    setFormError(null);
+    setName('');
+    setDescription('');
+    setShowCreate(true);
+  };
 
-  const handleCreateProject = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!organization || !newProjectName.trim()) return;
+  const handleCreate = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setFormError('Give the project a name.');
+      return;
+    }
 
+    setCreating(true);
+    setFormError(null);
     try {
-      const project = await api.createProject(organization.id, {
-        name: newProjectName.trim(),
-        description: newProjectDescription.trim(),
+      const project = await api.createProject(undefined, {
+        name: trimmed,
+        description: description.trim() || undefined,
       });
       setProjects((prev) => [project, ...prev]);
-      setShowCreateModal(false);
-      setNewProjectName('');
-      setNewProjectDescription('');
+      setShowCreate(false);
       navigate(`/projects/${project.id}`);
-    } catch (error) {
-      console.error('Failed to create project:', error);
-      alert('Failed to create project');
+    } catch (err) {
+      setFormError(err instanceof ApiError ? err.detail : 'Could not create the project.');
+    } finally {
+      setCreating(false);
     }
   };
 
-  const handleDeleteProject = async (projectId: string) => {
-    if (!confirm('Are you sure you want to delete this project? This cannot be undone.')) return;
-
-    try {
-      // Would call delete API
-      setProjects((prev) => prev.filter((p) => p.id !== projectId));
-    } catch (error) {
-      console.error('Failed to delete project:', error);
-    }
-  };
-
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-    });
-  };
-
-  if (loading) {
-    return (
-      <div className="projects loading">
-        <div className="skeleton-card" />
-        <div className="skeleton-card" />
-        <div className="skeleton-card" />
-      </div>
+  const handleDelete = async (project: Project) => {
+    const confirmed = window.confirm(
+      `Delete "${project.name}"? Its stored files are removed from this workspace.`
     );
-  }
+    if (!confirmed) return;
+
+    setDeletingId(project.id);
+    setError(null);
+    try {
+      await api.deleteProject(project.id);
+      setProjects((prev) => prev.filter((item) => item.id !== project.id));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : 'Could not delete the project.');
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   return (
     <div className="projects">
-      <header className="page-header">
-        <div>
-          <h1>Projects</h1>
-          <p className="subtitle">Organize your work and collaborate with your team</p>
-        </div>
-        <button className="btn-primary" onClick={() => setShowCreateModal(true)}>
-          + New Project
-        </button>
-      </header>
+      <PageHeader
+        title="Projects"
+        subtitle="Reusable workspaces of files and context, scoped to your API key."
+        actions={
+          <button type="button" className="nx-btn nx-btn--primary" onClick={openCreate}>
+            <Plus size={15} aria-hidden="true" />
+            New project
+          </button>
+        }
+      />
 
-      <div className="projects-grid">
-        {projects.length === 0 ? (
-          <div className="empty-state">
-            <div className="empty-icon">📁</div>
-            <h2>No projects yet</h2>
-            <p>Create your first project to start organizing your work</p>
-            <button className="btn-primary" onClick={() => setShowCreateModal(true)}>
-              Create Project
+      {error && <ErrorState message={error} onRetry={() => void load()} />}
+
+      {loading ? (
+        <LoadingState label="Loading projects" rows={3} />
+      ) : projects.length === 0 ? (
+        <EmptyState
+          title="No projects yet"
+          description="Projects keep files and context together so the assistant can reuse them across chats."
+          icon={<FolderKanban size={18} />}
+          action={
+            <button type="button" className="nx-btn nx-btn--primary" onClick={openCreate}>
+              Create your first project
             </button>
-          </div>
-        ) : (
-          projects.map((project) => (
+          }
+        />
+      ) : (
+        <div className="projects-grid">
+          {projects.map((project) => (
             <article key={project.id} className="project-card">
               <div className="project-header">
                 <div className="project-info">
                   <h3>{project.name}</h3>
                   {project.description && <p>{project.description}</p>}
                 </div>
-                <div className="project-visibility">
-                  <span className={`visibility-badge ${project.visibility}`}>
-                    {project.visibility}
-                  </span>
-                </div>
+                <span className="visibility-badge">private</span>
               </div>
 
               <div className="project-meta">
                 <div className="meta-item">
-                  <span className="meta-label">Conversations</span>
-                  <span className="meta-value">{project.conversation_count}</span>
-                </div>
-                <div className="meta-item">
-                  <span className="meta-label">Members</span>
-                  <span className="meta-value">{project.member_count}</span>
+                  <FileText size={14} aria-hidden="true" />
+                  <span className="meta-value">
+                    {project.file_count} file{project.file_count === 1 ? '' : 's'}
+                  </span>
                 </div>
                 <div className="meta-item">
                   <span className="meta-label">Updated</span>
@@ -155,67 +156,76 @@ const Projects: React.FC = () => {
               </div>
 
               <div className="project-actions">
-                <Link to={`/projects/${project.id}`} className="btn-secondary">
+                <Link to={`/projects/${project.id}`} className="nx-btn">
                   Open
                 </Link>
-                <Link to={`/projects/${project.id}/conversations/new`} className="btn-secondary">
-                  New Chat
-                </Link>
                 <button
-                  className="btn-danger"
-                  onClick={() => handleDeleteProject(project.id)}
+                  type="button"
+                  className="nx-btn nx-btn--danger"
+                  onClick={() => void handleDelete(project)}
+                  disabled={deletingId === project.id}
                 >
-                  Delete
+                  <Trash2 size={14} aria-hidden="true" />
+                  {deletingId === project.id ? 'Deleting…' : 'Delete'}
                 </button>
               </div>
             </article>
-          ))
-        )}
-      </div>
-
-      {/* Create Project Modal */}
-      {showCreateModal && (
-        <div className="modal-overlay" onClick={() => setShowCreateModal(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <header className="modal-header">
-              <h2>Create Project</h2>
-              <button className="modal-close" onClick={() => setShowCreateModal(false)}>✕</button>
-            </header>
-            <form onSubmit={handleCreateProject}>
-              <div className="form-group">
-                <label htmlFor="project-name">Project Name *</label>
-                <input
-                  id="project-name"
-                  type="text"
-                  value={newProjectName}
-                  onChange={(e) => setNewProjectName(e.target.value)}
-                  placeholder="My Awesome Project"
-                  required
-                  autoFocus
-                />
-              </div>
-              <div className="form-group">
-                <label htmlFor="project-description">Description</label>
-                <textarea
-                  id="project-description"
-                  value={newProjectDescription}
-                  onChange={(e) => setNewProjectDescription(e.target.value)}
-                  placeholder="What's this project about?"
-                  rows={3}
-                />
-              </div>
-              <div className="modal-actions">
-                <button type="button" className="btn-secondary" onClick={() => setShowCreateModal(false)}>
-                  Cancel
-                </button>
-                <button type="submit" className="btn-primary">
-                  Create Project
-                </button>
-              </div>
-            </form>
-          </div>
+          ))}
         </div>
       )}
+
+      <Modal
+        open={showCreate}
+        title="Create project"
+        description="Projects are tenant-scoped and stored server-side."
+        onClose={() => setShowCreate(false)}
+        size="md"
+        footer={
+          <>
+            <button type="button" className="nx-btn" onClick={() => setShowCreate(false)}>
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="create-project-form"
+              className="nx-btn nx-btn--primary"
+              disabled={creating}
+            >
+              {creating ? 'Creating…' : 'Create project'}
+            </button>
+          </>
+        }
+      >
+        <form id="create-project-form" className="nx-form" onSubmit={handleCreate}>
+          {formError && <Notice tone="danger">{formError}</Notice>}
+
+          <label className="nx-field">
+            <span className="nx-field-label">
+              Name <span aria-hidden="true">*</span>
+            </span>
+            <input
+              className="nx-input"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder="Nexus redesign"
+              autoFocus
+              required
+              maxLength={200}
+            />
+          </label>
+
+          <label className="nx-field">
+            <span className="nx-field-label">Description</span>
+            <textarea
+              className="nx-input"
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+              placeholder="What belongs in this project?"
+              rows={3}
+            />
+          </label>
+        </form>
+      </Modal>
     </div>
   );
 };

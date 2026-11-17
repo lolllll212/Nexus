@@ -1,35 +1,41 @@
+@import './theme/tokens.css';
+
 /**
  * Nexus Enterprise Application Styles
  * Global styles, CSS variables, and base components
+ *
+ * The legacy --bg-… / --text-… / --primary-… names are kept as an alias
+ * layer so the existing page stylesheets inherit the warm palette without a
+ * rewrite.
  */
 
 :root {
-  /* Colors */
-  --bg-primary: #f8fafc;
-  --bg-secondary: #ffffff;
-  --bg-tertiary: #f3f4f6;
-  --bg-quaternary: #e5e7eb;
+  /* Colors — aliased onto the shared warm tokens */
+  --bg-primary: var(--nx-paper);
+  --bg-secondary: var(--nx-surface);
+  --bg-tertiary: var(--nx-surface-sunken);
+  --bg-quaternary: var(--nx-paper-deep);
 
-  --text-primary: #1a1a2e;
-  --text-secondary: #6b7280;
-  --text-tertiary: #9ca3af;
+  --text-primary: var(--nx-ink);
+  --text-secondary: var(--nx-ink-muted);
+  --text-tertiary: var(--nx-ink-faint);
   --text-inverse: #ffffff;
 
-  --primary-color: #6366f1;
-  --primary-hover: #4f46e5;
-  --primary-light: #eef2ff;
-  --primary-dark: #312e81;
+  --primary-color: var(--nx-accent);
+  --primary-hover: var(--nx-accent-hover);
+  --primary-light: var(--nx-accent-wash);
+  --primary-dark: #8f3f24;
 
-  --success-color: #10b981;
-  --success-light: #dcfce7;
-  --warning-color: #f59e0b;
-  --warning-light: #fef3c7;
-  --danger-color: #ef4444;
-  --danger-light: #fee2e2;
-  --info-color: #3b82f6;
-  --info-light: #dbeafe;
+  --success-color: var(--nx-success);
+  --success-light: var(--nx-success-wash);
+  --warning-color: var(--nx-warning);
+  --warning-light: var(--nx-warning-wash);
+  --danger-color: var(--nx-danger);
+  --danger-light: var(--nx-danger-wash);
+  --info-color: var(--nx-info);
+  --info-light: var(--nx-info-wash);
 
-  --border-color: #e0e0e0;
+  --border-color: var(--nx-line);
   --border-radius: 8px;
   --border-radius-lg: 12px;
   --border-radius-xl: 16px;
@@ -52,8 +58,10 @@
   --space-12: 3rem;
 
   /* Typography */
-  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  /* Inter is preloaded by index.html; keep it first so the enterprise app and
+     the chat surface resolve to the same face. */
+  --font-sans: var(--nx-font-sans);
+  --font-mono: var(--nx-font-mono);
 
   --font-size-xs: 0.75rem;
   --font-size-sm: 0.875rem;
@@ -84,37 +92,10 @@
   --z-tooltip: 700;
 }
 
-/* Dark mode support */
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg-primary: #0f172a;
-    --bg-secondary: #1e293b;
-    --bg-tertiary: #334155;
-    --bg-quaternary: #475569;
-
-    --text-primary: #f8fafc;
-    --text-secondary: #94a3b8;
-    --text-tertiary: #64748b;
-    --text-inverse: #1e293b;
-
-    --primary-color: #818cf8;
-    --primary-hover: #a5b4fc;
-    --primary-light: #312e81;
-    --primary-dark: #1e1b4b;
-
-    --success-color: #34d399;
-    --success-light: #064e3b;
-    --warning-color: #fbbf24;
-    --warning-light: #78350f;
-    --danger-color: #f87171;
-    --danger-light: #7f1d1d;
-    --info-color: #60a5fa;
-    --info-light: #1e3a5f;
-
-    --border-color: #334155;
-    --bg-tertiary: #334155;
-  }
-}
+/* There is deliberately no automatic dark mode here. Following the OS setting
+   made these routes render dark slate while the chat surface stayed warm light,
+   which read as a broken theme rather than a preference. Dark mode is opt-in
+   only, via [data-theme='dark'] (see the dark block in theme/tokens.css). */
 
 /* Explicit dark mode class */
 [data-theme="dark"] {
@@ -209,7 +190,14 @@ body {
   font-size: var(--font-size-base);
   line-height: 1.6;
   color: var(--text-primary);
-  background: var(--bg-primary);
+  background-color: var(--nx-paper);
+  /* Same warm ambient wash as the chat surface so the two entries read as one
+     product instead of two themes. */
+  background-image:
+    radial-gradient(ellipse 80% 55% at 10% 0%, rgba(191, 91, 56, 0.05), transparent 60%),
+    radial-gradient(ellipse 70% 50% at 92% 2%, rgba(124, 158, 196, 0.05), transparent 58%);
+  background-attachment: fixed;
+  -webkit-font-smoothing: antialiased;
   min-height: 100vh;
 }
 
@@ -415,10 +403,6 @@ a:hover {
 @keyframes slideUp {
   from { opacity: 0; transform: translateY(20px); }
   to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
 }
 
 @keyframes pulse {

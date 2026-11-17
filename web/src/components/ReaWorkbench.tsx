@@ -31,8 +31,6 @@ export const ReaWorkbench: React.FC<ReaWorkbenchProps> = ({
   isOpen,
   onClose,
 }) => {
-  if (!isOpen) return null;
-
   const [tools, setTools] = useState<Record<string, string>>({});
   const [ready, setReady] = useState<boolean>(false);
   const [selectedTool, setSelectedTool] = useState<string>('');
@@ -147,6 +145,11 @@ export const ReaWorkbench: React.FC<ReaWorkbenchProps> = ({
   const copyResult = () => {
     navigator.clipboard.writeText(result).catch(() => undefined);
   };
+
+  // Guard AFTER the hooks: returning early above the hook list changes the hook
+  // count between renders and throws "Rendered more hooks than during the
+  // previous render" the first time the modal opens.
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xl animate-fade-in select-none">

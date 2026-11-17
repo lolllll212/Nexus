@@ -12,8 +12,6 @@ export const CanvasBuilderModal: React.FC<CanvasBuilderModalProps> = ({
   onClose,
   onAddNodeToGraph,
 }) => {
-  if (!isOpen) return null;
-
   const [nodeTitle, setNodeTitle] = useState('');
   const [nodeCategory, setNodeCategory] = useState('CONCEPT');
   const [nodeDescription, setNodeDescription] = useState('');
@@ -33,6 +31,10 @@ export const CanvasBuilderModal: React.FC<CanvasBuilderModalProps> = ({
     setNodeTitle('');
     setNodeDescription('');
   };
+
+  // Guard after the hooks: an early return above them changes the hook count
+  // between renders and crashes the component when it first opens.
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xl animate-fade-in select-none">

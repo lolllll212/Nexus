@@ -401,7 +401,7 @@ export const NexusCanvas: React.FC<NexusCanvasProps> = ({
         });
       } else if (layout === 'RADIAL') {
         // Concentric radial tree from root node
-        const rootId = selectedNode?.id || 'res-core' || (localNodes[0] ? localNodes[0].id : '');
+        const rootId = selectedNode?.id || localNodes[0]?.id || '';
         const depths = new Map<string, number>();
         depths.set(rootId, 0);
 

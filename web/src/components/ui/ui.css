@@ -1,0 +1,518 @@
+/* ============================================================================
+   Shared UI primitives — buttons, states, modals, notices, error page.
+   Everything here is token-driven so it inherits the warm-light theme.
+   ========================================================================== */
+
+/* ── Buttons ─────────────────────────────────────────────────────────────── */
+.nx-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid var(--nx-line-strong);
+  border-radius: var(--nx-r-sm);
+  background: var(--nx-surface);
+  color: var(--nx-ink);
+  font: inherit;
+  font-size: var(--nx-text-sm);
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  transition:
+    background var(--nx-dur-fast) var(--nx-ease),
+    border-color var(--nx-dur-fast) var(--nx-ease),
+    color var(--nx-dur-fast) var(--nx-ease);
+}
+
+.nx-btn:hover:not(:disabled) {
+  background: var(--nx-surface-sunken);
+  border-color: var(--nx-ink-faint);
+}
+
+.nx-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.nx-btn--primary {
+  background: var(--nx-accent);
+  border-color: var(--nx-accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.nx-btn--primary:hover:not(:disabled) {
+  background: var(--nx-accent-hover);
+  border-color: var(--nx-accent-hover);
+}
+
+.nx-btn--quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--nx-ink-muted);
+}
+
+.nx-btn--quiet:hover:not(:disabled) {
+  background: var(--nx-surface-sunken);
+  color: var(--nx-ink);
+}
+
+.nx-btn--danger {
+  border-color: var(--nx-danger);
+  background: var(--nx-danger-wash);
+  color: var(--nx-danger);
+}
+
+.nx-btn--danger:hover:not(:disabled) {
+  background: var(--nx-danger);
+  color: #fff;
+}
+
+.nx-spin {
+  animation: nx-rotate 0.9s linear infinite;
+}
+
+@keyframes nx-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ── Page header ─────────────────────────────────────────────────────────── */
+.nx-page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+  padding-bottom: 1.1rem;
+  border-bottom: 1px solid var(--nx-line-soft);
+}
+
+.nx-page-header-text h1 {
+  margin: 0;
+  font-size: var(--nx-text-2xl);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--nx-ink);
+}
+
+.nx-page-header-text p {
+  margin: 0.3rem 0 0;
+  font-size: var(--nx-text-base);
+  color: var(--nx-ink-muted);
+  max-width: var(--nx-measure);
+}
+
+.nx-page-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex: none;
+}
+
+/* ── States ──────────────────────────────────────────────────────────────── */
+.nx-state {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.85rem;
+  padding: 1.1rem 1.25rem;
+  border: 1px solid var(--nx-line);
+  border-radius: var(--nx-r-md);
+  background: var(--nx-surface);
+  color: var(--nx-ink-soft);
+}
+
+.nx-state h3 {
+  margin: 0;
+  font-size: var(--nx-text-base);
+  font-weight: 600;
+  color: var(--nx-ink);
+}
+
+.nx-state p {
+  margin: 0.25rem 0 0;
+  font-size: var(--nx-text-sm);
+  line-height: var(--nx-leading-normal);
+  color: var(--nx-ink-muted);
+}
+
+.nx-state-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--nx-r-sm);
+  background: var(--nx-surface-sunken);
+  color: var(--nx-ink-muted);
+}
+
+.nx-state--error {
+  border-color: color-mix(in srgb, var(--nx-danger) 30%, var(--nx-line));
+  background: var(--nx-danger-wash);
+}
+
+.nx-state--error .nx-state-icon {
+  background: color-mix(in srgb, var(--nx-danger) 14%, transparent);
+  color: var(--nx-danger);
+}
+
+.nx-state--error h3 {
+  color: var(--nx-danger);
+}
+
+.nx-state--empty {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  border-style: dashed;
+  background: var(--nx-surface-sunken);
+}
+
+/* Only the action is pushed to the far edge. Previously *any* last child got
+   `margin-left: auto`, so an empty state without an action shoved its own
+   description across the card. */
+.nx-state-action {
+  margin-left: auto;
+  flex: none;
+}
+
+.nx-skeleton-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  width: 100%;
+}
+
+.nx-skeleton-row {
+  height: 48px;
+}
+
+.nx-state-caption {
+  flex: none;
+  font-size: var(--nx-text-sm);
+  color: var(--nx-ink-muted);
+  align-self: center;
+}
+
+/* ── Notices ─────────────────────────────────────────────────────────────── */
+.nx-notice {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid var(--nx-line);
+  border-left-width: 3px;
+  border-radius: var(--nx-r-sm);
+  background: var(--nx-surface);
+  font-size: var(--nx-text-sm);
+  color: var(--nx-ink-soft);
+}
+
+.nx-notice--info {
+  border-left-color: var(--nx-info);
+  background: var(--nx-info-wash);
+}
+
+.nx-notice--success {
+  border-left-color: var(--nx-success);
+  background: var(--nx-success-wash);
+}
+
+.nx-notice--warning {
+  border-left-color: var(--nx-warning);
+  background: var(--nx-warning-wash);
+}
+
+.nx-notice--danger {
+  border-left-color: var(--nx-danger);
+  background: var(--nx-danger-wash);
+  color: var(--nx-danger);
+}
+
+.nx-notice-dismiss {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.nx-notice-dismiss:hover {
+  opacity: 1;
+}
+
+/* ── Modal ───────────────────────────────────────────────────────────────── */
+.nx-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal, 500);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: var(--nx-scrim);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  animation: nx-fade 140ms var(--nx-ease);
+}
+
+.nx-modal {
+  width: 100%;
+  max-height: min(86vh, 900px);
+  display: flex;
+  flex-direction: column;
+  background: var(--nx-surface-raised);
+  border: 1px solid var(--nx-line);
+  border-radius: var(--nx-r-lg);
+  box-shadow: var(--nx-shadow-lg);
+  animation: nx-rise 180ms var(--nx-ease);
+}
+
+.nx-modal--sm {
+  max-width: 420px;
+}
+
+.nx-modal--md {
+  max-width: 580px;
+}
+
+.nx-modal--lg {
+  max-width: 820px;
+}
+
+.nx-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.1rem 1.25rem 0.9rem;
+  border-bottom: 1px solid var(--nx-line-soft);
+}
+
+.nx-modal-header h2 {
+  margin: 0;
+  font-size: var(--nx-text-lg);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.nx-modal-description {
+  margin: 0.25rem 0 0;
+  font-size: var(--nx-text-sm);
+  color: var(--nx-ink-muted);
+}
+
+.nx-modal-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: 1px solid transparent;
+  border-radius: var(--nx-r-sm);
+  background: transparent;
+  color: var(--nx-ink-muted);
+  cursor: pointer;
+}
+
+.nx-modal-close:hover {
+  background: var(--nx-surface-sunken);
+  border-color: var(--nx-line);
+  color: var(--nx-ink);
+}
+
+.nx-modal-body {
+  padding: 1.15rem 1.25rem;
+  overflow-y: auto;
+}
+
+.nx-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding: 0.9rem 1.25rem 1.1rem;
+  border-top: 1px solid var(--nx-line-soft);
+  background: var(--nx-surface);
+  border-radius: 0 0 var(--nx-r-lg) var(--nx-r-lg);
+}
+
+@keyframes nx-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes nx-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.99);
+  }
+}
+
+/* ── Error page ──────────────────────────────────────────────────────────── */
+.nx-error-page {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  padding: 2rem;
+  background: var(--nx-paper);
+  font-family: var(--nx-font-sans);
+  color: var(--nx-ink);
+}
+
+.nx-error-card {
+  display: grid;
+  gap: 1rem;
+  width: min(620px, 100%);
+  padding: 1.75rem;
+  background: var(--nx-surface);
+  border: 1px solid var(--nx-line);
+  border-radius: var(--nx-r-lg);
+  box-shadow: var(--nx-shadow-md);
+}
+
+.nx-error-mark {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--nx-r-full);
+  background: var(--nx-danger-wash);
+  color: var(--nx-danger);
+  font-weight: 700;
+}
+
+.nx-error-card h1 {
+  margin: 0;
+  font-size: var(--nx-text-xl);
+  font-weight: 600;
+}
+
+.nx-error-message {
+  margin: 0.4rem 0 0;
+  font-family: var(--nx-font-mono);
+  font-size: var(--nx-text-sm);
+  color: var(--nx-danger);
+  word-break: break-word;
+}
+
+.nx-error-hint {
+  margin: 0.6rem 0 0;
+  font-size: var(--nx-text-sm);
+  color: var(--nx-ink-muted);
+}
+
+.nx-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.nx-error-details {
+  font-size: var(--nx-text-sm);
+  color: var(--nx-ink-muted);
+}
+
+.nx-error-details summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.nx-error-details pre {
+  margin: 0.5rem 0 0;
+  padding: 0.75rem;
+  max-height: 260px;
+  overflow: auto;
+  background: var(--nx-surface-sunken);
+  border-radius: var(--nx-r-sm);
+  font-family: var(--nx-font-mono);
+  font-size: 0.72rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nx-modal,
+  .nx-modal-overlay,
+  .nx-spin {
+    animation: none;
+  }
+}
+
+/* ── Form primitives ─────────────────────────────────────────────────────── */
+/* Lived in Projects.css, which is lazy-loaded, so every other page's modal
+   rendered unstyled controls on a deep link. They belong to the shared layer. */
+.nx-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.nx-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.nx-field-label {
+  font-size: var(--nx-text-sm);
+  font-weight: 500;
+  color: var(--nx-ink-soft);
+}
+
+.nx-input {
+  width: 100%;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--nx-line);
+  border-radius: var(--nx-r-sm);
+  background: var(--nx-surface);
+  color: var(--nx-ink);
+  font: inherit;
+  font-size: var(--nx-text-base);
+}
+
+.nx-input::placeholder {
+  color: var(--nx-ink-faint);
+}
+
+.nx-input:focus {
+  outline: none;
+  border-color: var(--nx-accent-soft);
+  box-shadow: 0 0 0 3px var(--nx-accent-ring);
+}
+
+textarea.nx-input {
+  resize: vertical;
+  min-height: 70px;
+  line-height: var(--nx-leading-normal);
+}
+
+/* ── App boot ────────────────────────────────────────────────────────────── */
+.nx-app-boot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.9rem;
+  min-height: 100vh;
+  background: var(--nx-paper);
+  font-family: var(--nx-font-sans);
+  color: var(--nx-ink-muted);
+  font-size: var(--nx-text-sm);
+}
+
+.nx-boot-spinner {
+  width: 26px;
+  height: 26px;
+  border: 2px solid var(--nx-line-strong);
+  border-top-color: var(--nx-accent);
+  border-radius: 50%;
+  animation: nx-rotate 0.85s linear infinite;
+}

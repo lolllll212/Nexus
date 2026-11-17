@@ -1,210 +1,253 @@
 /**
- * Enterprise Dashboard Page
- * Overview with stats, recent activity, and quick actions
+ * Dashboard — landing page.
+ *
+ * Previously this page could hang on four unstyled skeleton boxes forever: the
+ * effect returned early when `organization` was null, skipping `setLoading`,
+ * and `.skeleton-card` is defined in Dashboard.css which the initial frame did
+ * not load. It also called the admin-only stats endpoint from a non-admin page,
+ * and printed the same date twice on every activity row.
+ *
+ * Now: one request fan-out with an explicit error state, real relative
+ * timestamps, and the shared header/state primitives.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from '@services/api';
+import {
+  ArrowUpRight,
+  Brain,
+  FolderKanban,
+  MessageSquare,
+  Plus,
+  Sparkles,
+  Wrench,
+  Zap,
+} from 'lucide-react';
+import { api, ApiError, type Conversation } from '@services/api';
 import { useAuth } from '@components/enterprise/Layout';
+import { EmptyState, ErrorState, LoadingState, PageHeader } from '@components/ui';
+import { formatCompactNumber, formatRelativeTime, truncate } from '@utils/format';
 import './Dashboard.css';
 
-// Types
-interface Stats {
-  total_projects: number;
-  total_conversations: number;
-  total_memory_items: number;
-  total_tokens_used: number;
-  active_users: number;
-  api_calls_today: number;
+interface Overview {
+  projects: number;
+  conversations: number;
+  memoryItems: number;
+  tokens: number;
 }
 
-interface RecentActivity {
-  id: string;
-  type: 'conversation' | 'project' | 'memory' | 'tool';
-  title: string;
-  description: string;
-  timestamp: string;
-  user: { username: string; avatar_url?: string };
-}
-
-interface QuickAction {
-  icon: string;
-  label: string;
-  description: string;
-  path: string;
-}
+const QUICK_ACTIONS = [
+  {
+    icon: MessageSquare,
+    label: 'New conversation',
+    description: 'Start a fresh chat with the assistant',
+    to: '/conversations/new',
+  },
+  {
+    icon: FolderKanban,
+    label: 'Create a project',
+    description: 'Group files and context for reuse',
+    to: '/projects/new',
+  },
+  {
+    icon: Brain,
+    label: 'Search memory',
+    description: 'Recall past decisions and insights',
+    to: '/memory',
+  },
+  {
+    icon: Wrench,
+    label: 'Browse tools',
+    description: 'See the capabilities this instance exposes',
+    to: '/tools',
+  },
+];
 
 const Dashboard: React.FC = () => {
   const { user, organization } = useAuth();
-  const [stats, setStats] = useState<Stats | null>(null);
-  const [recentActivity, setRecentActivity] = useState<RecentActivity[]>([]);
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [recent, setRecent] = useState<Conversation[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const quickActions: QuickAction[] = [
-    {
-      icon: '💬',
-      label: 'New Conversation',
-      description: 'Start a new chat with AI',
-      path: '/conversations/new',
-    },
-    {
-      icon: '📁',
-      label: 'Create Project',
-      description: 'Organize your work in projects',
-      path: '/projects/new',
-    },
-    {
-      icon: '🧠',
-      label: 'Search Memory',
-      description: 'Find past conversations and insights',
-      path: '/memory',
-    },
-    {
-      icon: '🔧',
-      label: 'Browse Tools',
-      description: 'Discover and install new capabilities',
-      path: '/tools',
-    },
-  ];
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [stats, conversations] = await Promise.all([
+        api.getOverviewStats(),
+        api.getConversations(),
+      ]);
+
+      setOverview({
+        projects: stats.total_projects,
+        conversations: stats.total_conversations,
+        memoryItems: stats.total_memory_items,
+        tokens: stats.total_tokens_used,
+      });
+
+      setRecent(
+        [...conversations.conversations]
+          .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
+          .slice(0, 5)
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : 'Could not load the dashboard.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    const loadData = async () => {
-      if (!organization) return;
-
-      try {
-        const [statsData, activityData] = await Promise.all([
-          api.getAdminStats(), // Reusing admin stats for now
-          api.getConversations(), // Recent conversations
-        ]);
-
-        setStats({
-          total_projects: statsData.total_projects || 0,
-          total_conversations: statsData.total_conversations || 0,
-          total_memory_items: statsData.total_memory_items || 0,
-          total_tokens_used: statsData.total_tokens_used || 0,
-          active_users: statsData.active_users || 0,
-          api_calls_today: statsData.api_calls_today || 0,
-        });
-
-        // Transform conversations to activity
-        const activities: RecentActivity[] = (activityData.conversations || []).slice(0, 5).map((c: any) => ({
-          id: c.id,
-          type: 'conversation' as const,
-          title: c.title || 'Untitled Conversation',
-          description: `Updated ${new Date(c.updated_at).toLocaleDateString()}`,
-          timestamp: c.updated_at,
-          user: { username: user?.username || 'You', avatar_url: user?.avatar_url },
-        }));
-
-        setRecentActivity(activities);
-      } catch (error) {
-        console.error('Failed to load dashboard:', error);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    loadData();
-  }, [organization, user]);
+    void load();
+  }, [load]);
 
   const statCards = [
-    { label: 'Projects', value: stats?.total_projects || 0, icon: '📁', color: 'blue' },
-    { label: 'Conversations', value: stats?.total_conversations || 0, icon: '💬', color: 'green' },
-    { label: 'Memory Items', value: stats?.total_memory_items || 0, icon: '🧠', color: 'purple' },
-    { label: 'Tokens Used', value: stats?.total_tokens_used?.toLocaleString() || '0', icon: '⚡', color: 'orange' },
+    { label: 'Projects', value: overview?.projects ?? 0, icon: FolderKanban, tone: 'clay' as const },
+    {
+      label: 'Conversations',
+      value: overview?.conversations ?? 0,
+      icon: MessageSquare,
+      tone: 'sage' as const,
+    },
+    { label: 'Memory items', value: overview?.memoryItems ?? 0, icon: Brain, tone: 'sky' as const },
+    {
+      label: 'Tokens used',
+      value: overview?.tokens ?? 0,
+      icon: Zap,
+      tone: 'amber' as const,
+      compact: true,
+    },
   ];
 
-  if (loading) {
-    return (
-      <div className="dashboard loading">
-        <div className="skeleton-card" />
-        <div className="skeleton-card" />
-        <div className="skeleton-card" />
-        <div className="skeleton-card" />
-      </div>
-    );
-  }
+  const greetingName = user?.full_name || user?.username || 'there';
 
   return (
     <div className="dashboard">
-      <header className="dashboard-header">
-        <div>
-          <h1>Dashboard</h1>
-          <p className="subtitle">Welcome back, {user?.full_name || user?.username}! Here's what's happening.</p>
-        </div>
-        {organization && (
-          <div className="org-badge">
-            <span className="plan-badge">{organization.plan.toUpperCase()}</span>
-            {organization.name}
-          </div>
-        )}
-      </header>
+      <PageHeader
+        title="Dashboard"
+        subtitle={`Welcome back, ${greetingName}. Here is what this workspace has been doing.`}
+        actions={
+          <>
+            <a className="nx-btn" href="/chat.html">
+              <Sparkles size={15} aria-hidden="true" />
+              Open chat
+            </a>
+            <Link className="nx-btn nx-btn--primary" to="/conversations/new">
+              <Plus size={15} aria-hidden="true" />
+              New conversation
+            </Link>
+          </>
+        }
+      />
 
-      <section className="stats-grid">
-        {statCards.map((stat) => (
-          <div key={stat.label} className={`stat-card ${stat.color}`}>
-            <div className="stat-icon">{stat.icon}</div>
-            <div className="stat-content">
-              <div className="stat-value">{stat.value}</div>
-              <div className="stat-label">{stat.label}</div>
-            </div>
-          </div>
-        ))}
-      </section>
+      {error ? (
+        <ErrorState message={error} onRetry={() => void load()} />
+      ) : loading ? (
+        <LoadingState label="Loading dashboard" rows={2} />
+      ) : (
+        <>
+          <section className="stats-grid" aria-label="Workspace totals">
+            {statCards.map((card) => {
+              const Icon = card.icon;
+              return (
+                <article key={card.label} className={`stat-card stat-card--${card.tone}`}>
+                  <span className="stat-icon" aria-hidden="true">
+                    <Icon size={18} />
+                  </span>
+                  <div className="stat-content">
+                    <span className="stat-value">
+                      {card.compact ? formatCompactNumber(card.value) : card.value}
+                    </span>
+                    <span className="stat-label">{card.label}</span>
+                  </div>
+                </article>
+              );
+            })}
+          </section>
 
-      <div className="dashboard-grid">
-        <section className="quick-actions">
-          <h2>Quick Actions</h2>
-          <div className="actions-grid">
-            {quickActions.map((action) => (
-              <Link key={action.path} to={action.path} className="action-card">
-                <div className="action-icon">{action.icon}</div>
-                <div className="action-content">
-                  <div className="action-label">{action.label}</div>
-                  <div className="action-description">{action.description}</div>
-                </div>
-              </Link>
-            ))}
-          </div>
-        </section>
-
-        <section className="recent-activity">
-          <div className="section-header">
-            <h2>Recent Activity</h2>
-            <Link to="/conversations" className="view-all">View all →</Link>
-          </div>
-          <div className="activity-list">
-            {recentActivity.length === 0 ? (
-              <div className="empty-state">
-                <div className="empty-icon">📭</div>
-                <p>No recent activity</p>
-                <Link to="/conversations/new" className="btn-primary">Start a conversation</Link>
+          <div className="dashboard-grid">
+            <section className="dashboard-panel" aria-labelledby="recent-heading">
+              <div className="panel-header">
+                <h2 id="recent-heading">Recent conversations</h2>
+                <Link to="/conversations" className="panel-link">
+                  View all
+                  <ArrowUpRight size={14} aria-hidden="true" />
+                </Link>
               </div>
-            ) : (
-              recentActivity.map((activity) => (
-                <div key={activity.id} className="activity-item">
-                  <div className="activity-icon">
-                    {activity.type === 'conversation' && '💬'}
-                    {activity.type === 'project' && '📁'}
-                    {activity.type === 'memory' && '🧠'}
-                    {activity.type === 'tool' && '🔧'}
-                  </div>
-                  <div className="activity-content">
-                    <div className="activity-title">{activity.title}</div>
-                    <div className="activity-meta">
-                      <span>{activity.description}</span>
-                      <span className="activity-time">
-                        {new Date(activity.timestamp).toLocaleString()}
+
+              {recent.length === 0 ? (
+                <EmptyState
+                  title="Nothing here yet"
+                  description="Start a conversation and it will show up here."
+                  icon={<MessageSquare size={18} />}
+                  action={
+                    <Link className="nx-btn nx-btn--primary" to="/conversations/new">
+                      Start chatting
+                    </Link>
+                  }
+                />
+              ) : (
+                <ul className="recent-list">
+                  {recent.map((conversation) => (
+                    <li key={conversation.id}>
+                      <Link className="recent-row" to={`/conversations/${conversation.id}`}>
+                        <span className="recent-icon" aria-hidden="true">
+                          <MessageSquare size={15} />
+                        </span>
+                        <span className="recent-body">
+                          <span className="recent-title">
+                            {conversation.title || 'Untitled conversation'}
+                          </span>
+                          <span className="recent-preview">
+                            {conversation.last_message
+                              ? truncate(conversation.last_message, 96)
+                              : 'No messages yet'}
+                          </span>
+                        </span>
+                        <span className="recent-meta">
+                          <span className="recent-time">{formatRelativeTime(conversation.updated_at)}</span>
+                          <span className="recent-count">
+                            {conversation.message_count} msg
+                          </span>
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <section className="dashboard-panel" aria-labelledby="actions-heading">
+              <div className="panel-header">
+                <h2 id="actions-heading">Quick actions</h2>
+              </div>
+              <div className="actions-grid">
+                {QUICK_ACTIONS.map((action) => {
+                  const Icon = action.icon;
+                  return (
+                    <Link key={action.to} to={action.to} className="action-card">
+                      <span className="action-icon" aria-hidden="true">
+                        <Icon size={16} />
                       </span>
-                    </div>
-                  </div>
-                </div>
-              ))
-            )}
+                      <span className="action-content">
+                        <span className="action-label">{action.label}</span>
+                        <span className="action-description">{action.description}</span>
+                      </span>
+                    </Link>
+                  );
+                })}
+              </div>
+
+              {organization && (
+                <p className="workspace-note">
+                  Workspace <strong>{organization.name}</strong> · {organization.plan}
+                </p>
+              )}
+            </section>
           </div>
-        </section>
-      </div>
+        </>
+      )}
     </div>
   );
 };

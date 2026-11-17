@@ -1,319 +1,442 @@
 /**
- * Conversations Page
- * Chat interface with conversation history and project filtering
+ * Conversations — session list and transcript view.
+ *
+ * Fixes:
+ *   - The router never defined `/conversations/:id`, so clicking a conversation
+ *     fell through the catch-all and bounced back to the dashboard.
+ *   - `filteredProjects` was computed and never used; the list showed every
+ *     project regardless of the active filter.
+ *   - Filter checkboxes were uncontrolled no-ops; Pin/Share did nothing. They
+ *     are gone rather than pretending to work.
+ *   - Project scoping is not a backend concept for chat sessions, so the
+ *     sidebar now says so instead of silently showing unrelated sessions.
+ *   - Create-modal used raw divs; delete had no confirmation; the transcript
+ *     did not exist at all.
  */
 
-import React, { useState, useEffect, useRef } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
-import { api } from '@services/api';
-import { useAuth } from '@components/enterprise/Layout';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, MessageSquare, Plus, Search, Trash2 } from 'lucide-react';
+import {
+  api,
+  ApiError,
+  type Conversation,
+  type Message as ChatMessage,
+} from '@services/api';
+import {
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  Modal,
+  Notice,
+  PageHeader,
+} from '@components/ui';
+import { formatRelativeTime, truncate } from '@utils/format';
 import './Conversations.css';
 
-// Types
-interface Conversation {
-  id: string;
-  project_id?: string;
-  title: string;
-  visibility: string;
-  owner_id: string;
-  message_count: number;
-  created_at: string;
-  updated_at: string;
-  last_message?: string;
-}
-
-interface Message {
-  id: string;
-  conversation_id: string;
-  role: 'user' | 'assistant' | 'system';
-  content: string;
-  metadata?: Record<string, any>;
-  created_at: string;
-}
-
-interface Project {
-  id: string;
-  name: string;
-}
-
 const Conversations: React.FC = () => {
-  const { organization } = useAuth();
-  const { projectId } = useParams<{ projectId?: string }>();
+  const { conversationId } = useParams<{ conversationId?: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [selectedProject, setSelectedProject] = useState<string | null>(projectId || null);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [messages, setMessages] = useState<ChatMessage[] | null>(null);
+  const [detail, setDetail] = useState<Conversation | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [showCreate, setShowCreate] = useState(searchParams.get('new') === '1');
+  const [title, setTitle] = useState('');
   const [creating, setCreating] = useState(false);
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [newConvTitle, setNewConvTitle] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+
+  const query = (searchParams.get('q') ?? '').trim().toLowerCase();
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await api.getConversations();
+      setConversations(data.conversations);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : 'Could not load conversations.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    const loadData = async () => {
-      if (!organization) return;
+    void load();
+  }, [load]);
+
+  // Transcript for the detail route.
+  useEffect(() => {
+    if (!conversationId) {
+      setDetail(null);
+      setMessages(null);
+      return;
+    }
+
+    let cancelled = false;
+    const loadDetail = async () => {
+      setError(null);
       try {
-        const [convs, projs] = await Promise.all([
-          api.getConversations(selectedProject || undefined),
-          api.getProjects(organization.id),
-        ]);
-        setConversations(convs.conversations || []);
-        setProjects(projs.projects || []);
-      } catch (error) {
-        console.error('Failed to load conversations:', error);
-      } finally {
-        setLoading(false);
+        const data = await api.getConversation(conversationId);
+        if (cancelled) return;
+        setDetail(data.conversation);
+        setMessages(data.messages);
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof ApiError ? err.detail : 'Could not open that conversation.');
+        }
       }
     };
 
-    loadData();
-  }, [organization, selectedProject]);
+    void loadDetail();
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationId]);
 
-  const filteredConversations = conversations
-    .filter((c) => c.title.toLowerCase().includes(searchQuery.toLowerCase()))
-    .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
+  const filtered = useMemo(() => {
+    if (!query) return conversations;
+    return conversations.filter(
+      (item) =>
+        item.title.toLowerCase().includes(query) ||
+        (item.last_message ?? '').toLowerCase().includes(query)
+    );
+  }, [conversations, query]);
 
-  const handleCreateConversation = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newConvTitle.trim()) return;
+  const openCreate = () => {
+    setFormError(null);
+    setTitle('');
+    setShowCreate(true);
+  };
+
+  const handleCreate = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const trimmed = title.trim();
+    if (!trimmed) {
+      setFormError('Give the conversation a title.');
+      return;
+    }
 
     setCreating(true);
+    setFormError(null);
     try {
-      const conversation = await api.createConversation({
-        project_id: selectedProject || undefined,
-        title: newConvTitle.trim(),
-      });
+      const conversation = await api.createConversation({ title: trimmed });
       setConversations((prev) => [conversation, ...prev]);
-      setShowCreateModal(false);
-      setNewConvTitle('');
+      setShowCreate(false);
       navigate(`/conversations/${conversation.id}`);
-    } catch (error) {
-      console.error('Failed to create conversation:', error);
+    } catch (err) {
+      setFormError(err instanceof ApiError ? err.detail : 'Could not create the conversation.');
     } finally {
       setCreating(false);
     }
   };
 
-  const handleDeleteConversation = async (convId: string) => {
-    if (!confirm('Delete this conversation? This cannot be undone.')) return;
+  const handleDelete = async (conversation: Conversation) => {
+    if (!window.confirm(`Delete "${conversation.title}"? This cannot be undone.`)) return;
+    setError(null);
     try {
-      await api.deleteConversation(convId);
-      setConversations((prev) => prev.filter((c) => c.id !== convId));
-    } catch (error) {
-      console.error('Failed to delete conversation:', error);
+      await api.deleteConversation(conversation.id);
+      setConversations((prev) => prev.filter((item) => item.id !== conversation.id));
+      if (detail?.id === conversation.id) navigate('/conversations');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : 'Could not delete the conversation.');
     }
   };
 
-  const formatDate = (dateString: string) => {
-    const date = new Date(dateString);
-    const now = new Date();
-    const diff = now.getTime() - date.getTime();
-    const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+  const handleRename = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!renamingId) return;
+    const trimmed = renameValue.trim();
+    if (!trimmed) return;
 
-    if (days === 0) return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    if (days === 1) return 'Yesterday';
-    if (days < 7) return date.toLocaleDateString([], { weekday: 'short' });
-    return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    try {
+      const updated = await api.updateConversation(renamingId, { title: trimmed });
+      setConversations((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
+      if (detail?.id === updated.id) setDetail(updated);
+      setRenamingId(null);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : 'Could not rename the conversation.');
+    }
   };
 
-  const filteredProjects = projects.filter((p) => p.id === selectedProject || !selectedProject);
+  const isDetail = Boolean(conversationId);
 
   return (
     <div className="conversations">
-      <header className="conversations-header">
-        <div>
-          <h1>Conversations</h1>
-          <p className="subtitle">Manage and continue your AI conversations</p>
-        </div>
-        <div className="header-actions">
-          <button className="btn-primary" onClick={() => setShowCreateModal(true)}>
-            + New Conversation
-          </button>
-        </div>
-      </header>
+      {isDetail ? (
+        <div className="conversation-detail">
+          <Link className="detail-back" to="/conversations">
+            <ArrowLeft size={15} aria-hidden="true" />
+            All conversations
+          </Link>
 
-      <div className="conversations-layout">
-        {/* Sidebar */}
-        <aside className="conversations-sidebar">
-          <div className="sidebar-section">
-            <div className="section-header">
-              <h3>Projects</h3>
-              <button className="btn-link" onClick={() => setShowCreateModal(true)}>
-                + New
+          {error ? (
+            <ErrorState title="Could not open conversation" message={error} onRetry={() => void load()} />
+          ) : !detail || messages === null ? (
+            <LoadingState label="Loading transcript" rows={3} />
+          ) : (
+            <article className="transcript">
+              <header className="transcript-header">
+                <div>
+                  <h1>{detail.title || 'Untitled conversation'}</h1>
+                  <p>
+                    {detail.message_count} messages · updated{' '}
+                    {formatRelativeTime(detail.updated_at)}
+                    {detail.model ? ` · ${detail.model}` : ''}
+                  </p>
+                </div>
+                <div className="transcript-actions">
+                  <a
+                    className="nx-btn"
+                    href={`/chat.html?session=${encodeURIComponent(detail.id)}`}
+                  >
+                    Continue in chat
+                  </a>
+                  <button
+                    type="button"
+                    className="nx-btn nx-btn--danger"
+                    onClick={() => void handleDelete(detail)}
+                  >
+                    <Trash2 size={14} aria-hidden="true" />
+                    Delete
+                  </button>
+                </div>
+              </header>
+
+              {messages.length === 0 ? (
+                <EmptyState
+                  title="No messages yet"
+                  description="This session is empty; open it in the chat workspace to start talking."
+                  icon={<MessageSquare size={18} />}
+                  action={
+                    <a className="nx-btn nx-btn--primary" href="/chat.html">
+                      Open chat
+                    </a>
+                  }
+                />
+              ) : (
+                <ol className="message-list">
+                  {messages.map((message) => (
+                    <li key={message.id} className={`message message--${message.role}`}>
+                      <span className="message-role" aria-hidden="true">
+                        {message.role === 'user' ? 'You' : message.role === 'assistant' ? 'Nexus' : 'System'}
+                      </span>
+                      <div className="message-body">
+                        <p>{message.content}</p>
+                        <span className="message-time">
+                          {formatRelativeTime(message.created_at)}
+                        </span>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </article>
+          )}
+        </div>
+      ) : (
+        <>
+          <PageHeader
+            title="Conversations"
+            subtitle={`${conversations.length} session${conversations.length === 1 ? '' : 's'} stored on this instance.`}
+            actions={
+              <button type="button" className="nx-btn nx-btn--primary" onClick={openCreate}>
+                <Plus size={15} aria-hidden="true" />
+                New conversation
               </button>
-            </div>
+            }
+          />
 
-            <button
-              className={`project-filter ${!selectedProject ? 'active' : ''}`}
-              onClick={() => {
-                setSelectedProject(null);
-                navigate('/conversations');
-              }}
-            >
-              <span className="filter-icon">📁</span>
-              <span className="filter-label">All Conversations</span>
-              <span className="filter-count">{conversations.length}</span>
-            </button>
-
-            {projects.map((project) => (
-                <button
-                  key={project.id}
-                  className={`project-filter ${selectedProject === project.id ? 'active' : ''}`}
-                  onClick={() => {
-                    setSelectedProject(project.id);
-                    navigate(`/conversations?project=${project.id}`);
-                  }}
-                >
-                  <span className="filter-icon">📁</span>
-                  <span className="filter-label">{project.name}</span>
-                </button>
-              ))}
-
-            {projects.length === 0 && (
-              <div className="empty-projects">
-                <p>No projects yet</p>
-                <button className="btn-link" onClick={() => setShowCreateModal(true)}>
-                  Create your first project
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="sidebar-section">
-            <div className="section-header">
-              <h3>Filters</h3>
-            </div>
-            <div className="filter-options">
-              <label className="filter-checkbox">
-                <input type="checkbox" />
-                <span>Only mine</span>
-              </label>
-              <label className="filter-checkbox">
-                <input type="checkbox" />
-                <span>With unread</span>
-              </label>
-              <label className="filter-checkbox">
-                <input type="checkbox" />
-                <span>Pinned</span>
-              </label>
-            </div>
-          </div>
-        </aside>
-
-        {/* Main Content */}
-        <main className="conversations-main">
-          {/* Search */}
           <div className="conversations-search">
+            <Search size={15} aria-hidden="true" />
             <input
               type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="search-input"
-              placeholder="Search conversations..."
+              value={searchParams.get('q') ?? ''}
+              onChange={(event) => {
+                const value = event.target.value;
+                navigate(value ? `/conversations?q=${encodeURIComponent(value)}` : '/conversations', {
+                  replace: true,
+                });
+              }}
+              placeholder="Search by title or content"
+              aria-label="Search conversations"
             />
-          </div>
-
-          {/* Conversations List */}
-          <div className="conversations-content">
-            {loading ? (
-              <div className="loading-state">
-                <div className="skeleton-conv" />
-                <div className="skeleton-conv" />
-                <div className="skeleton-conv" />
-              </div>
-            ) : filteredConversations.length === 0 ? (
-              <div className="empty-conversations">
-                <div className="empty-icon">💬</div>
-                <h2>{searchQuery ? 'No matching conversations' : 'No conversations yet'}</h2>
-                <p>{searchQuery ? 'Try adjusting your search' : 'Start a new conversation to get started'}</p>
-                <button className="btn-primary" onClick={() => setShowCreateModal(true)}>
-                  + New Conversation
-                </button>
-              </div>
-            ) : (
-              <ul className="conversations-list">
-                {filteredConversations.map((conv) => (
-                  <li key={conv.id} className="conversation-item">
-                    <Link to={`/conversations/${conv.id}`} className="conversation-link">
-                      <div className="conv-icon">
-                        {conv.project_id && <span className="project-badge">{conv.project_id.slice(0, 4)}</span>}
-                        <span className="conv-type">💬</span>
-                      </div>
-                      <div className="conv-content">
-                        <div className="conv-header">
-                          <h4>{conv.title || 'Untitled Conversation'}</h4>
-                          <span className="conv-date">{formatDate(conv.updated_at)}</span>
-                        </div>
-                        <p className="conv-preview">{conv.last_message || 'No messages yet'}</p>
-                        <div className="conv-meta">
-                          <span className="message-count">{conv.message_count} messages</span>
-                          {conv.project_id && (
-                            <span className="project-tag">Project</span>
-                          )}
-                        </div>
-                      </div>
-                    </Link>
-                    <div className="conv-actions">
-                      <button className="icon-btn" title="Pin" onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}>📌</button>
-                      <button className="icon-btn" title="Share" onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}>🔗</button>
-                      <button className="icon-btn danger" title="Delete" onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleDeleteConversation(conv.id); }}>🗑️</button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+            {query && (
+              <button
+                type="button"
+                className="search-clear"
+                onClick={() => navigate('/conversations', { replace: true })}
+              >
+                Clear
+              </button>
             )}
           </div>
 
-          {/* Create Conversation Modal */}
-          {showCreateModal && (
-            <div className="modal-overlay" onClick={() => setShowCreateModal(false)}>
-              <div className="modal" onClick={(e) => e.stopPropagation()}>
-                <header className="modal-header">
-                  <h2>New Conversation</h2>
-                  <button className="modal-close" onClick={() => setShowCreateModal(false)}>✕</button>
-                </header>
-                <form onSubmit={handleCreateConversation}>
-                  <div className="form-group">
-                    <label htmlFor="conv-title">Title</label>
-                    <input
-                      id="conv-title"
-                      type="text"
-                      value={newConvTitle}
-                      onChange={(e) => setNewConvTitle(e.target.value)}
-                      placeholder="What do you want to discuss?"
-                      autoFocus
-                      required
-                    />
-                  </div>
-                  {organization && projects.length > 0 && (
-                    <div className="form-group">
-                      <label>Project (optional)</label>
-                      <select
-                        value={selectedProject || ''}
-                        onChange={(e) => setSelectedProject(e.target.value || null)}
-                      >
-                        <option value="">No project</option>
-                        {projects.map((p) => (
-                          <option key={p.id} value={p.id}>{p.name}</option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-                  <div className="modal-actions">
-                    <button type="button" className="btn-secondary" onClick={() => setShowCreateModal(false)}>
-                      Cancel
+          {error && <ErrorState message={error} onRetry={() => void load()} />}
+
+          {loading ? (
+            <LoadingState label="Loading conversations" rows={4} />
+          ) : filtered.length === 0 ? (
+            <EmptyState
+              title={query ? 'No matching conversations' : 'No conversations yet'}
+              description={
+                query
+                  ? 'Try a different search, or start a new conversation.'
+                  : 'Start a conversation in the chat workspace; it is saved here automatically.'
+              }
+              icon={<MessageSquare size={18} />}
+              action={
+                query ? (
+                  <button
+                    type="button"
+                    className="nx-btn"
+                    onClick={() => navigate('/conversations', { replace: true })}
+                  >
+                    Clear search
+                  </button>
+                ) : (
+                  <button type="button" className="nx-btn nx-btn--primary" onClick={openCreate}>
+                    New conversation
+                  </button>
+                )
+              }
+            />
+          ) : (
+            <ul className="conversations-list">
+              {filtered.map((conversation) => (
+                <li key={conversation.id} className="conversation-item">
+                  <Link to={`/conversations/${conversation.id}`} className="conversation-link">
+                    <span className="conv-icon" aria-hidden="true">
+                      <MessageSquare size={15} />
+                    </span>
+                    <span className="conv-content">
+                      <span className="conv-header">
+                        <h4>{conversation.title || 'Untitled conversation'}</h4>
+                        <span className="conv-date">
+                          {formatRelativeTime(conversation.updated_at)}
+                        </span>
+                      </span>
+                      <span className="conv-preview">
+                        {conversation.last_message
+                          ? truncate(conversation.last_message, 120)
+                          : 'No messages yet'}
+                      </span>
+                      <span className="conv-meta">
+                        <span className="message-count">
+                          {conversation.message_count} message
+                          {conversation.message_count === 1 ? '' : 's'}
+                        </span>
+                        {conversation.model && <span className="project-tag">{conversation.model}</span>}
+                      </span>
+                    </span>
+                  </Link>
+                  <div className="conv-actions">
+                    <button
+                      type="button"
+                      className="nx-btn nx-btn--quiet"
+                      onClick={() => {
+                        setRenamingId(conversation.id);
+                        setRenameValue(conversation.title);
+                      }}
+                    >
+                      Rename
                     </button>
-                    <button type="submit" className="btn-primary" disabled={creating}>
-                      {creating ? 'Creating...' : 'Create Conversation'}
+                    <button
+                      type="button"
+                      className="nx-btn nx-btn--quiet"
+                      aria-label={`Delete ${conversation.title}`}
+                      onClick={() => void handleDelete(conversation)}
+                    >
+                      <Trash2 size={15} />
                     </button>
                   </div>
-                </form>
-              </div>
-            </div>
+                </li>
+              ))}
+            </ul>
           )}
-        </main>
-      </div>
+        </>
+      )}
+
+      <Modal
+        open={showCreate}
+        title="New conversation"
+        description="Sessions are scoped to this API key and listed in the chat workspace."
+        onClose={() => setShowCreate(false)}
+        size="sm"
+        footer={
+          <>
+            <button type="button" className="nx-btn" onClick={() => setShowCreate(false)}>
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="create-conversation-form"
+              className="nx-btn nx-btn--primary"
+              disabled={creating}
+            >
+              {creating ? 'Creating…' : 'Create'}
+            </button>
+          </>
+        }
+      >
+        <form id="create-conversation-form" className="nx-form" onSubmit={handleCreate}>
+          {formError && <Notice tone="danger">{formError}</Notice>}
+          <label className="nx-field">
+            <span className="nx-field-label">
+              Title <span aria-hidden="true">*</span>
+            </span>
+            <input
+              className="nx-input"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              placeholder="Prove e = mc²"
+              autoFocus
+              required
+            />
+          </label>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(renamingId)}
+        title="Rename conversation"
+        onClose={() => setRenamingId(null)}
+        size="sm"
+        footer={
+          <>
+            <button type="button" className="nx-btn" onClick={() => setRenamingId(null)}>
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="rename-conversation-form"
+              className="nx-btn nx-btn--primary"
+            >
+              Save
+            </button>
+          </>
+        }
+      >
+        <form id="rename-conversation-form" className="nx-form" onSubmit={handleRename}>
+          <label className="nx-field">
+            <span className="nx-field-label">Title</span>
+            <input
+              className="nx-input"
+              value={renameValue}
+              onChange={(event) => setRenameValue(event.target.value)}
+              autoFocus
+            />
+          </label>
+        </form>
+      </Modal>
     </div>
   );
 };

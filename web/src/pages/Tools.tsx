@@ -1,406 +1,419 @@
 /**
- * Tools Page
- * Browse, install, and manage tools and skills
+ * Tools — the capabilities this instance actually exposes.
+ *
+ * The previous page invented a marketplace: mock "skills" with ratings, a
+ * fake install/uninstall that POSTed `{action:'install'}` to
+ * `/v1/tools/execute` (which expects `{tool_id, params}` and therefore failed
+ * every time while showing a success toast), and category tiles derived from
+ * nothing. The backend only offers three things: list, execute, and per-tool
+ * metadata. The page now does exactly those.
  */
 
-import React, { useEffect, useState } from 'react';
-import { api } from '@services/api';
-import { useAuth } from '@components/enterprise/Layout';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  Code2,
+  Filter,
+  Play,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Wrench,
+  X,
+} from 'lucide-react';
+import { api, ApiError, type Tool } from '@services/api';
+import {
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  Modal,
+  Notice,
+  PageHeader,
+  Spinner,
+} from '@components/ui';
+import { formatNumber } from '@utils/format';
 import './Tools.css';
 
-// Types
-interface Tool {
-  id: string;
-  name: string;
-  description: string;
-  category: string;
-  tags: string[];
-  version: string;
-  author: string;
-  downloads: number;
-  rating: number;
-  installed: boolean;
-  approved: boolean;
-  requires_approval: boolean;
-  icon?: string;
-}
+type StatusFilter = 'all' | 'active' | 'pending';
 
-interface Skill {
-  id: string;
-  name: string;
-  description: string;
-  version: string;
-  author: string;
-  tools: string[];
-  installed: boolean;
-  rating: number;
-}
-
-interface Category {
-  id: string;
-  name: string;
-  icon: string;
-  tool_count: number;
+function statusLabel(tool: Tool): { text: string; tone: 'active' | 'pending' | 'off' } {
+  if (tool.requires_approval) return { text: 'Needs approval', tone: 'pending' };
+  const normalised = (tool.status ?? '').toLowerCase();
+  if (normalised === 'active' || normalised === 'available' || normalised === 'ready') {
+    return { text: 'Active', tone: 'active' };
+  }
+  if (normalised) return { text: normalised, tone: 'off' };
+  return { text: 'Registered', tone: 'off' };
 }
 
 const Tools: React.FC = () => {
-  const { organization } = useAuth();
   const [tools, setTools] = useState<Tool[]>([]);
-  const [skills, setSkills] = useState<Skill[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [activeTab, setActiveTab] = useState<'tools' | 'skills' | 'marketplace'>('tools');
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
-  const [installing, setInstalling] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const loadData = async () => {
-      try {
-        const [toolsData] = await Promise.all([
-          api.getTools(),
-        ]);
-        setTools(toolsData.tools || []);
-        // Mock skills for now
-        setSkills([
-          {
-            id: 'skill_1',
-            name: 'Code Review Assistant',
-            description: 'Automated code review with best practices',
-            version: '1.2.0',
-            author: 'Nexus Team',
-            tools: ['code_diagnostics', 'git_diff', 'file_outline'],
-            installed: true,
-            rating: 4.8,
-          },
-          {
-            id: 'skill_2',
-            name: 'Project Analyzer',
-            description: 'Deep project analysis and insights',
-            version: '2.0.1',
-            author: 'Community',
-            tools: ['project_scan', 'find_files', 'code_search_semantic'],
-            installed: false,
-            rating: 4.5,
-          },
-          {
-            id: 'skill_3',
-            name: 'Security Auditor',
-            description: 'Vulnerability scanning and compliance',
-            version: '1.0.0',
-            author: 'Security Team',
-            tools: ['secret_scan', 'dependency_audit', 'grep'],
-            installed: false,
-            rating: 4.9,
-          },
-        ]);
-      } catch (error) {
-        console.error('Failed to load tools:', error);
-      } finally {
-        setLoading(false);
-      }
-    };
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
 
-    loadData();
+  const [running, setRunning] = useState<Tool | null>(null);
+  const [paramsText, setParamsText] = useState('{}');
+  const [executing, setExecuting] = useState(false);
+  const [execError, setExecError] = useState<string | null>(null);
+  const [execResult, setExecResult] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await api.getTools();
+      setTools(data.tools);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : 'Could not load the tool registry.');
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const handleInstall = async (toolId: string) => {
-    setInstalling(toolId);
-    try {
-      await api.executeTool(toolId, { action: 'install' });
-      setTools((prev) => prev.map((t) => (t.id === toolId ? { ...t, installed: true } : t)));
-    } catch (error) {
-      console.error('Failed to install tool:', error);
-      alert('Failed to install tool');
-    } finally {
-      setInstalling(null);
-    }
-  };
+  useEffect(() => {
+    void load();
+  }, [load]);
 
-  const handleUninstall = async (toolId: string) => {
-    if (!confirm('Are you sure you want to uninstall this tool?')) return;
-    try {
-      // Would call uninstall API
-      setTools((prev) => prev.map((t) => (t.id === toolId ? { ...t, installed: false } : t)));
-    } catch (error) {
-      console.error('Failed to uninstall tool:', error);
+  const categories = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const tool of tools) {
+      const key = tool.category?.trim() || 'uncategorised';
+      counts.set(key, (counts.get(key) ?? 0) + 1);
     }
-  };
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }, [tools]);
 
-  const filteredTools = tools
-    .filter((tool) => {
-      if (selectedCategory && tool.category !== selectedCategory) return false;
-      if (searchQuery && !tool.name.toLowerCase().includes(searchQuery.toLowerCase()) &&
-          !tool.description.toLowerCase().includes(searchQuery.toLowerCase())) {
+  const filtered = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    return tools.filter((tool) => {
+      if (category && (tool.category?.trim() || 'uncategorised') !== category) return false;
+      if (statusFilter === 'active' && !(tool.status === 'active' || tool.status === 'available')) {
         return false;
       }
-      return true;
-    })
-    .sort((a, b) => {
-      // Installed first, then by rating
-      if (a.installed !== b.installed) return a.installed ? -1 : 1;
-      return b.rating - a.rating;
+      if (statusFilter === 'pending' && !tool.requires_approval) return false;
+      if (!term) return true;
+      return (
+        tool.name.toLowerCase().includes(term) ||
+        tool.description.toLowerCase().includes(term) ||
+        tool.category?.toLowerCase().includes(term) ||
+        tool.tags.some((tag) => tag.toLowerCase().includes(term))
+      );
     });
+  }, [tools, query, category, statusFilter]);
 
-  const allCategories = Array.from(new Set(tools.map((t) => t.category)));
+  const openRunner = (tool: Tool) => {
+    setRunning(tool);
+    setExecError(null);
+    setExecResult(null);
+    setParamsText('{}');
+  };
+
+  const closeRunner = () => {
+    if (executing) return;
+    setRunning(null);
+    setExecError(null);
+    setExecResult(null);
+  };
+
+  const handleExecute = async () => {
+    if (!running) return;
+
+    let params: Record<string, unknown>;
+    try {
+      const parsed = JSON.parse(paramsText || '{}');
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        setExecError('Parameters must be a JSON object, for example {"query": "hello"}.');
+        return;
+      }
+      params = parsed as Record<string, unknown>;
+    } catch {
+      setExecError('That is not valid JSON.');
+      return;
+    }
+
+    setExecuting(true);
+    setExecError(null);
+    setExecResult(null);
+    try {
+      const response = await api.executeTool(running.id, params);
+      setExecResult(JSON.stringify(response, null, 2));
+      // A successful run changes use_count / success_rate; refresh quietly.
+      void load();
+    } catch (err) {
+      setExecError(err instanceof ApiError ? err.detail : 'The tool run failed.');
+    } finally {
+      setExecuting(false);
+    }
+  };
 
   return (
     <div className="tools">
-      <header className="tools-header">
-        <div>
-          <h1>Tools & Skills</h1>
-          <p className="subtitle">Discover, install, and manage capabilities for your workspace</p>
-        </div>
-        <div className="header-actions">
-          <span className="tool-count">{tools.length} tools available</span>
-        </div>
-      </header>
+      <PageHeader
+        title="Tools"
+        subtitle={`${tools.length} tool${tools.length === 1 ? '' : 's'} registered on this instance. Tools are built in, not installed.`}
+        actions={
+          <button type="button" className="nx-btn" onClick={() => void load()} disabled={loading}>
+            <RefreshCw size={15} className={loading ? 'nx-spin' : undefined} aria-hidden="true" />
+            Refresh
+          </button>
+        }
+      />
 
-      <div className="tools-layout">
-        {/* Sidebar */}
-        <aside className="tools-sidebar">
-          <div className="sidebar-section">
-            <h3>Categories</h3>
-            <button
-              className={`category-btn ${!selectedCategory ? 'active' : ''}`}
-              onClick={() => setSelectedCategory(null)}
-            >
-              All Tools
-              <span className="category-count">{tools.length}</span>
-            </button>
-            {allCategories.map((cat) => (
-              <button
-                key={cat}
-                className={`category-btn ${selectedCategory === cat ? 'active' : ''}`}
-                onClick={() => setSelectedCategory(cat)}
-              >
-                {cat}
-                <span className="category-count">
-                  {tools.filter((t) => t.category === cat).length}
-                </span>
-              </button>
-            ))}
-          </div>
+      {error && <ErrorState message={error} onRetry={() => void load()} />}
 
-          <div className="sidebar-section">
-            <h3>Quick Filters</h3>
-            <label className="filter-checkbox">
-              <input type="checkbox" />
-              <span>Installed only</span>
-            </label>
-            <label className="filter-checkbox">
-              <input type="checkbox" />
-              <span>Requires approval</span>
-            </label>
-            <label className="filter-checkbox">
-              <input type="checkbox" />
-              <span>Verified publishers</span>
-            </label>
-          </div>
-        </aside>
-
-        {/* Main Content */}
-        <main className="tools-main">
-          {/* Tabs */}
-          <div className="tools-tabs">
-            <button className={`tab ${activeTab === 'tools' ? 'active' : ''}`} onClick={() => setActiveTab('tools')}>
-              🔧 Tools
-            </button>
-            <button className={`tab ${activeTab === 'skills' ? 'active' : ''}`} onClick={() => setActiveTab('skills')}>
-              🧩 Skills
-            </button>
-            <button className={`tab ${activeTab === 'marketplace' ? 'active' : ''}`} onClick={() => setActiveTab('marketplace')}>
-              🏪 Marketplace
-            </button>
-          </div>
-
-          {/* Search */}
-          <div className="tools-search">
-            <input
-              type="search"
-              placeholder="Search tools..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="tools-search-input"
-            />
-          </div>
-
-          {/* Content */}
-          <div className="tools-content">
-            {activeTab === 'tools' && (
-              <ToolsGrid tools={filteredTools} installing={installing} onInstall={handleInstall} onUninstall={handleUninstall} />
-            )}
-
-            {activeTab === 'skills' && (
-              <SkillsGrid skills={skills} />
-            )}
-
-            {activeTab === 'marketplace' && (
-              <MarketplaceView />
-            )}
-          </div>
-        </main>
-      </div>
-    </div>
-  );
-};
-
-// Tools Grid Component
-const ToolsGrid: React.FC<{
-  tools: Tool[];
-  installing: string | null;
-  onInstall: (id: string) => void;
-  onUninstall: (id: string) => void;
-}> = ({ tools, installing, onInstall, onUninstall }) => {
-  if (tools.length === 0) {
-    return (
-      <div className="empty-tools">
-        <div className="empty-icon">🔧</div>
-        <h2>No tools found</h2>
-        <p>Try adjusting your filters or search query</p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="tools-grid">
-      {tools.map((tool) => (
-        <article key={tool.id} className={`tool-card ${tool.installed ? 'installed' : ''}`}>
-          <div className="tool-header">
-            <div className="tool-icon">{tool.icon || '🔧'}</div>
-            <div className="tool-info">
-              <h3>{tool.name}</h3>
-              <div className="tool-meta">
-                <span className="tool-category">{tool.category}</span>
-                <span className="tool-version">v{tool.version}</span>
-              </div>
-            </div>
-            <div className="tool-badges">
-              {tool.installed && <span className="badge installed">Installed</span>}
-              {tool.approved && <span className="badge approved">Verified</span>}
-              {tool.requires_approval && <span className="badge approval">Needs Approval</span>}
-            </div>
-          </div>
-
-          <p className="tool-description">{tool.description}</p>
-
-          <div className="tool-tags">
-            {tool.tags.slice(0, 4).map((tag) => (
-              <span key={tag} className="tag">{tag}</span>
-            ))}
-          </div>
-
-          <div className="tool-footer">
-            <div className="tool-stats">
-              <span className="stat">⭐ {tool.rating}</span>
-              <span className="stat">📥 {tool.downloads.toLocaleString()}</span>
-            </div>
-            <div className="tool-actions">
-              {tool.installed ? (
-                <button className="btn-secondary" onClick={() => onUninstall(tool.id)}>Uninstall</button>
-              ) : (
+      {loading && tools.length === 0 ? (
+        <LoadingState label="Loading tools" rows={5} />
+      ) : tools.length === 0 ? (
+        <EmptyState
+          title="No tools registered"
+          description="The tool registry is empty. Self-generated tools appear here after the assistant creates and validates one."
+          icon={<Wrench size={18} />}
+        />
+      ) : (
+        <>
+          <div className="tools-toolbar">
+            <div className="tools-search">
+              <Search size={15} aria-hidden="true" />
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search tools by name, description, or tag"
+                aria-label="Search tools"
+              />
+              {query && (
                 <button
-                  className="btn-primary"
-                  onClick={() => onInstall(tool.id)}
-                  disabled={installing === tool.id}
+                  type="button"
+                  className="tools-search-clear"
+                  onClick={() => setQuery('')}
+                  aria-label="Clear search"
                 >
-                  {installing === tool.id ? 'Installing...' : 'Install'}
+                  <X size={14} />
                 </button>
               )}
             </div>
-          </div>
-        </article>
-      ))}
-    </div>
-  );
-};
 
-// Skills Grid Component
-const SkillsGrid: React.FC<{ skills: Skill[] }> = ({ skills }) => {
-  return (
-    <div className="skills-grid">
-      {skills.map((skill) => (
-        <article key={skill.id} className={`skill-card ${skill.installed ? 'installed' : ''}`}>
-          <div className="skill-header">
-            <div className="skill-icon">🧩</div>
-            <div className="skill-info">
-              <h3>{skill.name}</h3>
-              <div className="skill-meta">
-                <span className="skill-version">v{skill.version}</span>
-                <span className="skill-author">by {skill.author}</span>
-              </div>
+            <div className="tools-status" role="group" aria-label="Filter by status">
+              {(['all', 'active', 'pending'] as StatusFilter[]).map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={`tools-status-btn${statusFilter === value ? ' active' : ''}`}
+                  onClick={() => setStatusFilter(value)}
+                >
+                  {value === 'all' ? 'All' : value === 'active' ? 'Active' : 'Needs approval'}
+                </button>
+              ))}
             </div>
-            {skill.installed && <span className="badge installed">Installed</span>}
           </div>
 
-          <p className="skill-description">{skill.description}</p>
+          <div className="tools-layout">
+            <nav className="tools-categories" aria-label="Tool categories">
+              <div className="tools-categories-header">
+                <Filter size={13} aria-hidden="true" />
+                Categories
+              </div>
+              <button
+                type="button"
+                className={`category-item${category === null ? ' active' : ''}`}
+                onClick={() => setCategory(null)}
+              >
+                <span>All tools</span>
+                <span className="category-count">{tools.length}</span>
+              </button>
+              {categories.map((entry) => (
+                <button
+                  key={entry.name}
+                  type="button"
+                  className={`category-item${category === entry.name ? ' active' : ''}`}
+                  onClick={() => setCategory(category === entry.name ? null : entry.name)}
+                >
+                  <span>{entry.name}</span>
+                  <span className="category-count">{entry.count}</span>
+                </button>
+              ))}
+            </nav>
 
-          <div className="skill-tools">
-            <span className="tools-label">Includes:</span>
-            {skill.tools.map((tool) => (
-              <span key={tool} className="included-tool">{tool}</span>
-            ))}
+            <section aria-label="Tool list" className="tools-main">
+              {filtered.length === 0 ? (
+                <EmptyState
+                  title="No tools match"
+                  description="Adjust the search term, category, or status filter."
+                  icon={<Search size={18} />}
+                  action={
+                    <button
+                      type="button"
+                      className="nx-btn"
+                      onClick={() => {
+                        setQuery('');
+                        setCategory(null);
+                        setStatusFilter('all');
+                      }}
+                    >
+                      Reset filters
+                    </button>
+                  }
+                />
+              ) : (
+                <ul className="tools-grid">
+                  {filtered.map((tool) => {
+                    const status = statusLabel(tool);
+                    return (
+                      <li key={tool.id} className="tool-card">
+                        <div className="tool-card-head">
+                          <span className="tool-icon" aria-hidden="true">
+                            <Wrench size={15} />
+                          </span>
+                          <div className="tool-heading">
+                            <h3>{tool.name}</h3>
+                            <span className="tool-category">{tool.category || 'uncategorised'}</span>
+                          </div>
+                          <span className={`tool-status tool-status--${status.tone}`}>
+                            {status.tone === 'active' ? (
+                              <Check size={11} aria-hidden="true" />
+                            ) : (
+                              <AlertTriangle size={11} aria-hidden="true" />
+                            )}
+                            {status.text}
+                          </span>
+                        </div>
+
+                        <p className="tool-description">{tool.description || 'No description.'}</p>
+
+                        <div className="tool-badges">
+                          {tool.is_self_generated && (
+                            <span className="tool-badge">
+                              <Sparkles size={10} aria-hidden="true" />
+                              self-generated
+                            </span>
+                          )}
+                          {tool.requires_approval && (
+                            <span className="tool-badge tool-badge--warn">
+                              <AlertTriangle size={10} aria-hidden="true" />
+                              approval required
+                            </span>
+                          )}
+                          {tool.tags.slice(0, 3).map((tag) => (
+                            <span key={tag} className="tool-badge">
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+
+                        <div className="tool-stats">
+                          <span>
+                            <strong>{formatNumber(tool.use_count)}</strong> runs
+                          </span>
+                          <span>
+                            success{' '}
+                            <strong>
+                              {tool.use_count > 0
+                                ? `${Math.round(tool.success_rate * 100)}%`
+                                : '—'}
+                            </strong>
+                          </span>
+                        </div>
+
+                        <div className="tool-actions">
+                          <button
+                            type="button"
+                            className="nx-btn"
+                            onClick={() => openRunner(tool)}
+                            disabled={tool.requires_approval}
+                            title={
+                              tool.requires_approval
+                                ? 'This tool needs approval before it can be run from the UI.'
+                                : undefined
+                            }
+                          >
+                            <Play size={13} aria-hidden="true" />
+                            Run
+                          </button>
+                          {tool.input_schema && (
+                            <details className="tool-schema">
+                              <summary>
+                                <Code2 size={13} aria-hidden="true" />
+                                Schema
+                                <ChevronDown size={12} aria-hidden="true" />
+                              </summary>
+                              <pre>{JSON.stringify(tool.input_schema, null, 2)}</pre>
+                            </details>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
           </div>
+        </>
+      )}
 
-          <div className="skill-footer">
-            <div className="skill-rating">⭐ {skill.rating}</div>
-            <button className={skill.installed ? 'btn-secondary' : 'btn-primary'}>
-              {skill.installed ? 'Manage' : 'Install Skill'}
+      <Modal
+        open={Boolean(running)}
+        title={running ? `Run ${running.name}` : 'Run tool'}
+        description={
+          running
+            ? 'Calls POST /v1/tools/execute with the JSON object below.'
+            : undefined
+        }
+        onClose={closeRunner}
+        size="md"
+        footer={
+          <>
+            <button type="button" className="nx-btn" onClick={closeRunner} disabled={executing}>
+              Close
             </button>
-          </div>
-        </article>
-      ))}
-    </div>
-  );
-};
+            <button
+              type="button"
+              className="nx-btn nx-btn--primary"
+              onClick={() => void handleExecute()}
+              disabled={executing}
+            >
+              {executing ? <Spinner label="Running" /> : <Play size={14} aria-hidden="true" />}
+              {executing ? 'Running…' : 'Execute'}
+            </button>
+          </>
+        }
+      >
+        <div className="nx-form">
+          {execError && <Notice tone="danger">{execError}</Notice>}
 
-// Marketplace View
-const MarketplaceView: React.FC = () => {
-  return (
-    <div className="marketplace">
-      <div className="marketplace-header">
-        <h2>Tool & Skill Marketplace</h2>
-        <p>Discover community-contributed tools and skills</p>
-      </div>
+          <label className="nx-field">
+            <span className="nx-field-label">Parameters (JSON object)</span>
+            <textarea
+              className="nx-input tool-params"
+              value={paramsText}
+              onChange={(event) => setParamsText(event.target.value)}
+              rows={6}
+              spellCheck={false}
+            />
+          </label>
 
-      <div className="marketplace-categories">
-        <div className="marketplace-category">
-          <div className="category-icon">🔍</div>
-          <h3>Discovery</h3>
-          <p>Search, analyze, and explore</p>
-        </div>
-        <div className="marketplace-category">
-          <div className="category-icon">💻</div>
-          <h3>Development</h3>
-          <p>Code, build, and deploy</p>
-        </div>
-        <div className="marketplace-category">
-          <div className="category-icon">🔒</div>
-          <h3>Security</h3>
-          <p>Scan, audit, and protect</p>
-        </div>
-        <div className="marketplace-category">
-          <div className="category-icon">📊</div>
-          <h3>Analytics</h3>
-          <p>Insights and reporting</p>
-        </div>
-        <div className="marketplace-category">
-          <div className="category-icon">☁️</div>
-          <h3>Cloud & DevOps</h3>
-          <p>Infrastructure and deployment</p>
-        </div>
-        <div className="marketplace-category">
-          <div className="category-icon">🤖</div>
-          <h3>AI & ML</h3>
-          <p>Models, prompts, and agents</p>
-        </div>
-      </div>
+          {running?.input_schema && (
+            <details className="tool-schema tool-schema--inline">
+              <summary>Expected schema</summary>
+              <pre>{JSON.stringify(running.input_schema, null, 2)}</pre>
+            </details>
+          )}
 
-      <div className="marketplace-cta">
-        <h3>Want to publish your own tool?</h3>
-        <p>Join our contributor program and share your capabilities with the community</p>
-        <button className="btn-primary">Become a Publisher</button>
-      </div>
+          {execResult && (
+            <div className="tool-result">
+              <span className="tool-result-label">Result</span>
+              <pre>{execResult}</pre>
+            </div>
+          )}
+        </div>
+      </Modal>
     </div>
   );
 };
