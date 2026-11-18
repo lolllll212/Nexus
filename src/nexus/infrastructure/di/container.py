@@ -386,7 +386,10 @@ class Container:
         self.process_supervisor: ProcessSupervisorPort = self._build_process_supervisor()
 
         # ---- Use cases (application) ----
-        self.session_manager = SessionManager(self.working_memory)
+        self.session_manager = SessionManager(
+            self.working_memory,
+            conversation_store=self.history_store,
+        )
         self.process_message = ProcessMessageUseCase(
             llm=self.llm,
             memory_repo=self.memory_repo,

@@ -26,6 +26,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from nexus.domain.ports.conversation_store import ConversationStore
+
 logger = logging.getLogger("nexus.chat_history")
 
 MAX_SESSIONS_PER_OWNER = 200
@@ -68,7 +70,7 @@ def _normalize_message(raw: dict[str, Any]) -> dict[str, Any]:
     return msg
 
 
-class ChatHistoryStore:
+class ChatHistoryStore(ConversationStore):
     """Thread-safe session store with optional JSON-file persistence."""
 
     def __init__(self, path: str | Path | None = None) -> None:
@@ -289,3 +291,45 @@ class ChatHistoryStore:
             if doomed:
                 self._flush_locked()
             return len(doomed)
+
+    # ------------------------------------------------------------------
+    # ConversationStore port - the cortex's durable transcript home
+    # ------------------------------------------------------------------
+
+    def append_turns(
+        self,
+        session_id: str,
+        user_id: str,
+        tenant_id: str,
+        turns: list[dict[str, Any]],
+        *,
+        model: str | None = None,
+        title: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Port implementation; ``turns`` are the same rows ``append_messages`` takes."""
+        return self.append_messages(
+            session_id,
+            user_id,
+            tenant_id,
+            messages=turns,
+            model=model,
+            title=title,
+        )
+
+    def load_turns(
+        self,
+        session_id: str,
+        user_id: str,
+        tenant_id: str,
+        *,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Port implementation; oldest-first, optionally the last ``limit`` rows."""
+        session = self.get_session(session_id, user_id, tenant_id)
+        if session is None:
+            return []
+        rows = list(session.get("messages") or [])
+        return rows[-limit:] if limit and limit > 0 else rows
+
+    def session_exists(self, session_id: str, user_id: str, tenant_id: str) -> bool:
+        return self.get_session(session_id, user_id, tenant_id) is not None

@@ -132,6 +132,15 @@ class FakeContainer:
 
         self.project_repository = InMemoryProjectRepository()
         self.prompt_store = InMemoryPromptStore()
+
+        # Durable transcript home used by SessionManager so a simulated
+        # "restart" in route tests still restores past messages.
+        from nexus.infrastructure.adapters.persistence.chat_history_store import (
+            ChatHistoryStore,
+        )
+
+        self.history_store = ChatHistoryStore(path=None)
+
         self.autonomy_policy = DefaultAutonomyPolicy(
             rate_limiter=self.rate_limiter, hourly_budget=0, allowlist=["tool_selfheal"]
         )
@@ -147,7 +156,9 @@ class FakeContainer:
             "default_effort": "auto",
         }
 
-        self.session_manager = SessionManager(self.working_memory)
+        self.session_manager = SessionManager(
+            self.working_memory, conversation_store=self.history_store
+        )
         self.process_message = ProcessMessageUseCase(
             llm=self.llm,
             memory_repo=self.memory_repo,
