@@ -660,3 +660,28 @@ def test_observation_truncation_cuts_on_a_line_boundary():
 def test_short_observation_is_not_truncated():
     case = _hint_case()
     assert case._truncate_observation("tiny") == "tiny"
+
+
+# --------------------------------------------------------------------------- #
+# Prompt contract
+# --------------------------------------------------------------------------- #
+
+
+def test_react_prompt_teaches_the_tolerant_edit_contract():
+    """The tools are only as good as what the prompt tells the model about them."""
+    from nexus.application.cortex.react_prompt import REACT_SYSTEM_PROMPT
+
+    assert 'mode="outline"' in REACT_SYSTEM_PROMPT
+    assert "tolerates indentation" in REACT_SYSTEM_PROMPT
+    assert 'mode="lines"' in REACT_SYSTEM_PROMPT
+    assert "close_matches" in REACT_SYSTEM_PROMPT
+    assert "occurrences" in REACT_SYSTEM_PROMPT
+    assert "dry_run" in REACT_SYSTEM_PROMPT
+
+
+def test_react_prompt_shows_a_call_example_for_every_file_tool():
+    from nexus.application.cortex.react_prompt import REACT_SYSTEM_PROMPT
+
+    for tool_id in ("read_file", "write_file", "edit_file", "batch_edit_files", "write_files"):
+        assert f"### {tool_id}" in REACT_SYSTEM_PROMPT, tool_id
+        assert f'{{"tool_id": "{tool_id}"' in REACT_SYSTEM_PROMPT, tool_id
