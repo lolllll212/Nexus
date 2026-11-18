@@ -7,6 +7,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import base64
+import codecs
 import contextlib
 import contextvars
 import difflib
@@ -41,6 +42,16 @@ import numpy.linalg as la
 
 from nexus.domain.entities.tool import Tool, ToolStatus
 from nexus.domain.value_objects.schema import JSONSchema
+from nexus.infrastructure.adapters.execution.patch_engine import (
+    STRATEGY_EXACT,
+    apply_text_edit,
+    atomic_write_text,
+    closest_regions,
+    detect_newline,
+    locate_snippet,
+    read_text_exact,
+    validate_syntax,
+)
 from nexus.infrastructure.adapters.security.ssrf import safe_http_fetch_detailed
 
 _AUTONOMY_POLICY: Any = None
@@ -1046,13 +1057,18 @@ TOOL_DEFS: list[dict[str, Any]] = [
     {
         "id": "read_file",
         "name": "read_file",
-        "description": "Read a bounded file or 1-based line range with size, line-count, and truncation metadata.",
+        "description": (
+            "Read a bounded file or 1-based line range with size, line-count, and truncation "
+            "metadata. Pass mode='outline' for a line-numbered map of classes and functions - "
+            "far cheaper than reading a large file - then read the ranges you need."
+        ),
         "input": {
             "path": {"type": "string"},
             "encoding": {"type": "string"},
             "start_line": {"type": "integer"},
             "end_line": {"type": "integer"},
             "max_chars": {"type": "integer"},
+            "mode": {"type": "string", "enum": ["full", "outline"]},
         },
         "required": ["path"],
         "output": {
@@ -1065,8 +1081,21 @@ TOOL_DEFS: list[dict[str, Any]] = [
     {
         "id": "write_file",
         "name": "write_file",
-        "description": "Write content to a file (creates parent dirs).",
-        "input": {"path": {"type": "string"}, "content": {"type": "string"}},
+        "description": (
+            "Write content to a file, creating parent directories. Writes are atomic and "
+            "syntax-checked for .py/.json/.toml. Pass dry_run=true to preview the diff without "
+            "touching disk, append=true to add to an existing file, or validate=false to skip "
+            "the parse gate."
+        ),
+        "input": {
+            "path": {"type": "string"},
+            "content": {"type": "string"},
+            "overwrite": {"type": "boolean"},
+            "create_parents": {"type": "boolean"},
+            "append": {"type": "boolean"},
+            "dry_run": {"type": "boolean"},
+            "validate": {"type": "boolean"},
+        },
         "required": ["path", "content"],
         "output": {"bytes_written": {"type": "integer"}},
     },
@@ -1089,15 +1118,33 @@ TOOL_DEFS: list[dict[str, Any]] = [
     {
         "id": "edit_file",
         "name": "edit_file",
-        "description": "Replace an exact text snippet in an existing workspace file (approval required).",
+        "description": (
+            "Replace a text snippet in an existing file (approval required). Matching is "
+            "tolerant: leading indentation, trailing whitespace, and CRLF-vs-LF differences are "
+            "repaired automatically and re-applied to the replacement, and the response reports "
+            "which strategy fired. If the snippet is not found the response includes "
+            "close_matches - the real file text with line numbers - so the snippet can be "
+            "corrected without a full re-read. For line mode pass old_text=\"\" together with "
+            "start_line/end_line to replace whole lines. Use dry_run=true to preview the diff."
+        ),
         "input": {
             "path": {"type": "string"},
             "old_text": {"type": "string"},
             "new_text": {"type": "string"},
             "replace_all": {"type": "boolean"},
+            "mode": {"type": "string", "enum": ["auto", "exact", "fuzzy", "lines"]},
+            "start_line": {"type": "integer"},
+            "end_line": {"type": "integer"},
+            "dry_run": {"type": "boolean"},
+            "validate": {"type": "boolean"},
         },
         "required": ["path", "old_text", "new_text"],
-        "output": {"replacements": {"type": "integer"}, "path": {"type": "string"}},
+        "output": {
+            "replacements": {"type": "integer"},
+            "path": {"type": "string"},
+            "strategy": {"type": "string"},
+            "line": {"type": "integer"},
+        },
     },
     {
         "id": "delete_file",
@@ -1411,12 +1458,16 @@ TOOL_DEFS: list[dict[str, Any]] = [
     {
         "id": "write_files",
         "name": "write_files",
-        "description": "Approval-gated all-or-nothing write of many {path, content} files; dry_run previews.",
+        "description": (
+            "Approval-gated all-or-nothing write of many {path, content} files; dry_run previews "
+            "diffs, validate (default on) refuses writes that would not parse."
+        ),
         "input": {
             "files": {"type": "array"},
             "overwrite": {"type": "boolean"},
             "create_parents": {"type": "boolean"},
             "dry_run": {"type": "boolean"},
+            "validate": {"type": "boolean"},
         },
         "required": ["files"],
         "output": {
@@ -1428,10 +1479,15 @@ TOOL_DEFS: list[dict[str, Any]] = [
     {
         "id": "batch_edit_files",
         "name": "batch_edit_files",
-        "description": "Approval-gated all-or-nothing exact edits {path, old_text, new_text}; dry_run previews diffs.",
+        "description": (
+            "Approval-gated all-or-nothing edits {path, old_text, new_text}; snippets match "
+            "tolerantly (indentation, trailing whitespace, CRLF) and failures return "
+            "close_matches with line numbers. dry_run previews diffs."
+        ),
         "input": {
             "edits": {"type": "array"},
             "dry_run": {"type": "boolean"},
+            "validate": {"type": "boolean"},
         },
         "required": ["edits"],
         "output": {
@@ -3211,6 +3267,80 @@ async def _run_shell(params: dict[str, Any]) -> dict[str, Any]:
         }
 
 
+#: Decoded-bytes cache for `read_file`. Agents read the same file repeatedly
+#: (read -> edit -> verify), and each repeat is a full disk read plus decode.
+#: Keyed by (mtime_ns, size) so a changed file is never served from stale state.
+_READ_CACHE: dict[str, tuple[int, int, bytes]] = {}
+_READ_CACHE_LIMIT = 24
+_READ_CACHE_MAX_BYTES = 512_000
+
+
+def _invalidate_read_cache(path: Path | str) -> None:
+    """Drop a cached read after the file is written, so verification re-reads it."""
+    _READ_CACHE.pop(str(path), None)
+
+
+def _read_bytes_cached(path: Path) -> tuple[bytes, str]:
+    """Read a file's bytes, reusing them while its stat signature is unchanged."""
+    try:
+        stat = path.stat()
+    except OSError as exc:
+        return b"", str(exc)
+    signature = (int(stat.st_mtime_ns), int(stat.st_size))
+    cached = _READ_CACHE.get(str(path))
+    if cached is not None and (cached[0], cached[1]) == signature:
+        return cached[2], ""
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        return b"", str(exc)
+    if len(raw) <= _READ_CACHE_MAX_BYTES:
+        if len(_READ_CACHE) >= _READ_CACHE_LIMIT:
+            _READ_CACHE.pop(next(iter(_READ_CACHE)))
+        _READ_CACHE[str(path)] = (signature[0], signature[1], raw)
+    return raw, ""
+
+
+def _python_outline_entries(text: str) -> list[str]:
+    """Return ``line: <indent>def name(args)`` entries for a Python module."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+
+    entries: list[str] = []
+
+    def walk(node: ast.AST, depth: int) -> None:
+        for child in getattr(node, "body", []):
+            if isinstance(child, ast.ClassDef):
+                bases = ", ".join(ast.unparse(base) for base in child.bases[:3])
+                label = f"class {child.name}({bases})" if bases else f"class {child.name}"
+            elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                prefix = "async def" if isinstance(child, ast.AsyncFunctionDef) else "def"
+                signature = _truncate_inline(ast.unparse(child.args), 90)
+                label = f"{prefix} {child.name}({signature})"
+            else:
+                continue
+            entries.append(f"{child.lineno:>5}: {'    ' * depth}{label}")
+            walk(child, depth + 1)
+
+    walk(tree, 0)
+    return entries
+
+
+def _truncate_inline(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _outline_for(path: Path, text: str) -> list[str]:
+    """Render a compact text outline from the structured file_outline result."""
+    if path.suffix.lower() in {".py", ".pyi", ".pyw"}:
+        entries = _python_outline_entries(text)
+        if entries:
+            return entries
+    return []
+
+
 async def _read_file(params: dict[str, Any]) -> dict[str, Any]:
     resolved, err = resolve_workspace_path(params.get("path"), must_exist=True)
     if not resolved:
@@ -3229,11 +3359,9 @@ async def _read_file(params: dict[str, Any]) -> dict[str, Any]:
     max_chars = _clamp_int(params.get("max_chars"), 20_000, 100, 100_000)
     max_bytes = min(2_000_000, max(65_536, max_chars * 8))
     size_bytes = _safe_file_size(resolved)
-    try:
-        with resolved.open("rb") as handle:
-            raw = handle.read(max_bytes + 1)
-    except OSError as exc:
-        return {"content": "", "error": str(exc)}
+    raw, read_error = _read_bytes_cached(resolved)
+    if read_error:
+        return {"content": "", "error": read_error}
 
     byte_truncated = len(raw) > max_bytes
     if byte_truncated:
@@ -3251,6 +3379,44 @@ async def _read_file(params: dict[str, Any]) -> dict[str, Any]:
         return {"content": "", "error": f"Could not decode file as {encoding}: {exc}"}
 
     lines = text.splitlines()
+    relative = _relative_workspace_path(resolved)
+
+    if str(params.get("mode") or "full").strip().lower() == "outline":
+        entries = _outline_for(resolved, text)
+        if not entries:
+            # Non-Python (or unparseable): reuse the structured file_outline so
+            # every language it understands is covered without a second parser.
+            structured = await _file_outline({"path": str(resolved), "max_symbols": 500})
+            if structured.get("error") and not structured.get("symbols"):
+                return {
+                    "content": "",
+                    "mode": "outline",
+                    "path": relative,
+                    "error": str(structured["error"]),
+                }
+            entries = [
+                f"{int(symbol.get('line') or 0):>5}: {symbol.get('kind', 'symbol')} "
+                f"{symbol.get('name', '?')}"
+                for symbol in structured.get("symbols", [])
+            ]
+        rendered = "\n".join(entries)
+        return {
+            "content": rendered[:max_chars],
+            "mode": "outline",
+            "path": relative,
+            "symbols": len(entries),
+            "size_bytes": size_bytes,
+            "total_lines": len(lines),
+            "total_lines_exact": not byte_truncated,
+            "truncated": len(rendered) > max_chars or byte_truncated,
+            "encoding": encoding,
+            "modified_at": _safe_mtime_iso(resolved),
+            "hint": (
+                "Outline only. Read a symbol with start_line/end_line, or pass mode='full' "
+                "for the whole file."
+            ),
+        }
+
     has_range = params.get("start_line") is not None or params.get("end_line") is not None
     start_line = _clamp_int(params.get("start_line"), 1, 1, 10_000_000)
     end_line = _clamp_int(params.get("end_line"), len(lines), 1, 10_000_000)
@@ -3259,7 +3425,7 @@ async def _read_file(params: dict[str, Any]) -> dict[str, Any]:
             return {
                 "content": "",
                 "error": f"start_line {start_line} is beyond the {len(lines)} scanned lines.",
-                "path": _relative_workspace_path(resolved),
+                "path": relative,
                 "size_bytes": size_bytes,
                 "total_lines": len(lines),
                 "total_lines_exact": not byte_truncated,
@@ -3275,7 +3441,7 @@ async def _read_file(params: dict[str, Any]) -> dict[str, Any]:
     truncated = byte_truncated or len(content) > max_chars
     return {
         "content": content[:max_chars],
-        "path": _relative_workspace_path(resolved),
+        "path": relative,
         "size_bytes": size_bytes,
         "total_lines": len(lines),
         "total_lines_exact": not byte_truncated,
@@ -3286,19 +3452,107 @@ async def _read_file(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _syntax_gate(path: Path, original: str | None, updated: str) -> list[dict[str, Any]]:
+    """Return parse errors an edit would *introduce*.
+
+    Pre-existing breakage is not this edit's fault, so a file that is already
+    invalid is never blocked - otherwise repairing a broken file would be
+    impossible.
+    """
+    issues = validate_syntax(path, updated)
+    if not issues:
+        return []
+    if original is not None and validate_syntax(path, original):
+        return []
+    return [issue.to_dict() for issue in issues]
+
+
 async def _write_file(params: dict[str, Any]) -> dict[str, Any]:
     resolved, err = resolve_workspace_path(params.get("path"), must_exist=False)
     if not resolved:
-        return {"error": err}
+        return {"error": err, "bytes_written": 0}
+
+    content = params.get("content")
+    if not isinstance(content, str):
+        return {"error": "content must be a string.", "bytes_written": 0}
 
     approval_error = await _require_file_tool_approval("write_file", resolved)
     if approval_error is not None:
-        return approval_error
+        return {**approval_error, "bytes_written": 0}
 
-    content = params.get("content", "")
-    resolved.parent.mkdir(parents=True, exist_ok=True)
-    resolved.write_bytes(content.encode("utf-8"))
-    return {"bytes_written": len(content.encode("utf-8")), "path": str(resolved)}
+    relative = _relative_workspace_path(resolved)
+    existing: str | None = None
+    had_bom = False
+    if resolved.is_file():
+        if not bool(params.get("overwrite", True)):
+            return {
+                "error": f"{relative} already exists and overwrite=false.",
+                "bytes_written": 0,
+                "exists": True,
+            }
+        try:
+            existing, had_bom = read_text_exact(resolved)
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            return {"error": f"Could not read existing file: {exc}", "bytes_written": 0}
+
+    if params.get("append") is True and existing is not None and existing:
+        # Keep the file's own line ending when appending a bare fragment.
+        separator = "" if existing.endswith(("\n", "\r")) else detect_newline(existing)
+        content = existing + separator + content
+
+    if not bool(params.get("create_parents", True)) and not resolved.parent.exists():
+        return {"error": f"Parent directory does not exist: {resolved.parent}", "bytes_written": 0}
+
+    issues = _syntax_gate(resolved, existing, content) if bool(params.get("validate", True)) else []
+    summary: dict[str, Any] = {
+        "path": relative,
+        "bytes": len(content.encode("utf-8")),
+        "existed": existing is not None,
+        "created": existing is None,
+    }
+    # A new file previews against an empty original: the model still needs to
+    # see exactly what it is about to create before it commits.
+    baseline = existing if existing is not None else ""
+    if baseline != content:
+        summary["diff"] = _unified_diff(relative, baseline, content, max_chars=4000)
+
+    if params.get("dry_run") is True:
+        return {
+            "dry_run": True,
+            "bytes_written": 0,
+            "path": relative,
+            "created": existing is None,
+            "diff": summary.get("diff", ""),
+            "preview": summary,
+            "syntax": issues,
+            "would_write": not issues,
+        }
+
+    if issues:
+        return {
+            "error": (
+                f"Refusing to write {relative}: the result would not parse. Fix the lines "
+                "listed in 'syntax' and retry, or pass validate=false to override."
+            ),
+            "bytes_written": 0,
+            "path": relative,
+            "syntax": issues,
+        }
+
+    try:
+        written = atomic_write_text(resolved, content, had_bom=had_bom)
+    except OSError as exc:
+        return {"error": f"Could not write file: {exc}", "bytes_written": 0}
+    _invalidate_read_cache(resolved)
+
+    result: dict[str, Any] = {
+        "bytes_written": written,
+        "path": str(resolved),
+        "created": existing is None,
+    }
+    if "diff" in summary:
+        result["diff"] = summary["diff"]
+    return result
 
 
 async def _list_directory(params: dict[str, Any]) -> dict[str, Any]:
@@ -3365,6 +3619,41 @@ async def _list_directory(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+#: Locating tolerance for `edit_file`. Anything below this is coincidence, not
+#: an edit the model meant to make.
+EDIT_MATCH_THRESHOLD = 0.80
+
+
+def _edit_failure(
+    original: str,
+    old_text: str,
+    reason: str,
+    *,
+    match: Any = None,
+) -> dict[str, Any]:
+    """Build the corrective payload a failed edit returns.
+
+    A model that only gets "old_text was not found" has to re-read the whole
+    file. Returning the real text around the closest region - with line numbers
+    - lets it fix the snippet on the next turn instead.
+    """
+    payload: dict[str, Any] = {
+        "error": reason,
+        "replacements": 0,
+        "close_matches": closest_regions(original, old_text),
+        "total_lines": len(original.splitlines()),
+        "guidance": (
+            "Copy the exact text from close_matches (line numbers are 1-based, "
+            "indentation included) and retry. To replace whole lines instead, pass "
+            "mode='lines' with start_line and end_line."
+        ),
+    }
+    if match is not None:
+        payload["strategy"] = match.strategy
+        payload["similarity"] = round(match.similarity, 4)
+    return payload
+
+
 async def _edit_file(params: dict[str, Any]) -> dict[str, Any]:
     resolved, err = resolve_workspace_path(params.get("path"), must_exist=True)
     if not resolved:
@@ -3372,49 +3661,138 @@ async def _edit_file(params: dict[str, Any]) -> dict[str, Any]:
     if not resolved.is_file():
         return {"error": f"Path is not a regular file: {params.get('path', '')}", "replacements": 0}
 
-    old_text = params.get("old_text", "")
+    mode = str(params.get("mode") or "auto").strip().lower()
+    if mode not in {"auto", "exact", "fuzzy", "lines"}:
+        return {
+            "error": f"Unknown mode {mode!r}; use auto, exact, fuzzy, or lines.",
+            "replacements": 0,
+        }
+
     new_text = params.get("new_text", "")
-    if not isinstance(old_text, str) or old_text == "":
-        return {"error": "old_text must be a non-empty exact snippet.", "replacements": 0}
     if not isinstance(new_text, str):
         return {"error": "new_text must be a string.", "replacements": 0}
 
     try:
-        content = resolved.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
+        original, had_bom = read_text_exact(resolved)
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
         return {"error": f"Could not read file as UTF-8 text: {exc}", "replacements": 0}
 
-    occurrences = content.count(old_text)
-    if occurrences == 0:
-        return {"error": "old_text was not found in the file.", "replacements": 0}
-    replace_all = bool(params.get("replace_all", False))
-    if occurrences > 1 and not replace_all:
+    old_text = params.get("old_text")
+    line_mode = mode == "lines" or (
+        mode == "auto" and params.get("start_line") is not None and not old_text
+    )
+
+    if line_mode:
+        lines = original.splitlines(keepends=True)
+        start_line = _clamp_int(params.get("start_line"), 1, 1, 10_000_000)
+        if start_line > len(lines):
+            return {
+                "error": f"start_line {start_line} is beyond the file's {len(lines)} lines.",
+                "replacements": 0,
+                "total_lines": len(lines),
+            }
+        end_line = _clamp_int(params.get("end_line"), start_line, start_line, 10_000_000)
+        end_line = min(end_line, len(lines))
+        replacement = new_text
+        if replacement and not replacement.endswith(("\n", "\r")):
+            replacement += detect_newline(original)
+        updated = (
+            "".join(lines[: start_line - 1]) + replacement + "".join(lines[end_line:])
+        )
+        strategy = "lines"
+        start_report, end_report, similarity = start_line, end_line, 1.0
+        indentation_repaired = False
+        replacements = 1
+    else:
+        if not isinstance(old_text, str) or old_text == "":
+            return {
+                "error": (
+                    "old_text must be a non-empty snippet, or pass start_line/end_line with "
+                    "mode='lines' to replace whole lines."
+                ),
+                "replacements": 0,
+            }
+        replace_all = bool(params.get("replace_all", False))
+        threshold = 1.0 if mode == "exact" else EDIT_MATCH_THRESHOLD
+        match = locate_snippet(original, old_text, threshold=threshold)
+        if not match.found:
+            return _edit_failure(
+                original,
+                old_text,
+                match.reason or "old_text was not found in the file.",
+                match=match,
+            )
+        if match.candidates > 1 and not replace_all:
+            return {
+                "error": (
+                    f"old_text occurs {match.candidates} times. Provide a more specific snippet "
+                    "or set replace_all=true."
+                ),
+                "replacements": 0,
+                "occurrences": match.candidates,
+                "close_matches": closest_regions(original, old_text, limit=2),
+            }
+        updated, match, replacements = apply_text_edit(
+            original,
+            old_text,
+            new_text,
+            replace_all=replace_all,
+            threshold=threshold,
+            match=match,
+        )
+        strategy = match.strategy
+        start_report, end_report = match.start_line, match.end_line
+        similarity = match.similarity
+        indentation_repaired = match.indentation_repaired
+
+    if updated == original:
         return {
             "error": (
-                f"old_text occurs {occurrences} times. Provide a more specific snippet "
-                "or set replace_all=true."
+                "The edit produced no change: new_text is identical to the text it replaces."
             ),
             "replacements": 0,
-            "occurrences": occurrences,
+            "strategy": strategy,
         }
+
+    issues = _syntax_gate(resolved, original, updated) if bool(params.get("validate", True)) else []
+    relative = _relative_workspace_path(resolved)
+    summary: dict[str, Any] = {
+        "replacements": replacements,
+        "path": relative,
+        "strategy": strategy,
+        "line": start_report,
+        "end_line": end_report,
+        "similarity": round(similarity, 4),
+        "indentation_repaired": indentation_repaired,
+        "diff": _unified_diff(relative, original, updated, max_chars=6000),
+    }
+
+    if issues:
+        return {
+            "error": (
+                f"Refusing to edit {relative}: the result would not parse. Fix the lines listed "
+                "in 'syntax' and retry, or pass validate=false to override."
+            ),
+            "replacements": 0,
+            "path": relative,
+            "strategy": strategy,
+            "syntax": issues,
+        }
+
+    if params.get("dry_run") is True:
+        return {**summary, "dry_run": True, "bytes_written": 0, "syntax": []}
 
     approval_error = await _require_file_tool_approval("edit_file", resolved)
     if approval_error is not None:
         return {**approval_error, "replacements": 0}
 
-    replacements = occurrences if replace_all else 1
-    updated = content.replace(old_text, new_text) if replace_all else content.replace(old_text, new_text, 1)
     try:
-        # Byte-exact write: ``content`` came from decoded bytes, so text-mode
-        # newline translation would append CRs on Windows.
-        resolved.write_bytes(updated.encode("utf-8"))
+        written = atomic_write_text(resolved, updated, had_bom=had_bom)
     except OSError as exc:
         return {"error": f"Could not write edited file: {exc}", "replacements": 0}
-    return {
-        "replacements": replacements,
-        "path": str(resolved),
-        "bytes_written": len(updated.encode("utf-8")),
-    }
+    _invalidate_read_cache(resolved)
+
+    return {**summary, "path": str(resolved), "bytes_written": written}
 
 
 async def _delete_file(params: dict[str, Any]) -> dict[str, Any]:
@@ -7196,7 +7574,11 @@ def _unified_diff(path: str, old: str, new: str, *, max_chars: int = 12000) -> s
     return diff[:max_chars] + ("\n…[diff truncated]" if len(diff) > max_chars else "")
 
 
-def _write_prepared_files(prepared: list[tuple[Path, str]]) -> None:
+def _write_prepared_files(
+    prepared: list[tuple[Path, str]],
+    *,
+    bom_by_path: dict[Path, bool] | None = None,
+) -> None:
     """Stage then replace prepared text files, rolling back on failure."""
 
     originals: dict[Path, bytes | None] = {}
@@ -7209,11 +7591,17 @@ def _write_prepared_files(prepared: list[tuple[Path, str]]) -> None:
             temp = destination.parent / f".nexus-write-{uuid.uuid4().hex}.tmp"
             # Write bytes, not text: callers read the file as bytes and decode,
             # so a text-mode write would translate every ``\n`` to ``\r\n`` on
-            # Windows and silently double the file's line endings.
-            temp.write_bytes(content.encode("utf-8"))
+            # Windows and silently double the file's line endings. An existing
+            # UTF-8 BOM is preserved for the same reason - a byte-faithful edit
+            # must not change the file's encoding signature.
+            data = content.encode("utf-8")
+            if bom_by_path and bom_by_path.get(destination) and not data.startswith(codecs.BOM_UTF8):
+                data = codecs.BOM_UTF8 + data
+            temp.write_bytes(data)
             staged.append((destination, temp))
         for destination, temp in staged:
             os.replace(temp, destination)
+            _invalidate_read_cache(destination)
             replaced.append(destination)
     except Exception:
         for destination in replaced:
@@ -7246,6 +7634,7 @@ async def _write_files(params: dict[str, Any]) -> dict[str, Any]:
     dry_run = bool(params.get("dry_run", False))
     overwrite = bool(params.get("overwrite", True))
     create_parents = bool(params.get("create_parents", True))
+    validate = bool(params.get("validate", True))
     prepared: list[tuple[Path, str]] = []
     summaries: list[dict[str, Any]] = []
     seen: set[Path] = set()
@@ -7298,6 +7687,18 @@ async def _write_files(params: dict[str, Any]) -> dict[str, Any]:
             if read_error:
                 return {"written": [], "files_written": 0, "error": f"{requested}: {read_error}"}
         rel = _relative_workspace_path(resolved)
+        issues = _syntax_gate(resolved, old_content if existed else None, content) if validate else []
+        if issues:
+            return {
+                "written": [],
+                "files_written": 0,
+                "error": (
+                    f"Refusing to write {rel}: the result would not parse. Fix the lines in "
+                    "'syntax' and retry, or pass validate=false to override."
+                ),
+                "path": rel,
+                "syntax": issues,
+            }
         summaries.append(
             {
                 "path": rel,
@@ -7342,9 +7743,12 @@ async def _batch_edit_files(params: dict[str, Any]) -> dict[str, Any]:
         return {"files": [], "replacements": 0, "error": "batch_edit_files accepts at most 100 edits."}
 
     dry_run = bool(params.get("dry_run", False))
+    validate = bool(params.get("validate", True))
     prepared_by_path: dict[Path, str] = {}
     original_by_path: dict[Path, str] = {}
+    bom_by_path: dict[Path, bool] = {}
     replacements_by_path: Counter[Path] = Counter()
+    strategy_by_path: dict[Path, str] = {}
 
     for index, item in enumerate(raw_edits):
         if not isinstance(item, dict):
@@ -7364,42 +7768,87 @@ async def _batch_edit_files(params: dict[str, Any]) -> dict[str, Any]:
         if not resolved.is_file():
             return {"files": [], "replacements": 0, "error": f"Path is not a regular file: {requested}"}
         if resolved not in prepared_by_path:
-            text, _, read_error = _read_text_limited(resolved, max_bytes=5_000_000)
-            if read_error:
-                return {"files": [], "replacements": 0, "error": f"{requested}: {read_error}"}
+            try:
+                text, had_bom = read_text_exact(resolved, max_bytes=5_000_000)
+            except (OSError, UnicodeDecodeError, ValueError) as exc:
+                return {"files": [], "replacements": 0, "error": f"{requested}: {exc}"}
             prepared_by_path[resolved] = text
             original_by_path[resolved] = text
+            bom_by_path[resolved] = had_bom
 
         content = prepared_by_path[resolved]
-        occurrences = content.count(old_text)
-        if occurrences == 0:
-            return {
-                "files": [],
-                "replacements": 0,
-                "error": f"edits[{index}] old_text was not found in {requested}. No files were changed.",
-            }
+        item_mode = str(item.get("mode") or "auto").strip().lower()
+        threshold = 1.0 if item_mode == "exact" else EDIT_MATCH_THRESHOLD
+        match = locate_snippet(content, old_text, threshold=threshold)
+        if not match.found:
+            payload = _edit_failure(
+                content,
+                old_text,
+                f"edits[{index}] {match.reason or 'old_text was not found'}. No files were changed.",
+                match=match,
+            )
+            payload["files"] = []
+            payload["edit_index"] = index
+            payload["path"] = requested
+            return payload
         replace_all = bool(item.get("replace_all", False))
-        if occurrences > 1 and not replace_all:
+        if match.candidates > 1 and not replace_all:
             return {
                 "files": [],
                 "replacements": 0,
                 "error": (
-                    f"edits[{index}] old_text occurs {occurrences} times in {requested}; "
+                    f"edits[{index}] old_text occurs {match.candidates} times in {requested}; "
                     "use a larger snippet or replace_all=true."
                 ),
-                "occurrences": occurrences,
+                "occurrences": match.candidates,
+                "edit_index": index,
+                "close_matches": closest_regions(content, old_text, limit=2),
             }
-        count = occurrences if replace_all else 1
-        prepared_by_path[resolved] = (
-            content.replace(old_text, new_text) if replace_all else content.replace(old_text, new_text, 1)
+        updated, match, count = apply_text_edit(
+            content,
+            old_text,
+            new_text,
+            replace_all=replace_all,
+            threshold=threshold,
+            match=match,
         )
+        if updated == content:
+            return {
+                "files": [],
+                "replacements": 0,
+                "error": (
+                    f"edits[{index}] produced no change in {requested}; "
+                    "new_text equals the matched text."
+                ),
+                "edit_index": index,
+            }
+        prepared_by_path[resolved] = updated
         replacements_by_path[resolved] += count
+        strategy_by_path[resolved] = match.strategy
 
     prepared = list(prepared_by_path.items())
+
+    if validate:
+        for path, new_content in prepared:
+            issues = _syntax_gate(path, original_by_path[path], new_content)
+            if issues:
+                relative = _relative_workspace_path(path)
+                return {
+                    "files": [],
+                    "replacements": 0,
+                    "error": (
+                        f"Refusing to edit {relative}: the result would not parse. Fix the lines "
+                        "in 'syntax' and retry, or pass validate=false to override."
+                    ),
+                    "path": relative,
+                    "syntax": issues,
+                }
+
     file_summaries = [
         {
             "path": _relative_workspace_path(path),
             "replacements": replacements_by_path[path],
+            "strategy": strategy_by_path.get(path, "none"),
             "diff": (
                 _unified_diff(_relative_workspace_path(path), original_by_path[path], new_content)
                 if dry_run
@@ -7420,7 +7869,7 @@ async def _batch_edit_files(params: dict[str, Any]) -> dict[str, Any]:
             return {**approval_error, "files": [], "replacements": 0}
 
     try:
-        _write_prepared_files(prepared)
+        _write_prepared_files(prepared, bom_by_path=bom_by_path)
     except OSError as exc:
         return {
             "files": [],
