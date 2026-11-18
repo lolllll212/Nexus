@@ -66,8 +66,10 @@ import {
 import {
   executeNexusTool,
   fetchNexusTools,
+  fetchRlMetrics,
   fetchToolApprovals,
   grantToolApprovals,
+  type RlMetrics,
 } from '../api';
 import {
   CHAT_EFFORT_OPTIONS,
@@ -597,14 +599,7 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
   const [attachments, setAttachments] = useState<MediaAttachment[]>([]);
   const [attachError, setAttachError] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
-  const [rlMetrics, setRlMetrics] = useState<{
-    improvement_score: number;
-    success_rate: number;
-    stage: string;
-    total_outcomes: number;
-    weighted_success_rate: number;
-    weighted_avg_reward: number;
-  } | null>(null);
+  const [rlMetrics, setRlMetrics] = useState<RlMetrics | null>(null);
   const [rlErrors, setRlErrors] = useState<Array<{
     state_key: string;
     action_id: string;
@@ -776,22 +771,36 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
     void loadApprovals();
   }, [loadApprovals, loadTools, onRefreshHistory]);
 
-  // Poll RL improvement metrics every 10 seconds
+  // Poll RL improvement metrics every 10 seconds. The request goes through the
+  // chat client so it carries the API key; the previous anonymous fetch 401'd
+  // every tick. Three consecutive failures means the endpoint is not deployed
+  // here, so the poll stops instead of retrying forever.
   useEffect(() => {
-    let timer: any;
+    let cancelled = false;
+    let failures = 0;
+    let timer: ReturnType<typeof setInterval> | undefined;
+
     const poll = async () => {
       try {
-        const res = await fetch('/v1/chat/rl/metrics?window_hours=48', {
-          headers: { 'Content-Type': 'application/json' },
-        });
-        if (res.ok) setRlMetrics(await res.json());
+        const metrics = await fetchRlMetrics(48);
+        if (cancelled) return;
+        failures = 0;
+        setRlMetrics(metrics);
       } catch {
-        // Metrics are advisory; a failed poll just keeps the last sample.
+        failures += 1;
+        if (failures >= 3 && timer) {
+          clearInterval(timer);
+          timer = undefined;
+        }
       }
     };
-    poll();
+
+    void poll();
     timer = setInterval(poll, 10000);
-    return () => clearInterval(timer);
+    return () => {
+      cancelled = true;
+      if (timer) clearInterval(timer);
+    };
   }, []);
 
   useEffect(() => {

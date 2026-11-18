@@ -50,6 +50,7 @@ export default defineConfig(({ mode }) => {
         input: {
           workplace: resolve(webRoot, 'index.html'),
           chat: resolve(webRoot, 'chat.html'),
+          chat2: resolve(webRoot, 'chat2/index.html'),
         },
         output: {
           manualChunks: (id) => {

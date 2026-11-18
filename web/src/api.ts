@@ -151,6 +151,27 @@ export async function fetchUpgradeSpaces(signal?: AbortSignal): Promise<UpgradeS
   return nexusJson<UpgradeSpacesResponse>('/api/system/upgrade-spaces', { signal });
 }
 
+/** Reinforcement-learning telemetry the chat status bar renders. */
+export interface RlMetrics {
+  window_hours: number;
+  total_outcomes: number;
+  success_rate: number;
+  avg_reward: number;
+  weighted_success_rate: number;
+  weighted_avg_reward: number;
+  improvement_score: number;
+  stage: string;
+  from_timestamp: string | null;
+  to_timestamp: string | null;
+}
+
+export async function fetchRlMetrics(
+  windowHours = 48,
+  signal?: AbortSignal,
+): Promise<RlMetrics> {
+  return nexusJson<RlMetrics>(`/v1/chat/rl/metrics?window_hours=${windowHours}`, { signal });
+}
+
 export interface ChatStreamEvent {
   type: string;
   content?: string;
