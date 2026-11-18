@@ -11,6 +11,7 @@ import type {
   SearchJump,
 } from './types';
 import { DEFAULT_CAPABILITIES, SEED_CHATS, SEED_THREADS } from './lib/data';
+import { applyMessagePatch, type MessagePatch } from './lib/messages';
 import { CURATED_MODELS, useModelCatalog } from './lib/models';
 import { buildReply, type Effort } from './lib/replies';
 import { Sidebar } from './components/Sidebar';
@@ -41,11 +42,8 @@ import {
   useProvider,
   type ChatTurn,
   type NexusSession,
-  type NexusTool,
-  executeTool,
   fetchSessions,
   fetchSessionMessages,
-  fetchTools,
 } from './lib/provider';
 
 interface Preferences {
@@ -162,9 +160,7 @@ export default function App() {
   );
   const [effort, setEffort] = useState<Effort>(() => boot.current?.effort ?? "auto");
 
-  const [tools, setTools] = useState<NexusTool[]>([]);
   const [sessions, setSessions] = useState<NexusSession[]>([]);
-  const [toolResults, setToolResults] = useState<Record<string, unknown>>({});
 
   const [input, setInput] = useState("");
   const [mode, setMode] = useState<ComposerMode>("auto");
@@ -244,12 +240,8 @@ export default function App() {
     let cancelled = false;
     void (async () => {
       try {
-        const [toolList, sessionList] = await Promise.all([
-          fetchTools().catch(() => [] as NexusTool[]),
-          fetchSessions().catch(() => [] as NexusSession[]),
-        ]);
+        const sessionList = await fetchSessions().catch(() => [] as NexusSession[]);
         if (!cancelled) {
-          setTools(toolList);
           setSessions(sessionList);
           // Merge durable backend sessions into the chat list so past
           // conversations can be reopened and continued.
@@ -466,11 +458,11 @@ export default function App() {
     );
     if (window.innerWidth < 768) setSidebarOpen(false);
 
-    const patchAssistant = (patch: Partial<Message>) =>
+    const patchAssistant = (patch: MessagePatch) =>
       setThreads((previous) => ({
         ...previous,
         [targetId]: (previous[targetId] ?? []).map((message) =>
-          message.id === assistantId ? { ...message, ...patch } : message,
+          message.id === assistantId ? applyMessagePatch(message, patch) : message,
         ),
       }));
 
@@ -639,10 +631,6 @@ export default function App() {
                     : tool,
                 ),
               }));
-              setToolResults((previous) => ({
-                ...previous,
-                [targetId]: obs.output,
-              }));
             }
           },
         });
@@ -718,10 +706,12 @@ export default function App() {
         const session = await fetchSessionMessages(id);
         const messages: Message[] = (session.messages ?? []).map((m) => ({
           id: m.id ?? `msg-${Date.now()}`,
-          role: m.role === "assistant" ? ("nexus" as const) : ("user" as const),
+          role: m.role === "assistant" ? ("assistant" as const) : ("user" as const),
           content: m.content ?? "",
-          createdAt: new Date(m.timestamp ?? session.updated_at ?? Date.now()),
-          metadata: m.model ? { model: m.model } : {},
+          createdAt: new Date(m.timestamp ?? session.updated_at ?? Date.now()).toISOString(),
+          // A replayed turn is finished by definition - nothing is streaming.
+          status: "complete" as const,
+          ...(m.model ? { model: m.model } : {}),
         }));
         setThreads((previous) => ({ ...previous, [id]: messages }));
       } catch {

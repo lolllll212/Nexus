@@ -27,5 +27,7 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "vite.config.ts"]
+  /* Source only: chat2 is built by web/vite.config.ts, so it has no config of
+     its own to typecheck. Run it with `npm run typecheck:chat2`. */
+  "include": ["src"]
 }

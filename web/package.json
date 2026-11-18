@@ -13,6 +13,7 @@
     "lint": "tsc --noEmit && eslint src",
     "lint:eslint": "eslint src",
     "typecheck": "tsc --noEmit",
+    "typecheck:chat2": "tsc --noEmit -p chat2",
     "preview": "vite preview --host 0.0.0.0 --port 4173",
     "test": "vitest",
     "test:ui": "vitest --ui",

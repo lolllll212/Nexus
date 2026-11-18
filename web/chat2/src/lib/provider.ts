@@ -338,6 +338,15 @@ export async function executeTool(
   return (await response.json()) as { tool_id: string; result: unknown };
 }
 
+/** One turn inside a replayed transcript from /api/history/sessions/{id}. */
+export interface SessionTranscriptMessage {
+  id?: string;
+  role?: string;
+  content?: string;
+  timestamp?: string;
+  model?: string;
+}
+
 /** List the caller's durable chat sessions from /api/history/sessions. */
 export interface NexusSession {
   id: string;
@@ -347,6 +356,8 @@ export interface NexusSession {
   updated_at?: string;
   message_count?: number;
   preview?: string;
+  /** Present on /api/history/sessions/{id} - the replayed transcript tail. */
+  messages?: SessionTranscriptMessage[];
 }
 
 export async function fetchSessions(signal?: AbortSignal): Promise<NexusSession[]> {
@@ -495,7 +506,9 @@ export async function streamChatCompletion(
         if (event.error?.message) throw new Error(event.error.message);
 
         // Feed the caller every event so the UI can render reasoning steps.
-        handlers.onEvent?.(event);
+        // The backend always tags a frame; narrow before forwarding so the
+        // handler's `type: string` contract holds.
+        if (event.type) handlers.onEvent?.({ ...event, type: event.type });
 
         switch (event.type) {
           case "answer":
