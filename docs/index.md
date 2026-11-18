@@ -76,6 +76,8 @@ nexus train <add|search|...> # coding-training data CLI
   confinement, and container hardening
 - [Deployment](deploy.md) - Railway (backend) and Vercel (frontend) runbook,
   env vars, and rollback
+- [Self-Hosted Search (SearXNG)](SEARXNG_SETUP.md) - run the private
+  metasearch backend that `web_search` prefers, and wire `SEARXNG_URL`
 - [Architecture Map](architecture-map.md) - every port and the adapter the DI
   container binds to it, plus every ops env var
 - [Agent Onboarding](agent-onboarding.md) - read this before your first change

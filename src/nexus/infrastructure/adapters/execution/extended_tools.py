@@ -2537,15 +2537,16 @@ _PUBLIC_SEARXNG_INSTANCES = [
 async def _fetch_searxng(query: str, max_results: int) -> dict[str, Any]:
     """Fetch results from a SearXNG instance for advanced OSINT.
 
-    Returns ``{response, error, endpoint}``. ``response`` is the raw
+    Returns ``{response, error, endpoint, source}``. ``response`` is the raw
     ``safe_http_fetch_detailed`` result when successful; ``error`` is a
-    categorized error dict when it failed.
-    
+    categorized error dict when it failed; ``source`` is always ``"searxng"``
+    so callers know to parse the body as JSON rather than HTML.
+
     Tries configured instance first, then falls back to public instances.
     """
     searxng_url = os.getenv("SEARXNG_URL") or os.getenv("NEXUS_SEARXNG_URL")
     searxng_api_key = os.getenv("SEARXNG_API_KEY") or os.getenv("NEXUS_SEARXNG_API_KEY")
-    
+
     # Build list of instances to try
     instances_to_try = []
     if searxng_url:
@@ -2554,7 +2555,7 @@ async def _fetch_searxng(query: str, max_results: int) -> dict[str, Any]:
         # Try public instances as fallback
         for instance in _PUBLIC_SEARXNG_INSTANCES:
             instances_to_try.append((instance, None, "public"))
-    
+
     if not instances_to_try:
         return {
             "response": None,
@@ -2565,8 +2566,9 @@ async def _fetch_searxng(query: str, max_results: int) -> dict[str, Any]:
                 "message": "SearXNG instance not configured and no public instances available.",
             },
             "endpoint": None,
+            "source": "searxng",
         }
-    
+
     last_error = None
     for base_url, api_key, instance_type in instances_to_try:
         url = f"{base_url.rstrip('/')}/search?q={quote_plus(query)}&format=json&language=en&categories=general"
@@ -2574,12 +2576,17 @@ async def _fetch_searxng(query: str, max_results: int) -> dict[str, Any]:
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
 
+        # A configured instance is explicitly trusted by the operator, so it may
+        # be local (127.0.0.1 / LAN). Public fallbacks keep SSRF checks active.
+        allow_local = instance_type == "configured"
+
         try:
             response = await asyncio.to_thread(
                 safe_http_fetch_detailed,
                 url,
                 headers=headers,
                 timeout=10.0,
+                allow_local=allow_local,
                 max_bytes=1_000_000,
             )
         except Exception as exc:
@@ -2594,14 +2601,20 @@ async def _fetch_searxng(query: str, max_results: int) -> dict[str, Any]:
         status = int(response["status"])
         body = str(response.get("body") or "")
         if status < 400:
-            return {"response": response, "error": None, "endpoint": url}
-        
+            return {
+                "response": response,
+                "error": None,
+                "endpoint": url,
+                "source": "searxng",
+            }
+
         last_error = _categorize_searxng_error(status, body)
         last_error["endpoint"] = url
         # Continue to next instance on recoverable errors
-    
+
     return {
         "response": None,
+        "source": "searxng",
         "error": last_error or {
             "category": "all_instances_failed",
             "recoverable": False,
@@ -2609,43 +2622,6 @@ async def _fetch_searxng(query: str, max_results: int) -> dict[str, Any]:
             "message": "All SearXNG instances (configured + public) serve CAPTCHA/bot challenges. This is expected when using IP pinning with search engines that have anti-bot protection.",
         },
         "endpoint": instances_to_try[-1][0] if instances_to_try else None,
-    }
-
-    base = searxng_url.rstrip("/")
-    url = f"{base}/search?q={quote_plus(query)}&format=json&language=en&categories=general"
-    headers: dict[str, str] = {"Accept": "application/json"}
-    if searxng_api_key:
-        headers["Authorization"] = f"Bearer {searxng_api_key}"
-
-    try:
-        response = await asyncio.to_thread(
-            safe_http_fetch_detailed,
-            url,
-            headers=headers,
-            timeout=10.0,
-            max_bytes=1_000_000,
-        )
-    except Exception as exc:
-        return {
-            "response": None,
-            "error": {
-                "category": "network",
-                "recoverable": True,
-                "suggested_fix": "check searxng instance connectivity",
-                "message": f"SearXNG request failed: {exc}",
-            },
-            "endpoint": url,
-        }
-
-    status = int(response["status"])
-    body = str(response.get("body") or "")
-    if status < 400:
-        return {"response": response, "error": None, "endpoint": url}
-
-    return {
-        "response": None,
-        "error": _categorize_searxng_error(status, body),
-        "endpoint": url,
     }
 
 
@@ -2690,7 +2666,53 @@ def _is_challenge_page(body: str) -> bool:
     return any(indicator in lower for indicator in challenge_indicators)
 
 
-async def _fetch_duckduckgo(query: str, max_results: int) -> dict[str, Any]:
+def _searxng_body_state(body: str) -> tuple[bool, bool]:
+    """Classify a SearXNG response body as ``(is_json, has_results)``.
+
+    The challenge heuristic cannot be used on SearXNG bodies: a perfectly
+    good json response lists the engines that failed inside
+    ``unresponsive_engines``, and those messages contain the word "CAPTCHA".
+    Matching on it would throw away working results. So a body that parses as
+    json is judged by its ``results`` array, and only a non-json body is
+    checked for challenge markers.
+    """
+    try:
+        data = json.loads(body)
+    except (json.JSONDecodeError, ValueError):
+        return False, False
+    if not isinstance(data, dict):
+        return True, False
+    results = data.get("results")
+    return True, bool(isinstance(results, list) and results)
+
+
+def _ddg_api_has_results(body: str) -> bool:
+    """Does the DuckDuckGo instant-answer API contain anything worth returning?
+
+    The API answers HTTP 200 for every query, even ones it knows nothing about
+    ("fastapi tutorial" -> empty ``Results``). Treating that as a success
+    short-circuits the whole fallback chain, so the emptiness has to be
+    detected here or the private SearXNG instance never gets a turn.
+    """
+    try:
+        data = json.loads(body)
+    except (json.JSONDecodeError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+
+    for key in ("Results", "RelatedTopics", "AbstractText", "Answer", "Definition"):
+        value = data.get(key)
+        if isinstance(value, list) and value:
+            return True
+        if isinstance(value, str) and value.strip():
+            return True
+    return False
+
+
+async def _fetch_duckduckgo(
+    query: str, max_results: int, try_searxng: bool = True
+) -> dict[str, Any]:
     """Fetch DuckDuckGo results with fallback chain: HTML -> Lite -> API -> SearXNG (if configured)."""
     # Try HTML endpoint first
     endpoints = [
@@ -2698,9 +2720,9 @@ async def _fetch_duckduckgo(query: str, max_results: int) -> dict[str, Any]:
         ("lite", f"https://lite.duckduckgo.com/lite/?q={quote_plus(query)}"),
         ("api", f"https://api.duckduckgo.com/?q={quote_plus(query)}&format=json&no_html=1&no_redirect=1"),
     ]
-    
+
     last_error: dict[str, Any] | None = None
-    
+
     for endpoint_name, url in endpoints:
         try:
             response = await asyncio.to_thread(
@@ -2724,15 +2746,30 @@ async def _fetch_duckduckgo(query: str, max_results: int) -> dict[str, Any]:
 
         status = int(response["status"])
         body = str(response.get("body") or "")
-        
+
         # Check for challenge pages even on "success" status codes
         if status < 400:
             if _is_challenge_page(body):
                 last_error = _categorize_duckduckgo_error(status, body)
                 last_error["endpoint"] = url
                 # Don't return - continue to next endpoint
+            elif endpoint_name == "api" and not _ddg_api_has_results(body):
+                # The instant-answer API answered 200 with nothing in it. That is
+                # not a usable answer, so keep walking the chain.
+                last_error = {
+                    "category": "empty_results",
+                    "recoverable": True,
+                    "suggested_fix": "try another search provider",
+                    "message": "DuckDuckGo instant-answer API returned no results for this query.",
+                    "endpoint": url,
+                }
             else:
-                return {"response": response, "error": None, "endpoint": url, "source": "duckduckgo"}
+                return {
+                    "response": response,
+                    "error": None,
+                    "endpoint": url,
+                    "source": f"duckduckgo_{endpoint_name}",
+                }
 
         last_error = _categorize_duckduckgo_error(status, body)
         last_error["endpoint"] = url
@@ -2740,22 +2777,36 @@ async def _fetch_duckduckgo(query: str, max_results: int) -> dict[str, Any]:
             return {"response": None, "error": last_error, "endpoint": url}
 
     # Try SearXNG as fallback if configured
-    searxng_result = await _fetch_searxng(query, max_results)
-    if searxng_result.get("response"):
-        # Check if SearXNG response is also a challenge page
-        if _is_challenge_page(searxng_result["response"].get("body", "")):
-            last_error = {
-                "category": "bot_detection",
-                "recoverable": True,
-                "suggested_fix": "SearXNG instance also serves CAPTCHA. Configure a private SEARXNG_URL or use a paid search API.",
-                "message": "SearXNG fallback returned a CAPTCHA/bot challenge page.",
-                "endpoint": searxng_result.get("endpoint"),
-            }
-        else:
-            return searxng_result
-    if searxng_result.get("error") and searxng_result["error"].get("category") != "not_configured":
-        # SearXNG is configured but failed with a non-config error
-        return {"response": None, "error": searxng_result["error"], "endpoint": searxng_result.get("endpoint")}
+    if try_searxng:
+        searxng_result = await _fetch_searxng(query, max_results)
+        if searxng_result.get("response"):
+            body = str(searxng_result["response"].get("body") or "")
+            is_json, has_results = _searxng_body_state(body)
+            if is_json:
+                # A json body is a real answer from the instance - trust it even
+                # when it lists a failed engine inside unresponsive_engines.
+                if has_results:
+                    return searxng_result
+                last_error = {
+                    "category": "empty_results",
+                    "recoverable": True,
+                    "suggested_fix": "check the SearXNG instance is returning the json format",
+                    "message": "The SearXNG instance returned no usable results.",
+                    "endpoint": searxng_result.get("endpoint"),
+                }
+            elif _is_challenge_page(body):
+                last_error = {
+                    "category": "bot_detection",
+                    "recoverable": True,
+                    "suggested_fix": "SearXNG instance also serves CAPTCHA. Configure a private SEARXNG_URL or use a paid search API.",
+                    "message": "SearXNG fallback returned a CAPTCHA/bot challenge page.",
+                    "endpoint": searxng_result.get("endpoint"),
+                }
+            else:
+                return searxng_result
+        if searxng_result.get("error") and searxng_result["error"].get("category") != "not_configured":
+            # SearXNG is configured but failed with a non-config error
+            return {"response": None, "error": searxng_result["error"], "endpoint": searxng_result.get("endpoint")}
 
     # All endpoints failed - return the last error with context
     return {
@@ -2771,20 +2822,91 @@ async def _fetch_duckduckgo(query: str, max_results: int) -> dict[str, Any]:
     }
 
 
+async def _fetch_search(query: str, max_results: int) -> dict[str, Any]:
+    """Run the search provider chain and return the first usable answer.
+
+    A private SearXNG instance (``SEARXNG_URL``) is operator-controlled and
+    answers with real results, so when one is configured it goes first. The
+    DuckDuckGo chain stays as the fallback. With no private instance
+    configured, the public SearXNG instances remain the last resort.
+    """
+    configured = bool(os.getenv("SEARXNG_URL") or os.getenv("NEXUS_SEARXNG_URL"))
+    searxng_error: dict[str, Any] | None = None
+
+    if configured:
+        result = await _fetch_searxng(query, max_results)
+        if result.get("response"):
+            body = str(result["response"].get("body") or "")
+            is_json, has_results = _searxng_body_state(body)
+            if is_json:
+                # A json body is a real answer from the instance - trust it even
+                # when it lists a failed engine inside unresponsive_engines.
+                if has_results:
+                    return result
+                searxng_error = {
+                    "category": "empty_results",
+                    "recoverable": True,
+                    "suggested_fix": "check the SearXNG instance is returning the json format",
+                    "message": "The configured SearXNG instance returned no usable results.",
+                    "endpoint": result.get("endpoint"),
+                }
+            elif _is_challenge_page(body):
+                searxng_error = {
+                    "category": "bot_detection",
+                    "recoverable": True,
+                    "suggested_fix": "check the SearXNG instance for bot protection",
+                    "message": "The configured SearXNG instance returned a CAPTCHA/bot challenge page.",
+                    "endpoint": result.get("endpoint"),
+                }
+            else:
+                searxng_error = {
+                    "category": "invalid_response",
+                    "recoverable": True,
+                    "suggested_fix": "check the SearXNG instance is returning the json format",
+                    "message": "The configured SearXNG instance returned a non-json response.",
+                    "endpoint": result.get("endpoint"),
+                }
+        else:
+            searxng_error = result.get("error")
+
+    # DuckDuckGo chain. When a private instance is configured its failure was
+    # already reported, so do not retry it (or the public instances) here.
+    ddg_result = await _fetch_duckduckgo(query, max_results, try_searxng=not configured)
+    if ddg_result.get("response"):
+        return ddg_result
+
+    ddg_error = ddg_result.get("error") or {}
+    if searxng_error:
+        return {
+            "response": None,
+            "error": searxng_error,
+            "endpoint": searxng_error.get("endpoint"),
+            "source": "searxng",
+            "ddg_error": ddg_error,
+        }
+    return {
+        "response": None,
+        "error": ddg_error,
+        "endpoint": ddg_result.get("endpoint"),
+        "source": ddg_result.get("source", "all"),
+        "ddg_error": ddg_error,
+    }
+
+
 async def _web_search(params: dict[str, Any]) -> dict[str, Any]:
     query = str(params.get("query") or "").strip()
     if not query:
         return {"query": "", "results": [], "source": "none", "error": "query is required"}
 
     max_results = _clamp_int(params.get("max_results"), 5, 1, 10)
-    fetched = await _fetch_duckduckgo(query, max_results)
+    fetched = await _fetch_search(query, max_results)
 
     # DuckDuckGo or SearXNG succeeded - parse and return results
     if fetched.get("response") and not fetched.get("error"):
         response = fetched["response"]
         endpoint = fetched.get("endpoint", "https://html.duckduckgo.com/html/")
         source_label = fetched.get("source", "duckduckgo_html")
-        
+
         if source_label.startswith("duckduckgo"):
             # Choose parser based on endpoint URL
             if "lite.duckduckgo.com" in endpoint:
@@ -2808,21 +2930,8 @@ async def _web_search(params: dict[str, Any]) -> dict[str, Any]:
                 except Exception:
                     parsed_results = []
         else:
-            # SearXNG results
-            import json as _json
-            parsed_results = []
-            try:
-                data = _json.loads(response["body"])
-                for item in data.get("results", [])[:_clamp_int(10, 1, 10)]:
-                    title = _clean_extracted_text(str(item.get("title", "")))
-                    result_url = str(item.get("url", "")).strip()
-                    snippet = _clean_extracted_text(str(item.get("content", "")))
-                    if title or snippet:
-                        parsed_results.append({
-                            "title": title, "url": result_url, "snippet": snippet
-                        })
-            except Exception:
-                pass
+            # SearXNG results (json format)
+            parsed_results, _ = _parse_searxng_results(str(response["body"]), max_results)
 
         results: list[dict[str, str]] = []
         seen: set[str] = set()
@@ -2847,18 +2956,17 @@ async def _web_search(params: dict[str, Any]) -> dict[str, Any]:
         }
 
     # All search providers failed - return comprehensive error info
-    ddg_error = fetched.get("error") or {}
-    searxng = await _fetch_searxng(query, max_results)
-    searxng_error = searxng.get("error") or {}
+    primary_error = fetched.get("error") or {}
+    ddg_error = fetched.get("ddg_error") or primary_error
 
     # All failed - return comprehensive error info
     return {
         "query": query,
         "results": [],
         "source": "none",
-        "error": ddg_error.get("message") or searxng_error.get("message", "All search endpoints failed."),
+        "error": primary_error.get("message") or ddg_error.get("message", "All search endpoints failed."),
         "ddg_error": ddg_error,
-        "searxng_error": searxng_error,
+        "searxng_error": primary_error if primary_error is not ddg_error else {},
     }
 
 

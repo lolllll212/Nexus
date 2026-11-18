@@ -1,0 +1,35 @@
+services:
+  searxng:
+    image: searxng/searxng:latest
+    container_name: nexus-searxng
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./config:/etc/searxng
+    environment:
+      - SEARXNG_BASE_URL=http://localhost:8080
+      - SEARXNG_CONTACT_URL=mailto:admin@nexus.local
+    restart: unless-stopped
+    healthcheck:
+      # The searxng image ships python but no curl/wget, so the health probe
+      # has to be a python one-liner or the container is marked unhealthy.
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8080/', timeout=5).read()"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  # Optional: Redis for rate limiting (uncomment to enable)
+  # redis:
+  #   image: redis:7-alpine
+  #   container_name: nexus-searxng-redis
+  #   volumes:
+  #     - redis_data:/data
+  #   restart: unless-stopped
+
+# volumes:
+#   redis_data:

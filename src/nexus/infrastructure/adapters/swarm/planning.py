@@ -72,6 +72,10 @@ PLAN_EDITABLE_ROOTS = (
     # (e.g. .opencode/skills/reverse-engineer-anything). No secrets; these are
     # committed so every checkout gets the same agent surface.
     ".opencode",
+    # Self-hosted SearXNG deployment (compose file, settings, operator scripts).
+    # It is a first-class deployment surface for the web_search fallback, so it
+    # needs the same explicit plan coverage as the other roots.
+    "searxng",
 )
 
 _STATUSES = ("draft", "in_progress", "done", "abandoned")

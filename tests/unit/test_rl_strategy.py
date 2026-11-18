@@ -5,13 +5,19 @@ Tests for RL strategy selector, improvement metrics, and DuckDuckGo error handli
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import UTC, datetime, timedelta
 
 from nexus.application.tools.rl_strategy import RLStrategySelector
 from nexus.domain.ports.cognition import ActionPolicyStore
+from nexus.infrastructure.adapters.execution import extended_tools
 from nexus.infrastructure.adapters.execution.extended_tools import (
     _categorize_duckduckgo_error,
     _categorize_searxng_error,
+    _ddg_api_has_results,
+    _fetch_search,
+    _parse_searxng_results,
+    _web_search,
 )
 
 
@@ -255,3 +261,150 @@ def test_categorize_searxng_not_configured() -> None:
             os.environ["SEARXNG_URL"] = orig
         if orig2 is not None:
             os.environ["NEXUS_SEARXNG_URL"] = orig2
+
+
+# ── SearXNG fallback chain ────────────────────────────────────────────────
+
+_SEARXNG_JSON = """{
+  "query": "fastapi tutorial",
+  "number_of_results": 2,
+  "results": [
+    {"title": "FastAPI Tutorial", "url": "https://fastapi.tiangolo.com/tutorial/",
+     "content": "Official tutorial."},
+    {"title": "Other Tutorial", "url": "https://example.org/fastapi",
+     "content": "Community tutorial."}
+  ]
+}"""
+
+
+def test_ddg_api_empty_answer_is_not_a_result() -> None:
+    """The instant-answer API answers 200 for unknown queries - that is empty."""
+    empty = '{"Abstract":"","AbstractText":"","Results":[],"RelatedTopics":[]}'
+    assert _ddg_api_has_results(empty) is False
+
+    with_results = '{"Results":[{"FirstURL":"https://example.com"}]}'
+    assert _ddg_api_has_results(with_results) is True
+
+    assert _ddg_api_has_results("not json") is False
+
+
+def test_parse_searxng_results_reads_the_json_format() -> None:
+    results, _ = _parse_searxng_results(_SEARXNG_JSON, 5)
+    assert [item["title"] for item in results] == ["FastAPI Tutorial", "Other Tutorial"]
+    assert results[0]["url"] == "https://fastapi.tiangolo.com/tutorial/"
+    assert results[0]["snippet"] == "Official tutorial."
+
+
+def test_parse_searxng_results_caps_at_max_results() -> None:
+    results, _ = _parse_searxng_results(_SEARXNG_JSON, 1)
+    assert len(results) == 1
+
+
+def test_configured_searxng_is_preferred_over_duckduckgo(monkeypatch) -> None:
+    """A private instance is the operator's choice, so it answers first."""
+    monkeypatch.setenv("SEARXNG_URL", "http://localhost:8080")
+    monkeypatch.delenv("NEXUS_SEARXNG_URL", raising=False)
+
+    seen: list[str] = []
+
+    def fake_fetch(url: str, **_kwargs: object) -> dict[str, object]:
+        seen.append(url)
+        return {
+            "status": 200,
+            "body": _SEARXNG_JSON,
+            "headers": {"Content-Type": "application/json"},
+            "final_url": url,
+            "truncated": False,
+            "bytes_read": len(_SEARXNG_JSON),
+        }
+
+    monkeypatch.setattr(extended_tools, "safe_http_fetch_detailed", fake_fetch)
+    result = asyncio.run(_web_search({"query": "fastapi tutorial", "max_results": 5}))
+
+    assert result["source"] == "searxng"
+    assert len(result["results"]) == 2
+    assert result["results"][0]["title"] == "FastAPI Tutorial"
+    # The private instance was used and no DuckDuckGo endpoint was touched.
+    assert seen == [
+        "http://localhost:8080/search?q=fastapi+tutorial&format=json&language=en&categories=general"
+    ]
+
+
+def test_configured_local_searxng_is_allowed_past_the_ssrf_guard(monkeypatch) -> None:
+    """A configured instance may be local; public fallbacks may not."""
+    monkeypatch.setenv("SEARXNG_URL", "http://127.0.0.1:8080")
+    monkeypatch.delenv("NEXUS_SEARXNG_URL", raising=False)
+
+    calls: list[dict[str, object]] = []
+
+    def fake_fetch(url: str, **kwargs: object) -> dict[str, object]:
+        calls.append({"url": url, **kwargs})
+        return {
+            "status": 200,
+            "body": _SEARXNG_JSON,
+            "headers": {"Content-Type": "application/json"},
+            "final_url": url,
+            "truncated": False,
+            "bytes_read": len(_SEARXNG_JSON),
+        }
+
+    monkeypatch.setattr(extended_tools, "safe_http_fetch_detailed", fake_fetch)
+    asyncio.run(_fetch_search("fastapi tutorial", 5))
+
+    assert len(calls) == 1
+    assert calls[0]["allow_local"] is True
+
+
+def test_duckduckgo_is_used_when_no_searxng_is_configured(monkeypatch) -> None:
+    monkeypatch.delenv("SEARXNG_URL", raising=False)
+    monkeypatch.delenv("NEXUS_SEARXNG_URL", raising=False)
+
+    def fake_fetch(url: str, **_kwargs: object) -> dict[str, object]:
+        body = "<html><body>no results here</body></html>"
+        return {
+            "status": 200,
+            "body": body,
+            "headers": {"Content-Type": "text/html"},
+            "final_url": url,
+            "truncated": False,
+            "bytes_read": len(body),
+        }
+
+    monkeypatch.setattr(extended_tools, "safe_http_fetch_detailed", fake_fetch)
+    result = asyncio.run(_web_search({"query": "example docs", "max_results": 5}))
+
+    assert result["source"].startswith("duckduckgo")
+
+
+def test_searxng_json_mentioning_captcha_is_not_thrown_away(monkeypatch) -> None:
+    """A json answer listing a CAPTCHA'd engine is still a valid answer.
+
+    SearXNG reports the engines that failed inside ``unresponsive_engines``,
+    and those messages contain the word "CAPTCHA". Matching the challenge
+    heuristic against the whole body used to discard perfectly good results.
+    """
+    monkeypatch.setenv("SEARXNG_URL", "http://localhost:8080")
+    monkeypatch.delenv("NEXUS_SEARXNG_URL", raising=False)
+
+    body = json.dumps(
+        {
+            "results": [{"title": "Real Result", "url": "https://example.com/x", "content": "ok"}],
+            "unresponsive_engines": [{"name": "duckduckgo", "error": "CAPTCHA (us-en)"}],
+        }
+    )
+
+    def fake_fetch(url: str, **_kwargs: object) -> dict[str, object]:
+        return {
+            "status": 200,
+            "body": body,
+            "headers": {"Content-Type": "application/json"},
+            "final_url": url,
+            "truncated": False,
+            "bytes_read": len(body),
+        }
+
+    monkeypatch.setattr(extended_tools, "safe_http_fetch_detailed", fake_fetch)
+    result = asyncio.run(_web_search({"query": "fastapi tutorial", "max_results": 5}))
+
+    assert result["source"] == "searxng"
+    assert result["results"] == [{"title": "Real Result", "url": "https://example.com/x", "snippet": "ok"}]
