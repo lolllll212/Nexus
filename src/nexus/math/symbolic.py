@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional, Union
 
 import sympy as sp
 from sympy import (
-    symbols, Symbol, Expr, Eq, solve, simplify, expand, factor,
+    symbols, Symbol, Expr, Eq, simplify, expand, factor,
     series, limit, integrate, diff, apart, together,
     sin, cos, tan, exp, log, sqrt, Abs, I, pi, E, oo,
     Matrix, zeros, ones, eye, det,
@@ -62,6 +62,52 @@ class SymbolicEngine:
         self.t = symbols('t', real=True, positive=True)
         self.n, self.m, self.k = symbols('n m k', integer=True, positive=True)
         self.a, self.b, self.c = symbols('a b c', real=True)
+
+    def _parse(self, expr: Union[Expr, str]) -> Expr:
+        """Sympify a string, binding its symbols to this engine's symbols.
+
+        ``sp.sympify("x**2")`` builds a plain ``x``, which is not the same
+        symbol as ``self.x`` (real=True). Differentiating or integrating
+        against ``self.x`` then treats the expression's ``x`` as a constant
+        and silently returns 0, x**2, or sin(x)/x instead of an answer.
+        Rebinding each free symbol keeps one identity across the engine.
+        """
+        if not isinstance(expr, str):
+            return expr
+        parsed = sp.sympify(expr)
+        free = getattr(parsed, "free_symbols", None)
+        if not free:
+            return parsed
+        declared = {
+            "x": self.x, "y": self.y, "z": self.z, "t": self.t,
+            "n": self.n, "m": self.m, "k": self.k,
+            "a": self.a, "b": self.b, "c": self.c,
+        }
+        replacements = {
+            symbol: declared.get(str(symbol), sp.Symbol(str(symbol), real=True))
+            for symbol in free
+        }
+        return parsed.xreplace(replacements)
+
+    def _symbol(self, value: Union[Symbol, str, None]) -> Optional[Symbol]:
+        """Coerce a variable argument onto this engine's symbol.
+
+        Same failure as ``_parse``, seen from the other side: a caller passing
+        ``Symbol("x")`` (or the string ``"x"``) got a symbol that is a different
+        object from ``self.x``, so ``diff`` treated the expression as constant
+        and returned 0. Matching by name keeps one identity both ways.
+        """
+        if value is None:
+            return None
+        declared = {
+            "x": self.x, "y": self.y, "z": self.z, "t": self.t,
+            "n": self.n, "m": self.m, "k": self.k,
+            "a": self.a, "b": self.b, "c": self.c,
+        }
+        name = str(value)
+        if name in declared:
+            return declared[name]
+        return value if isinstance(value, Symbol) else sp.Symbol(name, real=True)
     
     def set_assumptions(self, **kwargs) -> None:
         """Set global assumptions for symbols."""
@@ -73,7 +119,7 @@ class SymbolicEngine:
     
     def simplify(self, expr: Union[Expr, str], **kwargs) -> SymbolicResult:
         """Simplify expression with step tracking."""
-        expr = sp.sympify(expr) if isinstance(expr, str) else expr
+        expr = self._parse(expr)
         steps = [f"Original: {expr}"]
         
         # Apply simplification rules
@@ -99,7 +145,7 @@ class SymbolicEngine:
     
     def expand(self, expr: Union[Expr, str], **kwargs) -> SymbolicResult:
         """Expand expression."""
-        expr = sp.sympify(expr) if isinstance(expr, str) else expr
+        expr = self._parse(expr)
         expanded = sp.expand(expr, **kwargs)
         return SymbolicResult(
             expression=expanded,
@@ -110,7 +156,7 @@ class SymbolicEngine:
     
     def factor(self, expr: Union[Expr, str], **kwargs) -> SymbolicResult:
         """Factor expression."""
-        expr = sp.sympify(expr) if isinstance(expr, str) else expr
+        expr = self._parse(expr)
         factored = sp.factor(expr, **kwargs)
         return SymbolicResult(
             expression=factored,
@@ -121,8 +167,7 @@ class SymbolicEngine:
     
     def solve(self, equation: Union[Expr, Eq, str], variable: Optional[Symbol] = None, **kwargs) -> SymbolicResult:
         """Solve equation or system of equations."""
-        if isinstance(equation, str):
-            equation = sp.sympify(equation)
+        equation = self._parse(equation)
         
         if isinstance(equation, Expr) and not isinstance(equation, Eq):
             equation = Eq(equation, 0)
@@ -134,8 +179,10 @@ class SymbolicEngine:
                 variable = list(free)[0]
             else:
                 variable = list(free)
+        else:
+            variable = self._symbol(variable)
         
-        solutions = solve(equation, variable, **kwargs)
+        solutions = sp.solve(equation, variable, **kwargs)
         
         steps = [f"Equation: {equation}", f"Variable: {variable}", f"Solutions: {solutions}"]
         
@@ -148,7 +195,7 @@ class SymbolicEngine:
     
     def series(self, expr: Union[Expr, str], point: Union[Expr, float] = 0, order: int = 6) -> SymbolicResult:
         """Series expansion."""
-        expr = sp.sympify(expr) if isinstance(expr, str) else expr
+        expr = self._parse(expr)
         series_expr = sp.series(expr, self.x, point, order).removeO()
         return SymbolicResult(
             expression=series_expr,
@@ -159,7 +206,7 @@ class SymbolicEngine:
     
     def limit(self, expr: Union[Expr, str], point: Union[Expr, float], dir: str = '+') -> SymbolicResult:
         """Compute limit."""
-        expr = sp.sympify(expr) if isinstance(expr, str) else expr
+        expr = self._parse(expr)
         limit_val = sp.limit(expr, self.x, point, dir=dir)
         return SymbolicResult(
             expression=limit_val,
@@ -170,8 +217,8 @@ class SymbolicEngine:
     
     def differentiate(self, expr: Union[Expr, str], variable: Optional[Symbol] = None, order: int = 1) -> SymbolicResult:
         """Symbolic differentiation."""
-        expr = sp.sympify(expr) if isinstance(expr, str) else expr
-        var = variable or self.x
+        expr = self._parse(expr)
+        var = self._symbol(variable) or self.x
         deriv = sp.diff(expr, var, order)
         return SymbolicResult(
             expression=deriv,
@@ -183,8 +230,8 @@ class SymbolicEngine:
     def integrate(self, expr: Union[Expr, str], variable: Optional[Symbol] = None, 
                   limits: Optional[tuple] = None) -> SymbolicResult:
         """Symbolic integration."""
-        expr = sp.sympify(expr) if isinstance(expr, str) else expr
-        var = variable or self.x
+        expr = self._parse(expr)
+        var = self._symbol(variable) or self.x
         
         if limits:
             integral = sp.integrate(expr, (var, limits[0], limits[1]))
@@ -206,7 +253,7 @@ class SymbolicEngine:
     
     def laplace_transform(self, expr: Union[Expr, str], s: Symbol = None) -> SymbolicResult:
         """Laplace transform (requires sympy 1.12+)."""
-        expr = sp.sympify(expr) if isinstance(expr, str) else expr
+        expr = self._parse(expr)
         s = s or symbols('s', positive=True)
         try:
             from sympy.integrals.transforms import laplace_transform
@@ -227,7 +274,7 @@ class SymbolicEngine:
     
     def fourier_transform(self, expr: Union[Expr, str], omega: Symbol = None) -> SymbolicResult:
         """Fourier transform."""
-        expr = sp.sympify(expr) if isinstance(expr, str) else expr
+        expr = self._parse(expr)
         omega = omega or symbols('omega', real=True)
         try:
             from sympy.integrals.transforms import fourier_transform

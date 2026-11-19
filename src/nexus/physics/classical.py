@@ -314,19 +314,24 @@ def kepler_problem(GM: float = 1.0, m: float = 1.0) -> ClassicalMechanics:
 
 def double_pendulum(l1: float = 1.0, l2: float = 1.0, 
                     m1: float = 1.0, m2: float = 1.0, g: float = 9.81) -> ClassicalMechanics:
-    """Double pendulum."""
-    def potential(q):
-        th1, th2 = q
-        y1 = -l1 * np.cos(th1)
-        y2 = y1 - l2 * np.cos(th2)
-        return m1 * g * y1 + m2 * g * y2
-    
-    def kinetic(qdot):
-        th1_dot, th2_dot = qdot
-        # Simplified kinetic energy
-        return 0.5 * m1 * (l1 * th1_dot)**2 + 0.5 * m2 * ((l1 * th1_dot)**2 + (l2 * th2_dot)**2 + 2*l1*l2*th1_dot*th2_dot*np.cos(q[0]-q[1]))
-    
-    return ClassicalMechanics.from_energy(kinetic, potential)
+    """Double pendulum.
+
+    Not implemented, deliberately. This previously built a ``HamiltonianSystem``
+    whose kinetic energy closed over an undefined ``q`` (so the first
+    evaluation raised ``NameError``) and which, even with that name supplied,
+    cannot work: a double pendulum's kinetic energy is
+    ``T = 1/2 p^T M(theta)^-1 p``, which depends on the coordinates. Every
+    ``HamiltonianSystem`` here assumes the separable form ``T(p) + V(q)`` --
+    ``_dqdt`` sees only ``p`` and ``_dpdt`` only ``q`` -- so a separable
+    assembly returns a system that looks plausible and integrates the wrong
+    equations. Refusing is safer than simulating something else.
+    """
+    raise NotImplementedError(
+        "double_pendulum is not implemented: the Hamiltonian is non-separable "
+        "(kinetic energy depends on the angles), and HamiltonianSystem only "
+        "supports H(q, p) = T(p) + V(q). Use harmonic_oscillator or "
+        "kepler_problem, or integrate the coupled equations of motion directly."
+    )
 
 
 # 1D examples

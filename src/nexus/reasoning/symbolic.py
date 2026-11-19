@@ -244,8 +244,13 @@ class SymbolicReasoner:
                 variable = list(free)[0]
             else:
                 variable = list(free)
+        elif isinstance(variable, str):
+            variable = sp.Symbol(variable)
         
-        solutions = solve(equation, variable, dict=True)
+        # Explicit sp.solve: the module-level `solve()` at the bottom of this
+        # file shadows the sympy import, so a bare `solve(...)` resolved to the
+        # wrapper, which takes no `dict` kwarg and raised TypeError.
+        solutions = sp.solve(equation, variable, dict=True)
         if isinstance(solutions, list):
             return [sol[variable] if isinstance(variable, Symbol) 
                    else {k: sol[k] for k in variable} for sol in solutions]
@@ -275,8 +280,10 @@ class SymbolicReasoner:
         var = variable or list(expr.free_symbols)[0] if expr.free_symbols else symbols('x')
         deriv = sp.diff(expr, var, order)
         chain = ReasoningChain()
-        chain.add_step(f"d^{order}/d{variable}^{order}", deriv,
-                      f"Differentiated {expr} wrt {variable}")
+        # Label with the variable actually used: `variable` is None whenever the
+        # caller omits it, which rendered the step as "d^1/dNone^1".
+        chain.add_step(f"d^{order}/d{var}^{order}", deriv,
+                      f"Differentiated {expr} wrt {var}")
         return chain
     
     def integrate(self, expr: Union[Expr, str], 
@@ -342,7 +349,8 @@ class SymbolicReasoner:
                 eq = Eq(eq, 0)
             eqs.append(eq)
         
-        solutions = solve(eqs, variables, dict=True)
+        syms = [sp.Symbol(v) if isinstance(v, str) else v for v in variables]
+        solutions = sp.solve(eqs, syms, dict=True)
         return solutions
     
     def prove_identity(self, lhs: Union[Expr, str], 

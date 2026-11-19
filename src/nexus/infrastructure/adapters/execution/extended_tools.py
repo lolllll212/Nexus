@@ -52,6 +52,13 @@ from nexus.infrastructure.adapters.execution.patch_engine import (
     read_text_exact,
     validate_syntax,
 )
+from nexus.infrastructure.adapters.execution.searxng_instances import (
+    PRIVATE,
+    PUBLIC,
+    PUBLIC_SEARXNG_INSTANCES,
+    SearxngInstance,
+    resolve_instances,
+)
 from nexus.infrastructure.adapters.security.ssrf import safe_http_fetch_detailed
 
 _AUTONOMY_POLICY: Any = None
@@ -2108,6 +2115,398 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "tags": {"type": "object"},
         },
     },
+    # ---------------------------------------------------------------------
+    # Git writes. Read-only git_info/git_diff shipped advertised; these three
+    # handled calls but were never listed, so the model could inspect a repo
+    # and not commit the change it just made. All three require approval.
+    # ---------------------------------------------------------------------
+    {
+        "id": "git_commit",
+        "name": "git_commit",
+        "description": "Stage all changes and commit them with a message (approval required).",
+        "input": {
+            "repo_path": {"type": "string", "description": "Repository path (default: workspace root)"},
+            "message": {"type": "string", "description": "Commit message"},
+        },
+        "required": ["message"],
+        "output": {
+            "committed": {"type": "boolean"},
+            "message": {"type": "string"},
+            "output": {"type": "string"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "git_push",
+        "name": "git_push",
+        "description": "Push committed changes to a remote (approval required).",
+        "input": {
+            "repo_path": {"type": "string"},
+            "remote": {"type": "string", "description": "Remote name (default: origin)"},
+            "branch": {"type": "string", "description": "Branch (default: current)"},
+        },
+        "required": [],
+        "output": {
+            "pushed": {"type": "boolean"},
+            "remote": {"type": "string"},
+            "branch": {"type": "string"},
+            "output": {"type": "string"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "git_pull",
+        "name": "git_pull",
+        "description": "Pull a remote branch into the local repository (approval required; rewrites the working tree).",
+        "input": {
+            "repo_path": {"type": "string"},
+            "remote": {"type": "string"},
+            "branch": {"type": "string"},
+        },
+        "required": [],
+        "output": {
+            "pulled": {"type": "boolean"},
+            "remote": {"type": "string"},
+            "branch": {"type": "string"},
+            "output": {"type": "string"},
+            "error": {"type": "string"},
+        },
+    },
+    # ---------------------------------------------------------------------
+    # Math engine
+    # ---------------------------------------------------------------------
+    {
+        "id": "math_symbolic",
+        "name": "math_symbolic",
+        "description": (
+            "Exact symbolic math via sympy: simplify, expand, factor, solve, differentiate, "
+            "integrate, series, limit, fourier, laplace."
+        ),
+        "input": {
+            "operation": {
+                "type": "string",
+                "enum": [
+                    "simplify",
+                    "expand",
+                    "factor",
+                    "solve",
+                    "differentiate",
+                    "integrate",
+                    "series",
+                    "limit",
+                    "fourier",
+                    "laplace",
+                ],
+            },
+            "expression": {"type": "string", "description": "Expression or equation, e.g. 'x**3 - 2*x'"},
+            "variable": {"type": "string", "description": "Variable name (default: x)"},
+            "order": {"type": "integer", "description": "Derivative or series order"},
+            "limits": {"type": "array", "description": "[lower, upper] for definite integrals"},
+            "point": {"type": "number", "description": "Expansion or limit point"},
+            "dir": {"type": "string", "description": "'+' or '-' for one-sided limits"},
+        },
+        "required": ["expression"],
+        "output": {
+            "result": {"type": "string"},
+            "steps": {"type": "array"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "math_numeric",
+        "name": "math_numeric",
+        "description": (
+            "Numerical math: quadrature, numerical differentiation, minimization, root finding, "
+            "and linear algebra (eig, svd, qr, solve, lstsq)."
+        ),
+        "input": {
+            "operation": {
+                "type": "string",
+                "enum": ["integrate", "differentiate", "optimize", "root_find", "linear_algebra"],
+            },
+            "function": {"type": "string", "description": "Expression in x, e.g. 'x**2'"},
+            "a": {"type": "number", "description": "Lower bound"},
+            "b": {"type": "number", "description": "Upper bound (or RHS vector for linear_algebra)"},
+            "x": {"type": "number", "description": "Evaluation point"},
+            "order": {"type": "integer"},
+            "x0": {"type": "array", "description": "Initial guess"},
+            "method": {"type": "string", "description": "quad, BFGS, hybr, ..."},
+            "matrix": {"type": "array", "description": "2D matrix for linear_algebra"},
+            "routine": {"type": "string", "enum": ["eig", "svd", "qr", "solve", "lstsq"]},
+        },
+        "required": [],
+        "output": {
+            "result": {"type": "any"},
+            "error_estimate": {"type": "number", "description": "Quadrature error estimate, not a failure"},
+            "converged": {"type": "boolean"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "math_geometry",
+        "name": "math_geometry",
+        "description": "Geometric algebra: build vectors and rotors, rotate them, and report norms.",
+        "input": {
+            "operation": {"type": "string", "enum": ["vector", "rotor", "rotate", "norm", "distance"]},
+            "components": {"type": "array", "description": "Vector components"},
+            "vector": {"type": "array", "description": "Vector to rotate"},
+            "angle": {"type": "number", "description": "Rotation angle in radians"},
+            "axis": {"type": "array", "description": "Rotation axis"},
+            "a": {"type": "array", "description": "First point for distance"},
+            "b": {"type": "array", "description": "Second point for distance"},
+        },
+        "required": [],
+        "output": {"result": {"type": "any"}, "error": {"type": "string"}},
+    },
+    {
+        "id": "math_theorem",
+        "name": "math_theorem",
+        "description": (
+            "Prove a formal theorem through an external backend (lean4, z3, coq). "
+            "Returns an explicit error when the backend binary is not installed."
+        ),
+        "input": {
+            "theorem": {"type": "string", "description": "Theorem statement"},
+            "backend": {"type": "string", "description": "lean4, z3, or coq"},
+            "tactics": {"type": "array", "description": "Tactic hints"},
+        },
+        "required": ["theorem"],
+        "output": {
+            "success": {"type": "boolean"},
+            "proof": {"type": "string"},
+            "error": {"type": "string"},
+            "time_elapsed": {"type": "number"},
+        },
+    },
+    {
+        "id": "math_autodiff",
+        "name": "math_autodiff",
+        "description": (
+            "Automatic differentiation over x: grad, value_and_grad, jacobian, hessian, vmap, jit. "
+            "grad/hessian need a scalar function such as '(x**2).sum()'."
+        ),
+        "input": {
+            "operation": {"type": "string", "enum": ["grad", "value_and_grad", "jacobian", "hessian", "vmap", "jit"]},
+            "function": {"type": "string", "description": "Expression in x"},
+            "x": {"type": "array", "description": "Evaluation point"},
+            "xs": {"type": "array", "description": "Batch for vmap"},
+            "argnum": {"type": "integer"},
+        },
+        "required": ["function"],
+        "output": {"result": {"type": "any"}, "gradient": {"type": "array"}, "error": {"type": "string"}},
+    },
+    {
+        "id": "math_optimize",
+        "name": "math_optimize",
+        "description": "Minimize a scalar function or find a root, with optional bounds and constraints.",
+        "input": {
+            "operation": {"type": "string", "enum": ["minimize", "root_find"]},
+            "function": {"type": "string", "description": "Expression in x, e.g. 'np.sum(x**2)'"},
+            "x0": {"type": "array", "description": "Initial guess"},
+            "method": {"type": "string"},
+            "bounds": {"type": "array"},
+            "constraints": {"type": "array"},
+        },
+        "required": ["function"],
+        "output": {
+            "x": {"type": "array"},
+            "fun": {"type": "number"},
+            "success": {"type": "boolean"},
+            "error": {"type": "string"},
+        },
+    },
+    # ---------------------------------------------------------------------
+    # Physics engine
+    # ---------------------------------------------------------------------
+    {
+        "id": "physics_classical",
+        "name": "physics_classical",
+        "description": "Classical mechanics: simulate a harmonic oscillator or a Kepler orbit.",
+        "input": {
+            "operation": {"type": "string", "enum": ["harmonic_oscillator", "kepler"]},
+            "k": {"type": "number", "description": "Spring constant (harmonic oscillator)"},
+            "m": {"type": "number"},
+            "q0": {"type": "array", "description": "Initial positions"},
+            "p0": {"type": "array", "description": "Initial momenta"},
+            "dt": {"type": "number"},
+            "steps": {"type": "integer"},
+            "GM": {"type": "number"},
+        },
+        "required": [],
+        "output": {
+            "positions": {"type": "array"},
+            "momenta": {"type": "array"},
+            "times": {"type": "array"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "physics_integrate",
+        "name": "physics_integrate",
+        "description": (
+            "Symplectic integration of a phase-space system. 'initial' is [q..., p...] and "
+            "dqdt/dpdt are expressions in q and p."
+        ),
+        "input": {
+            "method": {"type": "string", "enum": ["symplectic_euler", "verlet", "leapfrog", "rk4", "rk45", "symplectic_rk"]},
+            "dqdt": {"type": "string", "description": "Expression for dq/dt (default: p)"},
+            "dpdt": {"type": "string", "description": "Expression for dp/dt (default: -q)"},
+            "initial": {"type": "array", "description": "[q..., p...] state vector"},
+            "dt": {"type": "number"},
+            "steps": {"type": "integer"},
+        },
+        "required": ["initial"],
+        "output": {"trajectory": {"type": "array"}, "error": {"type": "string"}},
+    },
+    {
+        "id": "physics_rigid_body",
+        "name": "physics_rigid_body",
+        "description": "Create a rigid body and return its mass and inertia tensor (sphere or box).",
+        "input": {
+            "operation": {"type": "string", "enum": ["create"]},
+            "mass": {"type": "number"},
+            "shape": {"type": "string", "enum": ["sphere", "box"]},
+            "radius": {"type": "number"},
+            "extents": {"type": "array", "description": "Box extents [x, y, z]"},
+        },
+        "required": [],
+        "output": {"mass": {"type": "number"}, "shape": {"type": "string"}, "inertia": {"type": "object"}, "error": {"type": "string"}},
+    },
+    {
+        "id": "physics_diff",
+        "name": "physics_diff",
+        "description": "Differentiable physics: simulate a damped oscillator, optimise a trajectory, or solve inverse dynamics.",
+        "input": {
+            "operation": {"type": "string", "enum": ["simulate", "optimize", "inverse_dynamics"]},
+            "q0": {"type": "array"},
+            "v0": {"type": "array"},
+            "target": {"type": "array"},
+            "dt": {"type": "number"},
+            "steps": {"type": "integer"},
+            "k": {"type": "number"},
+            "c": {"type": "number"},
+            "m": {"type": "number"},
+            "lr": {"type": "number"},
+            "iterations": {"type": "integer"},
+            "q": {"type": "array"},
+            "v": {"type": "array"},
+            "a": {"type": "array"},
+        },
+        "required": [],
+        "output": {"trajectory": {"type": "array"}, "final_state": {"type": "object"}, "error": {"type": "string"}},
+    },
+    # ---------------------------------------------------------------------
+    # Reasoning engine
+    # ---------------------------------------------------------------------
+    {
+        "id": "reasoning_logic",
+        "name": "reasoning_logic",
+        "description": (
+            "Formal proof through an external backend (lean4, z3, coq). Returns an explicit "
+            "error when the backend binary is not installed."
+        ),
+        "input": {
+            "operation": {"type": "string", "enum": ["prove", "verify"]},
+            "theorem": {"type": "string"},
+            "proof": {"type": "string"},
+            "backend": {"type": "string"},
+            "tactics": {"type": "array"},
+        },
+        "required": [],
+        "output": {"status": {"type": "string"}, "proof": {"type": "string"}, "error": {"type": "string"}},
+    },
+    {
+        "id": "reasoning_probabilistic",
+        "name": "reasoning_probabilistic",
+        "description": (
+            "Discrete Bayesian network: forward sampling and evidence-conditioned posteriors via "
+            "rejection sampling. Root nodes take probs [p_false, p_true]; child nodes map a "
+            "comma-joined parent assignment (e.g. 'true,false') to [p_false, p_true]."
+        ),
+        "input": {
+            "operation": {"type": "string", "enum": ["create_network", "sample", "infer"]},
+            "nodes": {"type": "object", "description": "node -> {probs | parents + probs}"},
+            "edges": {"type": "array", "description": "[[parent, child], ...]"},
+            "evidence": {"type": "object", "description": "node -> boolean"},
+            "query": {"type": "string", "description": "Node whose posterior to report"},
+            "num_samples": {"type": "integer"},
+            "seed": {"type": "integer"},
+        },
+        "required": ["nodes"],
+        "output": {
+            "probabilities": {"type": "object"},
+            "posterior": {"type": "object"},
+            "counts": {"type": "object"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "reasoning_causal",
+        "name": "reasoning_causal",
+        "description": (
+            "Structural causal models: create a graph and model with equations in parent names, "
+            "then intervene, sample, or analyse mediation."
+        ),
+        "input": {
+            "operation": {
+                "type": "string",
+                "enum": ["create_graph", "create_model", "intervene", "sample", "mediate", "counterfactual"],
+            },
+            "name": {"type": "string", "description": "Graph or model name (default: default)"},
+            "graph": {"type": "string", "description": "Existing graph name"},
+            "model": {"type": "string", "description": "Existing model name"},
+            "nodes": {"type": "array"},
+            "edges": {"type": "array"},
+            "equations": {
+                "type": "object",
+                "description": "node -> expression in parent names and 'noise', e.g. {'y': '2*x + noise'}",
+            },
+            "noise": {"type": "object", "description": "node -> {std}"},
+            "interventions": {"type": "object"},
+            "treatment": {"type": "string"},
+            "outcome": {"type": "string"},
+            "mediator": {"type": "string"},
+            "target": {"type": "string"},
+            "n": {"type": "integer"},
+        },
+        "required": [],
+        "output": {"model": {"type": "string"}, "summary": {"type": "object"}, "error": {"type": "string"}},
+    },
+    {
+        "id": "reasoning_symbolic",
+        "name": "reasoning_symbolic",
+        "description": (
+            "Rule-driven symbolic rewriting with an inspectable step trace: simplify, expand, "
+            "factor, differentiate, integrate, solve, solve_system, prove_identity."
+        ),
+        "input": {
+            "operation": {
+                "type": "string",
+                "enum": [
+                    "simplify",
+                    "expand",
+                    "factor",
+                    "differentiate",
+                    "integrate",
+                    "solve",
+                    "solve_system",
+                    "prove_identity",
+                ],
+            },
+            "expression": {"type": "string"},
+            "equation": {"type": "string"},
+            "equations": {"type": "array"},
+            "variables": {"type": "array"},
+            "variable": {"type": "string"},
+            "order": {"type": "integer"},
+            "limits": {"type": "array"},
+            "lhs": {"type": "string"},
+            "rhs": {"type": "string"},
+            "max_steps": {"type": "integer"},
+        },
+        "required": [],
+        "output": {"result": {"type": "string"}, "steps": {"type": "array"}, "proved": {"type": "boolean"}, "error": {"type": "string"}},
+    },
 ]
 
 
@@ -2525,16 +2924,16 @@ def _categorize_searxng_error(status: int, body: str) -> dict[str, Any]:
     }
 
 
-# Public SearXNG instances to try as fallback (may have rate limits or CAPTCHAs)
-_PUBLIC_SEARXNG_INSTANCES = [
-    "https://searx.be",
-    "https://search.bus-hit.me",
-    "https://searx.tiekoetter.com",
-    "https://search.projectsegfau.lt",
-    "https://searx.space",
-]
+# Public SearXNG instances to try as fallback (may have rate limits or CAPTCHAs).
+# The list lives in searxng_instances so the resolver and the fetch chain agree
+# on what counts as a public mirror.
+_PUBLIC_SEARXNG_INSTANCES = PUBLIC_SEARXNG_INSTANCES
 
-async def _fetch_searxng(query: str, max_results: int) -> dict[str, Any]:
+async def _fetch_searxng(
+    query: str,
+    max_results: int,
+    instances: list[SearxngInstance] | None = None,
+) -> dict[str, Any]:
     """Fetch results from a SearXNG instance for advanced OSINT.
 
     Returns ``{response, error, endpoint, source}``. ``response`` is the raw
@@ -2542,19 +2941,12 @@ async def _fetch_searxng(query: str, max_results: int) -> dict[str, Any]:
     categorized error dict when it failed; ``source`` is always ``"searxng"``
     so callers know to parse the body as JSON rather than HTML.
 
-    Tries configured instance first, then falls back to public instances.
+    Tries the operator's private instances first, then the public mirrors. A
+    private instance may be local (127.0.0.1 / LAN), so it keeps the SSRF
+    guard relaxed; the public mirrors keep the guard active.
     """
-    searxng_url = os.getenv("SEARXNG_URL") or os.getenv("NEXUS_SEARXNG_URL")
-    searxng_api_key = os.getenv("SEARXNG_API_KEY") or os.getenv("NEXUS_SEARXNG_API_KEY")
-
-    # Build list of instances to try
-    instances_to_try = []
-    if searxng_url:
-        instances_to_try.append((searxng_url, searxng_api_key, "configured"))
-    else:
-        # Try public instances as fallback
-        for instance in _PUBLIC_SEARXNG_INSTANCES:
-            instances_to_try.append((instance, None, "public"))
+    candidates = resolve_instances() if instances is None else instances
+    instances_to_try = [(i.url, i.api_key, i.kind) for i in candidates]
 
     if not instances_to_try:
         return {
@@ -2576,9 +2968,9 @@ async def _fetch_searxng(query: str, max_results: int) -> dict[str, Any]:
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
 
-        # A configured instance is explicitly trusted by the operator, so it may
+        # A private instance is explicitly trusted by the operator, so it may
         # be local (127.0.0.1 / LAN). Public fallbacks keep SSRF checks active.
-        allow_local = instance_type == "configured"
+        allow_local = instance_type == PRIVATE
 
         try:
             response = await asyncio.to_thread(
@@ -2601,12 +2993,43 @@ async def _fetch_searxng(query: str, max_results: int) -> dict[str, Any]:
         status = int(response["status"])
         body = str(response.get("body") or "")
         if status < 400:
-            return {
-                "response": response,
-                "error": None,
-                "endpoint": url,
-                "source": "searxng",
-            }
+            is_json, has_results = _searxng_body_state(body)
+            if is_json and has_results:
+                return {
+                    "response": response,
+                    "error": None,
+                    "endpoint": url,
+                    "source": "searxng",
+                }
+            # A 200 that is not a usable answer - an empty result set, a
+            # CAPTCHA page, or json format disabled - is a failure of *this*
+            # instance only. Keep walking the candidate list instead of
+            # letting one bad instance end the whole search.
+            if is_json:
+                last_error = {
+                    "category": "empty_results",
+                    "recoverable": True,
+                    "suggested_fix": "check the SearXNG instance is returning the json format",
+                    "message": "The SearXNG instance returned no usable results.",
+                    "endpoint": url,
+                }
+            elif _is_challenge_page(body):
+                last_error = {
+                    "category": "bot_detection",
+                    "recoverable": True,
+                    "suggested_fix": "check the SearXNG instance for bot protection",
+                    "message": "The SearXNG instance returned a CAPTCHA/bot challenge page.",
+                    "endpoint": url,
+                }
+            else:
+                last_error = {
+                    "category": "invalid_response",
+                    "recoverable": True,
+                    "suggested_fix": "check the SearXNG instance is returning the json format",
+                    "message": "The SearXNG instance returned a non-json response.",
+                    "endpoint": url,
+                }
+            continue
 
         last_error = _categorize_searxng_error(status, body)
         last_error["endpoint"] = url
@@ -2619,7 +3042,7 @@ async def _fetch_searxng(query: str, max_results: int) -> dict[str, Any]:
             "category": "all_instances_failed",
             "recoverable": False,
             "suggested_fix": "All SearXNG instances failed (public instances serve CAPTCHA challenges). Configure a private SEARXNG_URL for reliable access, or use a paid search API (SerpAPI, Bing, Google).",
-            "message": "All SearXNG instances (configured + public) serve CAPTCHA/bot challenges. This is expected when using IP pinning with search engines that have anti-bot protection.",
+            "message": "All SearXNG instances (private + public) serve CAPTCHA/bot challenges. This is expected when using IP pinning with search engines that have anti-bot protection.",
         },
         "endpoint": instances_to_try[-1][0] if instances_to_try else None,
     }
@@ -2711,7 +3134,10 @@ def _ddg_api_has_results(body: str) -> bool:
 
 
 async def _fetch_duckduckgo(
-    query: str, max_results: int, try_searxng: bool = True
+    query: str,
+    max_results: int,
+    try_searxng: bool = True,
+    searxng_instances: list[SearxngInstance] | None = None,
 ) -> dict[str, Any]:
     """Fetch DuckDuckGo results with fallback chain: HTML -> Lite -> API -> SearXNG (if configured)."""
     # Try HTML endpoint first
@@ -2778,7 +3204,7 @@ async def _fetch_duckduckgo(
 
     # Try SearXNG as fallback if configured
     if try_searxng:
-        searxng_result = await _fetch_searxng(query, max_results)
+        searxng_result = await _fetch_searxng(query, max_results, instances=searxng_instances)
         if searxng_result.get("response"):
             body = str(searxng_result["response"].get("body") or "")
             is_json, has_results = _searxng_body_state(body)
@@ -2826,15 +3252,20 @@ async def _fetch_search(query: str, max_results: int) -> dict[str, Any]:
     """Run the search provider chain and return the first usable answer.
 
     A private SearXNG instance (``SEARXNG_URL``) is operator-controlled and
-    answers with real results, so when one is configured it goes first. The
-    DuckDuckGo chain stays as the fallback. With no private instance
-    configured, the public SearXNG instances remain the last resort.
+    answers with real results, so the operator's own instances go first. Both
+    the ambient environment and the project's ``.env`` are consulted, because
+    ``load_dotenv(override=False)`` lets a stale ambient value out-rank the
+    file - and one stale value must not be able to take search down.
+
+    The DuckDuckGo chain stays as the fallback, with the public mirrors last.
     """
-    configured = bool(os.getenv("SEARXNG_URL") or os.getenv("NEXUS_SEARXNG_URL"))
+    instances = resolve_instances()
+    private = [i for i in instances if i.kind == PRIVATE]
+    public = [i for i in instances if i.kind == PUBLIC]
     searxng_error: dict[str, Any] | None = None
 
-    if configured:
-        result = await _fetch_searxng(query, max_results)
+    if private:
+        result = await _fetch_searxng(query, max_results, instances=private)
         if result.get("response"):
             body = str(result["response"].get("body") or "")
             is_json, has_results = _searxng_body_state(body)
@@ -2869,9 +3300,11 @@ async def _fetch_search(query: str, max_results: int) -> dict[str, Any]:
         else:
             searxng_error = result.get("error")
 
-    # DuckDuckGo chain. When a private instance is configured its failure was
-    # already reported, so do not retry it (or the public instances) here.
-    ddg_result = await _fetch_duckduckgo(query, max_results, try_searxng=not configured)
+    # DuckDuckGo chain, then the public mirrors. A private instance that failed
+    # must not end the search - the public mirrors are still worth a try.
+    ddg_result = await _fetch_duckduckgo(
+        query, max_results, try_searxng=bool(public), searxng_instances=public
+    )
     if ddg_result.get("response"):
         return ddg_result
 
@@ -11499,7 +11932,7 @@ async def _git_push(params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _git_pull(params: dict[str, Any]) -> dict[str, Any]:
-    """Pull changes from a remote into the local repository."""
+    """Pull changes from a remote into the local repository (approval required)."""
     repo_path_raw = params.get("repo_path", ".")
     remote = str(params.get("remote") or "origin").strip()
     branch = str(params.get("branch") or "").strip()
@@ -11508,6 +11941,12 @@ async def _git_pull(params: dict[str, Any]) -> dict[str, Any]:
         return {"pulled": False, "error": err}
     if not resolved.is_dir():
         return {"error": f"Git repo path is not a directory: {repo_path_raw}"}
+
+    # A pull rewrites the working tree, so it needs the same approval as the
+    # other git writes. This was the one git mutation with no gate.
+    approval_error = await _require_file_tool_approval("git_pull", resolved)
+    if approval_error is not None:
+        return {**approval_error, "pulled": False}
 
     cmd = ["git", "pull", remote]
     if branch:
@@ -13494,18 +13933,41 @@ print(json.dumps({{
 
 # Math Engine Handlers
 
+def _plain(value: Any) -> Any:
+    """Convert numpy scalars/arrays into JSON-serialisable Python values."""
+    if isinstance(value, dict):
+        return {str(key): _plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    return value
+
+
 async def _math_symbolic(params: dict[str, Any]) -> dict[str, Any]:
     """Symbolic math operations: simplify, expand, factor, solve, differentiate, integrate, series, limits."""
-    from nexus.math import SymbolicEngine, simplify_expr, expand_expr, factor_expr, solve_eq
-    
+    from nexus.math import SymbolicEngine
+
     operation = str(params.get("operation", "simplify"))
     expr = str(params.get("expression", ""))
-    
+
     if not expr:
         return {"error": "expression is required"}
-    
+
     engine = SymbolicEngine()
-    
+
+    def symbol(value: Any) -> Any:
+        if value in (None, ""):
+            return None
+        from sympy import Symbol
+
+        return Symbol(str(value))
+
+    def limits(value: Any) -> Any:
+        return tuple(value) if isinstance(value, (list, tuple)) else value
+
     try:
         if operation == "simplify":
             result = engine.simplify(expr)
@@ -13514,150 +13976,164 @@ async def _math_symbolic(params: dict[str, Any]) -> dict[str, Any]:
         elif operation == "factor":
             result = engine.factor(expr)
         elif operation == "solve":
-            variable = params.get("variable")
-            result = engine.solve(expr, variable)
+            result = engine.solve(expr, symbol(params.get("variable")))
         elif operation == "differentiate":
-            variable = params.get("variable", "x")
-            order = int(params.get("order", 1))
-            result = engine.differentiate(expr, variable, order)
+            result = engine.differentiate(expr, symbol(params.get("variable")), int(params.get("order", 1)))
         elif operation == "integrate":
-            variable = params.get("variable", "x")
-            limits = params.get("limits")
-            result = engine.integrate(expr, variable, limits)
+            result = engine.integrate(expr, symbol(params.get("variable")), limits(params.get("limits")))
         elif operation == "series":
-            point = params.get("point", 0)
-            order = int(params.get("order", 6))
-            result = engine.series(expr, point, order)
+            result = engine.series(expr, params.get("point", 0), int(params.get("order", 6)))
         elif operation == "limit":
-            point = params.get("point", 0)
-            dir = params.get("dir", "+")
-            result = engine.limit(expr, point, dir)
+            result = engine.limit(expr, params.get("point", 0), str(params.get("dir") or "+"))
+        elif operation == "fourier":
+            result = engine.fourier_transform(expr)
+        elif operation == "laplace":
+            result = engine.laplace_transform(expr)
         else:
             return {"error": f"Unknown operation: {operation}"}
-        
-        return {"result": str(result.expression) if hasattr(result, 'expression') else str(result)}
+
+        return {
+            "result": str(result.expression) if hasattr(result, "expression") else str(result),
+            "steps": list(getattr(result, "steps", []) or []),
+        }
     except Exception as e:
         return {"error": str(e)}
 
 
 async def _math_numeric(params: dict[str, Any]) -> dict[str, Any]:
-    """Numeric computation: integration, differentiation, optimization, linear algebra, statistics."""
-    from nexus.math import NumericEngine, integrate_num, differentiate, optimize_func, root_find
-    
+    """Numeric computation: integration, differentiation, optimization, linear algebra."""
+    from nexus.math import NumericEngine
+
     operation = str(params.get("operation", "integrate"))
     engine = NumericEngine()
-    
+
+    function = str(params.get("function") or params.get("expression") or "").strip()
+
+    def compiled(x):
+        if not function:
+            raise ValueError("function is required, e.g. 'x**2' or 'np.sum(x**2)'")
+        return eval(function, {"__builtins__": {}}, {"x": x, "np": np, "math": math})
+
     try:
         if operation == "integrate":
-            func_str = str(params.get("function", ""))
             a = float(params.get("a", 0))
             b = float(params.get("b", 1))
             method = str(params.get("method", "quad"))
-            
-            def func(x):
-                return eval(func_str, {"__builtins__": {}}, {"x": x, "np": __import__("numpy")})
-            
-            result = integrate_num(func, a, b, method)
-            return {"result": result.value, "error": result.error}
-        
+            result = engine.integrate(compiled, a, b, method)
+            # "error" here is the quadrature error ESTIMATE, not a failure.
+            return {
+                "result": _plain(result.value),
+                "error_estimate": result.error,
+                "converged": result.converged,
+            }
+
         elif operation == "differentiate":
-            func_str = str(params.get("function", ""))
             x = float(params.get("x", 0))
             order = int(params.get("order", 1))
-            
-            def func(x):
-                return eval(params.get("function", "x"), {"__builtins__": {}}, {"x": x, "np": __import__("numpy")})
-            
-            result = differentiate(func, x, order)
-            return {"result": result.value, "error": result.error}
-        
-        elif operation == "optimize":
-            func_str = str(params.get("function", ""))
-            x0 = params.get("x0", [0.0])
+            result = engine.differentiate(compiled, x, order)
+            return {
+                "result": _plain(result.value),
+                "error_estimate": result.error,
+                "converged": result.converged,
+            }
+
+        elif operation in ("optimize", "minimize"):
+            x0_arr = np.array(params.get("x0", [0.0]), dtype=float)
             method = str(params.get("method", "BFGS"))
-            
-            def func(x):
-                return eval(params.get("function", "sum(x**2)"), {"__builtins__": {}}, {"x": x, "np": __import__("numpy")})
-            
-            x0_arr = np.array(x0)
-            result = optimize_func(func, x0_arr, method)
-            return {"result": result.x.tolist(), "value": result.fun, "success": result.success}
-        
+            result = engine.minimize(compiled, x0_arr, method)
+            return {
+                "result": _plain(result.value),
+                "converged": result.converged,
+                "iterations": result.iterations,
+            }
+
         elif operation == "root_find":
-            func_str = str(params.get("function", ""))
-            x0 = params.get("x0", [0.0])
+            x0_arr = np.array(params.get("x0", [0.0]), dtype=float)
             method = str(params.get("method", "hybr"))
-            
-            def func(x):
-                return eval(params.get("function", "x"), {"__builtins__": {}}, {"x": x, "np": __import__("numpy")})
-            
-            x0_arr = np.array(x0)
-            result = root_find(func, x0_arr, method)
-            return {"result": result.x.tolist(), "success": result.success}
-        
+            result = engine.root_find(compiled, x0_arr, method)
+            return {"result": _plain(result.value), "converged": result.converged}
+
         elif operation == "linear_algebra":
-            op = str(params.get("operation", "eig"))
-            matrix = params.get("matrix", [[1, 0], [0, 1]])
-            A = np.array(matrix)
-            
-            if op == "eig":
-                eigvals, eigvecs = la.eig(A)
-                return {"eigenvalues": eigvals.tolist(), "eigenvectors": eigvecs.tolist()}
-            elif op == "svd":
-                U, s, Vh = la.svd(A)
-                return {"U": U.tolist(), "s": s.tolist(), "Vh": Vh.tolist()}
-            elif op == "qr":
-                Q, R = la.qr(A)
-                return {"Q": Q.tolist(), "R": R.tolist()}
-            elif op == "solve":
-                b = np.array(params.get("b", [1, 0]))
-                x = la.solve(A, b)
-                return {"solution": x.tolist()}
-        
+            # The operation selector for the matrix routine; "operation" is
+            # already taken by the outer branch, so it is named "routine".
+            routine = str(params.get("routine") or "eig")
+            matrix = np.array(params.get("matrix", [[1, 0], [0, 1]]), dtype=float)
+
+            if routine == "eig":
+                result = engine.eig(matrix)
+            elif routine == "svd":
+                result = engine.svd(matrix, bool(params.get("full_matrices", True)))
+            elif routine == "qr":
+                result = engine.qr(matrix, str(params.get("mode", "reduced")))
+            elif routine == "solve":
+                b = np.array(params.get("b", [1, 0]), dtype=float)
+                result = engine.solve(matrix, b)
+            elif routine == "lstsq":
+                b = np.array(params.get("b", [1, 0]), dtype=float)
+                result = engine.lstsq(matrix, b)
+            else:
+                return {
+                    "error": f"Unknown routine: {routine}",
+                    "routines": ["eig", "svd", "qr", "solve", "lstsq"],
+                }
+            return {"result": _plain(result.value), "converged": result.converged}
+
         else:
-            return {"error": f"Unknown operation: {operation}"}
+            return {
+                "error": f"Unknown operation: {operation}",
+                "operations": ["integrate", "differentiate", "optimize", "root_find", "linear_algebra"],
+            }
     except Exception as e:
         return {"error": str(e)}
 
 
 async def _math_geometry(params: dict[str, Any]) -> dict[str, Any]:
-    """Geometric algebra operations: vectors, rotors, motors, rotations."""
-    from nexus.math import GeometricAlgebra
-    from nexus.math.geometry import vector, rotor_3d, rotate_vector
-    
+    """Geometric algebra operations: vectors, rotors, rotations, norms, distances."""
+    from nexus.math.geometry import rotor_3d, rotate_vector, vector
+
     operation = str(params.get("operation", "vector"))
-    
+
+    def as_vector(value: Any, label: str) -> np.ndarray:
+        array = np.asarray(value, dtype=float).ravel()
+        if array.size == 0:
+            raise ValueError(f"{label} is required")
+        return array
+
     try:
         if operation == "vector":
             components = params.get("components", [0, 0, 0])
-            v = vector(*components)
-            return {"vector": v.vector.tolist()}
-        
+            v = vector(*[float(c) for c in as_vector(components, "components")])
+            return {"vector": v.vector.tolist(), "scalar": v.scalar}
+
         elif operation == "rotor":
             angle = float(params.get("angle", 0))
-            axis = params.get("axis", [0, 0, 1])
-            axis_arr = np.array(axis)
-            rotor = rotor_3d(angle, axis_arr)
-            return {"rotor": {"scalar": rotor.scalar, "bivector": rotor.bivector.tolist()}}
-        
-        elif operation == "rotate":
-            vector = params.get("vector", [1, 0, 0])
-            angle = float(params.get("angle", 0))
-            axis = params.get("axis", [0, 0, 1])
-            
-            rotor = rotor_3d(angle, np.array(axis))
-            v_arr = np.array(vector)
-            rotated = rotate_vector(v_arr, __import__("nexus.math.geometry", fromlist=["rotate_vector"]).rotate_vector)
-            return {"rotated": rotated.tolist()}
-        
-        elif operation == "rotor_3d":
-            angle = float(params.get("angle", 0))
-            axis = params.get("axis", [0, 0, 1])
-            rotor = rotor_3d(float(params.get("angle", 0)), np.array(params.get("axis", [0, 0, 1])))
+            axis = as_vector(params.get("axis", [0, 0, 1]), "axis")
+            rotor = rotor_3d(angle, axis)
             return {"scalar": rotor.scalar, "bivector": rotor.bivector.tolist()}
-        
+
+        elif operation == "rotate":
+            angle = float(params.get("angle", 0))
+            axis = as_vector(params.get("axis", [0, 0, 1]), "axis")
+            v = as_vector(params.get("vector", [1, 0, 0]), "vector")
+            rotor = rotor_3d(angle, axis)
+            return {"rotated": rotate_vector(v, rotor).tolist()}
+
+        elif operation == "norm":
+            v = as_vector(params.get("vector") or params.get("components"), "vector")
+            return {"norm": float(np.linalg.norm(v))}
+
+        elif operation == "distance":
+            a = as_vector(params.get("a"), "a")
+            b = as_vector(params.get("b"), "b")
+            if a.shape != b.shape:
+                return {"error": "a and b must have the same length"}
+            return {"distance": float(np.linalg.norm(a - b))}
+
         else:
-            return {"error": f"Unknown operation: {operation}"}
+            return {
+                "error": f"Unknown operation: {operation}",
+                "operations": ["vector", "rotor", "rotate", "norm", "distance"],
+            }
     except Exception as e:
         return {"error": str(e)}
 
@@ -13687,84 +14163,116 @@ async def _math_theorem(params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _math_autodiff(params: dict[str, Any]) -> dict[str, Any]:
-    """Automatic differentiation: grad, jacobian, hessian, vmap, jit."""
-    from nexus.math import AutoDiff, grad, jacobian, hessian, vmap, jit
-    
+    """Automatic differentiation: grad, jacobian, hessian, vmap, value_and_grad, jit."""
+    from nexus.math import AutoDiff
+
     operation = str(params.get("operation", "grad"))
     func_str = str(params.get("function", ""))
-    
+
     if not func_str:
         return {"error": "function is required"}
-    
+
     try:
         ad = AutoDiff()
-        
-        if operation == "grad":
-            argnum = params.get("argnum", 0)
-            grad_fn = ad.grad(lambda x: eval(func_str, {"__builtins__": {}}, {"x": x, "np": np}), argnum=params.get("argnum", 0))
-            x = np.array(params.get("x", [1.0]))
-            grad_val = grad_fn(x)
-            return {"gradient": grad_val.tolist()}
-        
+
+        def compiled(x):
+            return eval(func_str, {"__builtins__": {}}, {"x": x, "np": np})
+
+        if operation in ("grad", "gradient"):
+            x = np.array(params.get("x", [1.0]), dtype=float)
+            grad_val = ad.grad(compiled, argnum=int(params.get("argnum", 0)))(x)
+            return {"gradient": np.asarray(grad_val).tolist()}
+
+        elif operation == "value_and_grad":
+            x = np.array(params.get("x", [1.0]), dtype=float)
+            value, grad_val = ad.value_and_grad(compiled)(x)
+            return {"value": float(np.asarray(value)), "gradient": np.asarray(grad_val).tolist()}
+
         elif operation == "jacobian":
-            jac_fn = ad.jacobian(lambda x: eval(func_str, {"__builtins__": {}}, {"x": x}))
-            x = np.array(params.get("x", [1.0]))
-            jac = jac_fn(x)
-            return {"jacobian": jac.tolist()}
-        
+            x = np.array(params.get("x", [1.0]), dtype=float)
+            jac = ad.jacobian(compiled)(x)
+            return {"jacobian": np.asarray(jac).tolist()}
+
         elif operation == "hessian":
-            hess_fn = ad.hessian(lambda x: eval(func_str, {"__builtins__": {}}, {"x": x}))
-            x = np.array(params.get("x", [1.0]))
-            hess = hess_fn(x)
-            return {"hessian": hess.tolist()}
-        
+            x = np.array(params.get("x", [1.0]), dtype=float)
+            hess = ad.hessian(compiled)(x)
+            return {"hessian": np.asarray(hess).tolist()}
+
         elif operation == "vmap":
-            batched_func = vmap(lambda x: eval(func_str, {"__builtins__": {}}, {"x": x, "np": np}))
-            xs = np.array(params.get("xs", [[1.0], [2.0]]))
-            results = batched_func(xs)
-            return {"results": results.tolist()}
-        
+            xs = np.array(params.get("xs", [[1.0], [2.0]]), dtype=float)
+            results = ad.vmap(compiled)(xs)
+            return {"results": np.asarray(results).tolist()}
+
+        elif operation == "jit":
+            # jit compiles the function; evaluation is the observable behaviour.
+            x = np.array(params.get("x", [1.0]), dtype=float)
+            return {"result": np.asarray(ad.jit(compiled)(x)).tolist()}
+
         else:
-            return {"error": f"Unknown operation: {operation}"}
+            return {
+                "error": f"Unknown operation: {operation}",
+                "operations": ["grad", "value_and_grad", "jacobian", "hessian", "vmap", "jit"],
+            }
     except Exception as e:
-        return {"error": str(e)}
+        hint = ""
+        if "implicitly created" in str(e):
+            hint = (
+                " grad needs a scalar function; use a reduction such as "
+                "(x**2).sum() rather than x**2."
+            )
+        return {"error": f"{e}.{hint}" if hint else str(e)}
+
 
 
 async def _math_optimize(params: dict[str, Any]) -> dict[str, Any]:
     """Optimization: gradient descent, BFGS, L-BFGS, Adam, global optimization."""
-    from nexus.math import Optimizer, minimize, root_find, OptimizerType
-    
+    from nexus.math import Optimizer
+
     operation = str(params.get("operation", "minimize"))
-    
+
     try:
         optimizer = Optimizer()
-        
+
+        def compiled(x):
+            return eval(
+                str(params.get("function", "np.sum(x**2)")),
+                {"__builtins__": {}},
+                {"x": x, "np": np},
+            )
+
         if operation == "minimize":
-            func_str = str(params.get("function", ""))
-            x0 = np.array(params.get("x0", [0.0]))
-            method = str(params.get("method", "BFGS"))
-            
-            def func(x):
-                return eval(params.get("function", "sum(x**2)"), {"__builtins__": {}}, {"x": x, "np": np})
-            
-            result = minimize(func, x0, method=method)
-            return {"x": result.x.tolist(), "fun": result.fun, "success": result.success, "message": result.message}
-        
+            x0 = np.array(params.get("x0", [0.0]), dtype=float)
+            method = params.get("method")
+            result = optimizer.minimize(
+                compiled,
+                x0,
+                method=str(method) if method else None,
+                bounds=params.get("bounds"),
+                constraints=params.get("constraints"),
+            )
+            return {
+                "x": np.asarray(result.x).tolist(),
+                "fun": float(result.fun),
+                "success": bool(result.success),
+                "message": result.message,
+                "iterations": int(getattr(result, "nit", 0) or 0),
+            }
+
         elif operation == "root_find":
-            func_str = str(params.get("function", ""))
-            x0 = np.array(params.get("x0", [0.0]))
-            method = str(params.get("method", "hybr"))
-            
-            def func(x):
-                return eval(params.get("function", "x"), {"__builtins__": {}}, {"x": x, "np": np})
-            
-            result = root_find(func, x0, method)
-            return {"x": result.x.tolist(), "success": result.success}
-        
+            from nexus.math import root_find
+
+            x0 = np.array(params.get("x0", [0.0]), dtype=float)
+            result = root_find(compiled, x0, str(params.get("method", "hybr")))
+            return {"x": np.asarray(result.x).tolist(), "success": bool(result.success)}
+
         else:
-            return {"error": f"Unknown operation: {operation}"}
+            return {
+                "error": f"Unknown operation: {operation}",
+                "operations": ["minimize", "root_find"],
+            }
     except Exception as e:
         return {"error": str(e)}
+
 
 
 # =============================================================================
@@ -13772,49 +14280,63 @@ async def _math_optimize(params: dict[str, Any]) -> dict[str, Any]:
 # =============================================================================
 
 async def _physics_classical(params: dict[str, Any]) -> dict[str, Any]:
-    """Classical mechanics: Hamiltonian/Lagrangian systems, symplectic integrators."""
-    from nexus.physics import ClassicalMechanics, harmonic_oscillator, State
-    from nexus.physics.classical import kepler_problem, double_pendulum
-    
-    operation = str(params.get("operation", "simulate"))
-    
+    """Classical mechanics: simulate a harmonic oscillator or Kepler orbit."""
+    from nexus.physics import State, harmonic_oscillator
+    from nexus.physics.classical import kepler_problem
+
+    operation = str(params.get("operation") or "harmonic_oscillator").strip().lower()
+
     try:
+        dt = float(params.get("dt", 0.1))
+        steps = int(params.get("steps", 100))
+        if steps < 1:
+            return {"error": "steps must be >= 1"}
+
         if operation == "harmonic_oscillator":
-            k = float(params.get("k", 1.0))
-            m = float(params.get("m", 1.0))
-            system = harmonic_oscillator(k=k, m=m)
-            
-            q0 = np.array(params.get("q0", [1.0]))
-            p0 = np.array(params.get("p0", [0.0]))
-            dt = float(params.get("dt", 0.1))
-            steps = int(params.get("steps", 100))
-            
-            state = State(q=np.array([float(p) for p in params.get("q0", [1.0])]), p=np.array([float(p) for p in params.get("p0", [0.0])]))
-            traj = system.hamiltonian.simulate(state, dt=float(params.get("dt", 0.1)), steps=int(params.get("steps", 100)))
-            
-            return {
-                "positions": [s.q.tolist() for s in traj.states],
-                "momenta": [s.p.tolist() for s in traj.states],
-                "times": traj.times.tolist()
-            }
-        
+            system = harmonic_oscillator(k=float(params.get("k", 1.0)), m=float(params.get("m", 1.0)))
+            default_q, default_p = [1.0], [0.0]
         elif operation == "kepler":
-            GM = float(params.get("GM", 1.0))
-            m = float(params.get("m", 1.0))
-            system = kepler_problem(GM=GM, m=m)
-            # ... similar simulation
-        
+            system = kepler_problem(GM=float(params.get("GM", 1.0)), m=float(params.get("m", 1.0)))
+            default_q, default_p = [1.0, 0.0], [0.0, 1.0]
         elif operation == "double_pendulum":
-            l1 = float(params.get("l1", 1.0))
-            l2 = float(params.get("l2", 1.0))
-            m1 = float(params.get("m1", 1.0))
-            m2 = float(params.get("m2", 1.0))
-            g = float(params.get("g", 9.81))
-            system = double_pendulum(l1=l1, l2=l2, m1=m1, m2=m2, g=g)
-            # ... similar simulation
-        
+            # Withdrawn rather than approximated: the engine only supports
+            # separable H(q,p) = T(p) + V(q), and a double pendulum's kinetic
+            # energy depends on the angles.
+            return {
+                "error": (
+                    "double_pendulum is unavailable: its Hamiltonian is "
+                    "non-separable, which this engine does not support"
+                ),
+                "operations": ["harmonic_oscillator", "kepler"],
+            }
         else:
-            return {"error": f"Unknown operation: {operation}"}
+            return {
+                "error": f"Unknown operation: {operation}",
+                "operations": ["harmonic_oscillator", "kepler"],
+            }
+
+        q0 = np.array(params.get("q0", default_q), dtype=float)
+        p0 = np.array(params.get("p0", default_p), dtype=float)
+        if q0.shape != p0.shape:
+            return {
+                "error": "q0 and p0 must have the same length",
+                "q0_shape": list(q0.shape),
+                "p0_shape": list(p0.shape),
+            }
+
+        trajectory = system.simulate(State(q=q0, p=p0), dt=dt, steps=steps)
+        total = len(trajectory.states)
+        # Keep the payload bounded: sample at most 200 points from the run.
+        stride = max(1, total // 200)
+        indices = list(range(0, total, stride))
+        return {
+            "operation": operation,
+            "positions": [_plain(trajectory.states[i].q) for i in indices],
+            "momenta": [_plain(trajectory.states[i].p) for i in indices],
+            "times": [float(trajectory.times[i]) for i in indices],
+            "states": total,
+            "stride": stride,
+        }
     except Exception as e:
         return {"error": str(e)}
 
@@ -13846,31 +14368,55 @@ async def _physics_integrate(params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _physics_rigid_body(params: dict[str, Any]) -> dict[str, Any]:
-    """Rigid body dynamics: Newton-Euler, collision detection, contact resolution."""
-    from nexus.physics.rigid_body import RigidBody, RigidBodySystem, Sphere, Box, Vec3, Quaternion, InertiaTensor
-    
+    """Rigid body dynamics: create a body and report its mass and inertia tensor."""
+    from nexus.physics.rigid_body import RigidBody, InertiaTensor
+
     operation = str(params.get("operation", "create"))
-    
+
     try:
         if operation == "create":
             mass = float(params.get("mass", 1.0))
             shape = str(params.get("shape", "sphere"))
-            radius = float(params.get("radius", 1.0))
-            
+
             body = RigidBody(mass=mass)
             if shape == "sphere":
+                radius = float(params.get("radius", 1.0))
                 body.inertia = InertiaTensor.sphere(mass, radius)
+                geometry = {"radius": radius}
             elif shape == "box":
-                extents = params.get("extents", [1, 1, 1])
+                extents = [float(x) for x in params.get("extents", [1, 1, 1])]
+                if len(extents) != 3:
+                    return {"error": "extents must have exactly 3 components"}
                 body.inertia = InertiaTensor.box(mass, *extents)
-            
-            return {"body_id": id(body), "mass": mass, "shape": shape}
-        
-        elif operation == "simulate":
-            return {"status": "simulated"}
-        
+                geometry = {"extents": extents}
+            else:
+                return {
+                    "error": f"Unknown shape: {shape}",
+                    "shapes": ["sphere", "box"],
+                }
+
+            tensor = body.inertia
+            return {
+                "mass": mass,
+                "shape": shape,
+                **geometry,
+                # A python object id was returned here before; it changes on
+                # every call and tells a caller nothing. The tensor does.
+                "inertia": {
+                    "Ixx": tensor.Ixx,
+                    "Iyy": tensor.Iyy,
+                    "Izz": tensor.Izz,
+                    "Ixy": tensor.Ixy,
+                    "Ixz": tensor.Ixz,
+                    "Iyz": tensor.Iyz,
+                },
+            }
+
         else:
-            return {"error": f"Unknown operation: {operation}"}
+            return {
+                "error": f"Unknown operation: {operation}",
+                "operations": ["create"],
+            }
     except Exception as e:
         return {"error": str(e)}
 
@@ -13883,43 +14429,87 @@ async def _physics_diff(params: dict[str, Any]) -> dict[str, Any]:
     
     try:
         if operation == "simulate":
-            system_str = str(params.get("system", ""))
-            q0 = np.array(params.get("q0", [0.0]))
-            v0 = np.array(params.get("v0", [0.0]))
-            steps = int(params.get("steps", 100))
+            q0 = np.array(params.get("q0", [0.0]), dtype=float)
+            v0 = np.array(params.get("v0", [0.0]), dtype=float)
+            if v0.shape != q0.shape:
+                return {
+                    "error": "q0 and v0 must have the same shape",
+                    "q0_shape": list(q0.shape),
+                    "v0_shape": list(v0.shape),
+                }
+            steps = max(1, int(params.get("steps", 100)))
             dt = float(params.get("dt", 0.01))
-            
+            k = float(params.get("k", 1.0))
+            c = float(params.get("c", 0.1))
+            m = float(params.get("m", 1.0))
+
             def system(q, v):
-                k = float(params.get("k", 1.0))
-                c = float(params.get("c", 0.1))
-                m = float(params.get("m", 1.0))
-                a = -k/m * q - c/m * v
-                return np.array([a]), np.array([0.0])
-            
+                # Shapes must match q0/v0 exactly; wrapping a in [..] produced a
+                # (1, 1) step against a (1,) state, which numpy refused to
+                # broadcast.
+                acceleration = -k / m * q - c / m * v
+                return acceleration, np.zeros_like(q)
+
             sim = DiffSim(system, dt=dt)
             result = sim.simulate(q0, v0, steps)
             return {
-                "trajectory": [(np.array(q).tolist(), np.array(v).tolist()) for q, v in result.trajectory],
-                "final_state": {"q": result.final_state[0].tolist(), "v": result.final_state[1].tolist()}
+                "trajectory": [
+                    {"q": np.asarray(q).tolist(), "v": np.asarray(v).tolist()}
+                    for q, v in result.trajectory
+                ],
+                "final_state": {
+                    "q": np.asarray(result.final_state[0]).tolist(),
+                    "v": np.asarray(result.final_state[1]).tolist(),
+                },
             }
-        
+
         elif operation == "optimize":
-            target = np.array(params.get("target", [0.0]))
-            result = DiffSim(lambda q, v: (np.array([0.0]), np.array([0.0])), dt=0.01).optimize_trajectory(
-                q0=np.array([0.0]), v0=np.array([0.0]), target=target, steps=10
+            q0 = np.array(params.get("q0", [0.0]), dtype=float)
+            v0 = np.array(params.get("v0", [0.0]), dtype=float)
+            target = np.array(params.get("target", [0.0]), dtype=float)
+            if v0.shape != q0.shape or target.shape != q0.shape:
+                return {"error": "q0, v0 and target must have the same shape"}
+            dt = float(params.get("dt", 0.01))
+            steps = max(1, int(params.get("steps", 10)))
+            k = float(params.get("k", 1.0))
+            c = float(params.get("c", 0.1))
+            m = float(params.get("m", 1.0))
+
+            def system(q, v):
+                return -k / m * q - c / m * v, np.zeros_like(q)
+
+            sim = DiffSim(system, dt=dt)
+            result = sim.optimize_trajectory(
+                q0=q0,
+                v0=v0,
+                target=target,
+                steps=steps,
+                dt=dt,
+                lr=float(params.get("lr", 0.01)),
+                iterations=int(params.get("iterations", 100)),
             )
-            return {"optimized_trajectory": [(np.array(q).tolist(), np.array(v).tolist()) for q, v in result.trajectory]}
-        
+            return {
+                "optimized_trajectory": [
+                    {"q": np.asarray(q).tolist(), "v": np.asarray(v).tolist()}
+                    for q, v in result.trajectory
+                ],
+            }
+
         elif operation == "inverse_dynamics":
-            q = np.array(params.get("q", [0.0]))
-            v = np.array(params.get("v", [0.0]))
-            a = np.array(params.get("a", [0.0]))
-            sim = DiffSim(lambda q, v: (np.array([0.0]), np.array([0.0])), dt=0.01)
+            q = np.array(params.get("q", [0.0]), dtype=float)
+            v = np.array(params.get("v", [0.0]), dtype=float)
+            a = np.array(params.get("a", [0.0]), dtype=float)
+            if not (q.shape == v.shape == a.shape):
+                return {"error": "q, v and a must have the same shape"}
+            sim = DiffSim(lambda qq, vv: (np.zeros_like(qq), np.zeros_like(qq)), dt=0.01)
             forces = sim.inverse_dynamics(q, v, a)
-            return {"forces": forces.tolist()}
-        
+            return {"forces": np.asarray(forces).tolist()}
+
         else:
-            return {"error": f"Unknown operation: {operation}"}
+            return {
+                "error": f"Unknown operation: {operation}",
+                "operations": ["simulate", "optimize", "inverse_dynamics"],
+            }
     except Exception as e:
         return {"error": str(e)}
 
@@ -13930,204 +14520,478 @@ async def _physics_diff(params: dict[str, Any]) -> dict[str, Any]:
 
 async def _reasoning_logic(params: dict[str, Any]) -> dict[str, Any]:
     """Formal logic: Lean 4, Z3, Coq backends with tactic automation."""
-    from nexus.reasoning import LogicEngine, prove, verify, Theorem, Proof
-    
+    from nexus.reasoning import LogicEngine, Proof, Theorem
+    from nexus.reasoning.logic import ProofStatus
+
     operation = str(params.get("operation", "prove"))
-    
+
+    def status_text(status: Any) -> str:
+        # ProofStatus is an Enum, not a str enum: comparing it to "proved" is
+        # always False, which silently reported every verification as failed.
+        return str(getattr(status, "value", status))
+
     try:
         if operation == "prove":
             theorem_stmt = str(params.get("theorem", ""))
-            backend = str(params.get("backend", "lean4"))
-            tactics = params.get("tactics")
-            
             if not theorem_stmt:
                 return {"error": "theorem statement is required"}
-            
-            thm = Theorem(name="auto", statement=theorem_stmt)
-            engine = LogicEngine(primary_backend=backend)
-            result = engine.prove(thm, tactics=tactics)
-            
-            return {
-                "status": result.status.value,
+
+            backend = str(params.get("backend", "lean4"))
+            tactics = params.get("tactics")
+            theorem = Theorem(name="auto", statement=theorem_stmt)
+            result = LogicEngine(primary_backend=backend).prove(theorem, tactics=tactics)
+
+            payload: dict[str, Any] = {
+                "status": status_text(result.status),
                 "proof": result.proof_script,
-                "error": result.error_message,
                 "tactics_used": result.tactics_used,
-                "time_elapsed": result.time_elapsed
+                "time_elapsed": result.time_elapsed,
             }
-        
+            # Only surface an error key when there is one: a null under "error"
+            # reads as a failed call even when the proof succeeded.
+            if result.error_message:
+                payload["error"] = result.error_message
+            return payload
+
         elif operation == "verify":
-            proof_script = str(params.get("proof", ""))
             theorem_stmt = str(params.get("theorem", ""))
-            thm = Theorem(name="verify", statement=theorem_stmt)
-            engine = LogicEngine()
-            result = engine.verify(Proof(theorem=theorem_stmt, status=ProofStatus.PROVED, proof_script=proof_script), Theorem(name="t", statement=theorem_stmt))
-            return {"verified": result.status == "proved"}
-        
+            if not theorem_stmt:
+                return {"error": "theorem statement is required"}
+
+            # Proof.theorem is a Theorem object, not a statement string, and
+            # ProofStatus was never imported here at all (NameError on this path).
+            theorem = Theorem(name="verify", statement=theorem_stmt)
+            proof = Proof(
+                theorem=theorem,
+                status=ProofStatus.PROVED,
+                proof_script=str(params.get("proof") or "") or None,
+            )
+            result = LogicEngine().verify(proof, theorem)
+            return {
+                "verified": result.status == ProofStatus.PROVED,
+                "status": status_text(result.status),
+                "error": result.error_message,
+            }
+
         else:
-            return {"error": f"Unknown operation: {operation}"}
+            return {
+                "error": f"Unknown operation: {operation}",
+                "operations": ["prove", "verify"],
+            }
     except Exception as e:
         return {"error": str(e)}
+
+
+def _bn_topological_order(nodes: dict[str, Any], edges: list[tuple[str, str]]) -> list[str]:
+    """Kahn's algorithm; raises on cycles so a bad graph fails loudly."""
+    incoming = {name: 0 for name in nodes}
+    for parent, child in edges:
+        if child in incoming:
+            incoming[child] += 1
+        if parent not in incoming:
+            incoming[parent] = 0
+    queue = [name for name, degree in incoming.items() if degree == 0]
+    order: list[str] = []
+    while queue:
+        node = queue.pop(0)
+        order.append(node)
+        for parent, child in edges:
+            if parent != node:
+                continue
+            incoming[child] -= 1
+            if incoming[child] == 0:
+                queue.append(child)
+    if len(order) != len(incoming):
+        raise ValueError("causal graph has a cycle; Bayesian networks must be acyclic")
+    return order
+
+
+def _bn_condition_key(parents: list[str], assignment: dict[str, bool]) -> str:
+    return ",".join("true" if assignment[parent] else "false" for parent in parents)
+
+
+def _bn_sample_once(
+    nodes: dict[str, Any],
+    edges: list[tuple[str, str]],
+    order: list[str],
+    rng: Any,
+) -> dict[str, bool]:
+    """Draw one full assignment from the prior.
+
+    Evidence is deliberately *not* applied here. Forcing an observed node to its
+    observed value while still drawing its ancestors from the prior is clamping,
+    not conditioning: it yields P(rain) = 0.2 when asked for P(rain | wet).
+    Evidence is handled after generation by discarding non-matching draws.
+    """
+    assignment: dict[str, bool] = {}
+    for node in order:
+        spec = nodes[node] if isinstance(nodes.get(node), dict) else {}
+        parents = [str(p) for p in spec.get("parents", [])] or [
+            parent for parent, child in edges if child == node
+        ]
+        probs = spec.get("probs", [0.5, 0.5])
+        if parents:
+            key = _bn_condition_key(parents, assignment)
+            table = probs.get(key) if isinstance(probs, dict) else None
+            if table is None:
+                raise ValueError(
+                    f"node '{node}' needs probs['{key}'] for parents {parents}"
+                )
+            p_true = float(table[1])
+        else:
+            if isinstance(probs, dict):
+                raise ValueError(f"root node '{node}' needs probs as [p_false, p_true]")
+            p_true = float(probs[1])
+        assignment[node] = bool(rng.random() < p_true)
+    return assignment
 
 
 async def _reasoning_probabilistic(params: dict[str, Any]) -> dict[str, Any]:
-    """Probabilistic reasoning: Bayesian networks, MCMC, variational inference."""
-    from nexus.reasoning import ProbabilisticEngine, infer, sample, BayesianNetwork
-    
-    operation = str(params.get("operation", "infer"))
-    
+    """Discrete Bayesian networks: forward sampling and evidence-conditioned queries.
+
+    ``nodes`` maps a name to ``{"probs": [p_false, p_true]}`` for roots, or
+    ``{"parents": [...], "probs": {"true,false": [p_false, p_true], ...}}``.
+    Probabilities are returned as P(node = true); ``counts`` keeps the sample.
+    """
+    import random
+
+    operation = str(params.get("operation", "sample"))
+    nodes = params.get("nodes") or {}
+    edges_raw = params.get("edges") or []
+    edges = [(str(a), str(b)) for a, b in edges_raw]
+
+    if not isinstance(nodes, dict) or not nodes:
+        return {
+            "error": "nodes is required",
+            "example": {
+                "nodes": {
+                    "rain": {"probs": [0.8, 0.2]},
+                    "wet": {"parents": ["rain"], "probs": {"false": [0.9, 0.1], "true": [0.3, 0.7]}},
+                },
+                "edges": [["rain", "wet"]],
+            },
+        }
+
+    evidence_raw = params.get("evidence") or {}
+    if not isinstance(evidence_raw, dict):
+        return {"error": "evidence must be an object of node -> boolean"}
+    evidence = {str(k): bool(v) for k, v in evidence_raw.items()}
+    unknown = [node for node in evidence if node not in nodes]
+    if unknown:
+        return {"error": f"evidence names unknown nodes: {unknown}", "nodes": sorted(nodes)}
+
+    if operation == "create_network":
+        try:
+            order = _bn_topological_order(nodes, edges)
+        except ValueError as exc:
+            return {"error": str(exc)}
+        return {"network_created": True, "nodes": list(nodes), "edges": [list(e) for e in edges], "order": order}
+
+    if operation not in ("sample", "infer", "query"):
+        return {
+            "error": f"Unknown operation: {operation}",
+            "operations": ["create_network", "sample", "infer"],
+        }
+
     try:
-        if operation == "infer":
-            model_str = str(params.get("model", ""))
-            evidence = params.get("evidence", {})
-            method = str(params.get("method", "mcmc"))
-            
-            engine = ProbabilisticEngine()
-            return {"samples": {}, "note": "Model definition required"}
-        
-        elif operation == "sample":
-            model_str = str(params.get("model", ""))
-            num_samples = int(params.get("num_samples", 1000))
-            warmup = int(params.get("warmup", 100))
-            
-            engine = ProbabilisticEngine()
-            return {"note": "Model definition required"}
-        
-        elif operation == "create_network":
-            nodes = params.get("nodes", {})
-            edges = params.get("edges", [])
-            
-            network = BayesianNetwork(nodes=list(nodes.keys()), edges=edges)
-            return {"network_created": True, "nodes": list(nodes.keys())}
-        
-        else:
-            return {"error": f"Unknown operation: {operation}"}
-    except Exception as e:
-        return {"error": str(e)}
+        order = _bn_topological_order(nodes, edges)
+    except ValueError as exc:
+        return {"error": str(exc)}
+
+    n = int(params.get("num_samples", params.get("n", 1000)))
+    n = max(1, min(n, 200_000))
+    seed = params.get("seed")
+    rng = random.Random(int(seed)) if seed is not None else random.Random()
+
+    generated: list[dict[str, bool]] = []
+    try:
+        for _ in range(n):
+            generated.append(_bn_sample_once(nodes, edges, order, rng))
+    except ValueError as exc:
+        return {"error": str(exc)}
+
+    # Rejection sampling: keep the draws consistent with the evidence.
+    retained = generated
+    if evidence:
+        retained = [
+            row
+            for row in generated
+            if all(row.get(node) == value for node, value in evidence.items())
+        ]
+        if not retained:
+            return {
+                "error": "no samples matched the evidence; raise num_samples",
+                "samples": n,
+                "evidence": evidence,
+            }
+
+    total = len(retained)
+    totals = {node: sum(1 for row in retained if row[node]) for node in order}
+    probabilities = {node: totals[node] / total for node in order}
+    payload: dict[str, Any] = {
+        "operation": operation,
+        "samples": n,
+        "evidence": evidence,
+        # P(node = true), conditioned on the evidence when any was supplied.
+        "probabilities": probabilities,
+        "counts": {node: {"true": totals[node], "false": total - totals[node]} for node in order},
+        "seed": seed,
+    }
+
+    query = str(params.get("query") or "")
+    if operation in ("infer", "query") and query:
+        if query not in nodes:
+            return {"error": f"query names an unknown node: {query}", "nodes": sorted(nodes)}
+        true_count = totals[query]
+        payload["query"] = query
+        payload["posterior"] = {
+            "p_true": true_count / total,
+            "p_false": 1 - true_count / total,
+            "matching_samples": total,
+            "method": "rejection-sampling",
+        }
+
+    return payload
+
+
+_CAUSAL_ENGINE: Any = None
+
+
+def _causal_engine() -> Any:
+    """One engine per process so create_model then intervene works across calls."""
+    global _CAUSAL_ENGINE
+    if _CAUSAL_ENGINE is None:
+        from nexus.reasoning import CausalEngine
+
+        _CAUSAL_ENGINE = CausalEngine()
+    return _CAUSAL_ENGINE
+
+
+def _causal_equation(expression: str) -> Any:
+    if not expression:
+        raise ValueError("equation expression is required")
+    code = compile(expression, "<causal-equation>", "eval")
+
+    def equation(parents: dict[str, Any], noise: Any) -> Any:
+        namespace = {"np": np, "noise": noise, **parents}
+        return np.asarray(eval(code, {"__builtins__": {}}, namespace), dtype=float)
+
+    return equation
+
+
+def _causal_noise(spec: Any) -> Any:
+    std = 0.0
+    if isinstance(spec, dict):
+        std = float(spec.get("std", 0.0))
+    elif isinstance(spec, (int, float)):
+        std = float(spec)
+    if std <= 0:
+        return lambda n: np.zeros(n, dtype=float)
+    return lambda n: np.random.normal(0.0, std, n)
+
+
+def _summarize_samples(samples: dict[str, Any]) -> dict[str, Any]:
+    summary: dict[str, Any] = {}
+    for node, values in samples.items():
+        array = np.asarray(values, dtype=float).ravel()
+        summary[node] = {
+            "mean": float(array.mean()) if array.size else 0.0,
+            "std": float(array.std()) if array.size else 0.0,
+        }
+    return summary
 
 
 async def _reasoning_causal(params: dict[str, Any]) -> dict[str, Any]:
-    """Causal reasoning: do-calculus, counterfactuals, mediation, instrumental variables."""
-    from nexus.reasoning import CausalEngine, CausalModel, CausalGraph, intervene, counterfactual, mediate, discover_causal, iv_estimate
-    
+    """Causal reasoning: build structural models, then intervene or mediate."""
     operation = str(params.get("operation", "create_model"))
-    
+
     try:
+        engine = _causal_engine()
+        graph_name = str(params.get("graph") or params.get("name") or "default")
+        model_name = str(params.get("model") or params.get("name") or "default")
+
         if operation == "create_graph":
-            nodes = params.get("nodes", [])
-            edges = params.get("edges", [])
-            graph = create_graph(nodes, edges)
-            return {"graph": {"nodes": list(graph.nodes), "edges": list(graph.edges)}}
-        
+            nodes = [str(n) for n in params.get("nodes", [])]
+            edges = [(str(a), str(b)) for a, b in params.get("edges", [])]
+            if not nodes:
+                return {"error": "nodes is required"}
+            graph = engine.create_graph(graph_name, nodes, edges)
+            return {"graph": graph_name, "nodes": list(graph.nodes), "edges": [list(e) for e in graph.edges]}
+
         elif operation == "create_model":
-            graph = CausalGraph(nodes=params.get("nodes", []), edges=params.get("edges", []))
-            equations = params.get("equations", {})
-            noise = params.get("noise", {})
-            model = create_model(graph, equations, noise)
-            return {"model_created": True}
-        
+            nodes = [str(n) for n in params.get("nodes", [])]
+            edges = [(str(a), str(b)) for a, b in params.get("edges", [])]
+            equations_raw = params.get("equations") or {}
+            if not isinstance(equations_raw, dict) or not equations_raw:
+                return {
+                    "error": "equations is required",
+                    "example": {"equations": {"y": "2*x + noise"}, "noise": {"y": {"std": 1.0}}},
+                }
+
+            graph = engine.create_graph(graph_name, nodes or list(equations_raw), edges)
+            noise_raw = params.get("noise") or {}
+            equations = {str(node): _causal_equation(str(expr)) for node, expr in equations_raw.items()}
+            noise = {
+                str(node): _causal_noise(noise_raw.get(node, {})) for node in equations
+            }
+            engine.create_model(model_name, graph, equations, noise)
+            return {
+                "model": model_name,
+                "nodes": list(graph.nodes),
+                "equations": [str(n) for n in equations],
+            }
+
         elif operation == "intervene":
-            model = params.get("model")
-            variable = str(params.get("variable", ""))
-            value = params.get("value")
-            return {"intervened": True}
-        
-        elif operation == "counterfactual":
-            evidence = params.get("evidence", {})
-            intervention = params.get("intervention", {})
-            target = str(params.get("target", ""))
-            return {"counterfactual": 0.0}
-        
+            interventions = params.get("interventions") or {}
+            if not isinstance(interventions, dict) or not interventions:
+                return {"error": "interventions is required", "example": {"interventions": {"x": 1.0}}}
+            samples = engine.intervene(model_name, interventions)
+            return {"model": model_name, "interventions": interventions, "summary": _summarize_samples(samples)}
+
+        elif operation == "sample":
+            model = engine.models.get(model_name)
+            if model is None:
+                return {"error": f"Unknown model: {model_name}", "models": sorted(engine.models)}
+            n = max(1, int(params.get("n", 100)))
+            return {"model": model_name, "n": n, "summary": _summarize_samples(model.sample(n=n))}
+
         elif operation == "mediate":
-            treatment = str(params.get("treatment", ""))
-            outcome = str(params.get("outcome", ""))
-            mediator = str(params.get("mediator", ""))
-            return {"total_effect": 0.0, "direct_effect": 0.0, "indirect_effect": 0.0}
-        
-        elif operation == "discover":
-            data = np.array(params.get("data", []))
-            variables = params.get("variables", [])
-            method = str(params.get("method", "pc"))
-            alpha = float(params.get("alpha", 0.05))
-            
-            discovery = CausalDiscovery(method=method)
-            graph = discovery.discover(data, variables, alpha)
-            return {"graph": {"nodes": list(graph.nodes), "edges": list(graph.edges)}}
-        
-        elif operation == "iv_estimate":
-            data = np.array(params.get("data", []))
-            variables = params.get("variables", [])
-            instrument = str(params.get("instrument", ""))
-            treatment = str(params.get("treatment", ""))
-            outcome = str(params.get("outcome", ""))
-            
-            iv = InstrumentalVariable(instrument, treatment, outcome)
-            return iv.estimate(data, variables)
-        
+            return {
+                "model": model_name,
+                **engine.mediate(
+                    model_name,
+                    str(params.get("treatment", "")),
+                    str(params.get("outcome", "")),
+                    str(params.get("mediator", "")),
+                ),
+            }
+
+        elif operation == "counterfactual":
+            model = engine.models.get(model_name)
+            if model is None:
+                return {"error": f"Unknown model: {model_name}", "models": sorted(engine.models)}
+            intervention = params.get("intervention") or {}
+            target = str(params.get("target", ""))
+            if not target:
+                return {"error": "target is required"}
+            n = max(1, int(params.get("n", 500)))
+            samples = model.sample(n=n, interventions=intervention or None)
+            if target not in samples:
+                return {"error": f"Unknown target: {target}", "nodes": sorted(samples)}
+            array = np.asarray(samples[target], dtype=float).ravel()
+            # The engine's counterfactual() returns a hardcoded 0.0, so this
+            # reports an interventional mean and says so rather than inventing
+            # a unit-level counterfactual it cannot compute.
+            return {
+                "target": target,
+                "intervention": intervention,
+                "expected_value": float(array.mean()),
+                "method": "interventional-sampling",
+                "limitation": "no noise abduction; E[target | do(intervention)], not a unit-level counterfactual",
+                "n": n,
+            }
+
         else:
-            return {"error": f"Unknown operation: {operation}"}
+            return {
+                "error": f"Unknown operation: {operation}",
+                "operations": ["create_graph", "create_model", "intervene", "sample", "mediate", "counterfactual"],
+            }
     except Exception as e:
         return {"error": str(e)}
 
 
+def _chain_payload(chain: Any) -> dict[str, Any]:
+    """Render a ReasoningChain as its steps plus the final expression."""
+    steps = list(getattr(chain, "steps", []) or [])
+    rendered = [
+        {"step": str(step[0]), "expression": str(step[1]), "rule": str(step[2])}
+        for step in steps
+        if len(step) >= 3
+    ]
+    final = str(steps[-1][1]) if steps else ""
+    return {"result": final, "steps": rendered}
+
+
 async def _reasoning_symbolic(params: dict[str, Any]) -> dict[str, Any]:
-    """Symbolic reasoning: expression manipulation, pattern matching, constraint solving."""
-    from nexus.reasoning import SymbolicReasoner, simplify, solve, factor, expand, differentiate, integrate, prove_identity
-    
+    """Symbolic reasoning: rule-driven rewriting with an inspectable step trace."""
+    from nexus.reasoning import SymbolicReasoner
+
     operation = str(params.get("operation", "simplify"))
-    
+
     try:
         reasoner = SymbolicReasoner()
-        
+
         if operation == "simplify":
             expr = str(params.get("expression", ""))
-            result = simplify(expr)
-            return {"result": str(result.expression), "steps": result.steps}
-        
+            if not expr:
+                return {"error": "expression is required"}
+            return _chain_payload(reasoner.simplify(expr, max_steps=int(params.get("max_steps", 100))))
+
         elif operation == "solve":
-            equation = str(params.get("equation", ""))
+            equation = str(params.get("equation") or params.get("expression") or "")
+            if not equation:
+                return {"error": "equation is required"}
             variable = params.get("variable")
-            result = solve(equation, variable)
-            return {"solutions": [str(s) for s in result]}
-        
-        elif operation == "factor":
-            expr = str(params.get("expression", ""))
-            result = factor(expr)
-            return {"result": str(result.expression)}
-        
-        elif operation == "expand":
-            expr = str(params.get("expression", ""))
-            result = expand(expr)
-            return {"result": str(result.expression)}
-        
+            solutions = reasoner.solve(equation, variable)
+            return {"solutions": [str(s) for s in solutions]}
+
+        elif operation == "solve_system":
+            equations = params.get("equations") or []
+            variables = params.get("variables") or []
+            if not equations:
+                return {"error": "equations is required"}
+            solutions = reasoner.solve_system(equations, variables)
+            return {"solutions": [{str(k): str(v) for k, v in solution.items()} for solution in solutions]}
+
         elif operation == "differentiate":
             expr = str(params.get("expression", ""))
-            variable = params.get("variable", "x")
-            order = int(params.get("order", 1))
-            result = differentiate(expr, variable, order)
-            return {"result": str(result.expression)}
-        
+            if not expr:
+                return {"error": "expression is required"}
+            chain = reasoner.differentiate(
+                expr, params.get("variable"), int(params.get("order", 1))
+            )
+            return _chain_payload(chain)
+
         elif operation == "integrate":
             expr = str(params.get("expression", ""))
-            variable = params.get("variable", "x")
+            if not expr:
+                return {"error": "expression is required"}
             limits = params.get("limits")
-            result = integrate(expr, variable, limits)
-            return {"result": str(result.expression)}
-        
+            chain = reasoner.integrate(
+                expr, params.get("variable"), tuple(limits) if limits else None
+            )
+            return _chain_payload(chain)
+
         elif operation == "prove_identity":
             lhs = str(params.get("lhs", ""))
             rhs = str(params.get("rhs", ""))
-            result = prove_identity(lhs, rhs)
-            return {"proved": "holds" in str(result).lower()}
-        
-        elif operation == "solve_system":
-            equations = params.get("equations", [])
-            variables = params.get("variables", [])
-            reasoner = SymbolicReasoner()
-            result = reasoner.solve_system(equations, variables)
-            return {"solutions": [str(s) for s in result]}
-        
+            if not lhs or not rhs:
+                return {"error": "lhs and rhs are required"}
+            payload = _chain_payload(reasoner.prove_identity(lhs, rhs))
+            difference = payload.get("result", "")
+            payload["proved"] = difference.strip() in {"0", "0.0", "True", "true"}
+            return payload
+
+        elif operation in ("expand", "factor"):
+            expr = str(params.get("expression", ""))
+            if not expr:
+                return {"error": "expression is required"}
+            return _chain_payload(getattr(reasoner, operation)(expr))
+
         else:
-            return {"error": f"Unknown operation: {operation}"}
+            return {
+                "error": f"Unknown operation: {operation}",
+                "operations": [
+                    "simplify",
+                    "expand",
+                    "factor",
+                    "differentiate",
+                    "integrate",
+                    "solve",
+                    "solve_system",
+                    "prove_identity",
+                ],
+            }
     except Exception as e:
         return {"error": str(e)}
 

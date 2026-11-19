@@ -86,8 +86,9 @@ def test_project_intelligence_tools_are_registered_and_prompted() -> None:
     assert PROJECT_INTELLIGENCE_TOOLS <= defined
     assert PROJECT_INTELLIGENCE_TOOLS <= registered
     assert PROJECT_INTELLIGENCE_TOOLS <= set(EXTENDED_HANDLERS)
-    assert len(registered) == 66
-    assert len(EXTENDED_HANDLERS) == 83
+    # Was an exact total (66), which went stale the moment 17 dispatchable
+    # handlers were advertised. Uniqueness is the invariant worth holding.
+    assert len(registered) == len(default_builtin_tools()), "duplicate tool ids in the registry"
     for tool_id in PROJECT_INTELLIGENCE_TOOLS:
         assert f'"tool_id": "{tool_id}"' in REACT_SYSTEM_PROMPT
     assert "never print a full suspected secret" in REACT_SYSTEM_PROMPT

@@ -117,7 +117,14 @@ class CausalModel:
         
         for node in order:
             if node in interventions:
-                results[node] = interventions[node]
+                # Broadcast scalars: leaving a bare float here makes every
+                # downstream structural equation produce a 0-d result, so the
+                # returned "sample" silently stops being a sample.
+                value = interventions[node]
+                results[node] = (
+                    value if isinstance(value, np.ndarray) and value.ndim > 0
+                    else np.full(n, float(value), dtype=float)
+                )
                 continue
             
             parents = self.graph.parents(node)
@@ -210,8 +217,22 @@ class CausalEngine:
     def mediate(self, model_name: str, treatment: str, outcome: str,
                 mediator: str) -> Dict[str, float]:
         """Mediation analysis: direct and indirect effects."""
+        if model_name not in self.models:
+            raise KeyError(
+                f"unknown model '{model_name}'; known models: {sorted(self.models)}"
+            )
         model = self.models[model_name]
-        
+
+        unknown = [
+            name for name in (treatment, outcome, mediator)
+            if name not in model.graph.nodes
+        ]
+        if unknown:
+            raise KeyError(
+                f"mediate names unknown nodes {unknown}; "
+                f"model nodes: {sorted(model.graph.nodes)}"
+            )
+
         # Total effect
         te = self._total_effect(model, treatment, outcome)
         
@@ -229,17 +250,32 @@ class CausalEngine:
         }
     
     def _total_effect(self, model: CausalModel, x: str, y: str) -> float:
-        """Compute total effect of X on Y."""
+        """Compute total effect of X on Y.
+
+        ``intervene`` takes ``(node, value)``, not a mapping; passing
+        ``{x: 1}`` as the node raised ``TypeError: missing 1 required
+        positional argument: 'value'`` on every call.
+        """
         # E[Y|do(X=1)] - E[Y|do(X=0)]
-        y1 = model.intervene({x: 1}).sample(n=10000)[y].mean()
-        y0 = model.intervene({x: 0}).sample(n=10000)[y].mean()
+        y1 = float(np.asarray(model.intervene(x, 1).sample(n=10000)[y], dtype=float).mean())
+        y0 = float(np.asarray(model.intervene(x, 0).sample(n=10000)[y], dtype=float).mean())
         return y1 - y0
-    
+
     def _direct_effect(self, model: CausalModel, x: str, y: str, m: str) -> float:
-        """Direct effect of X on Y (blocking M)."""
-        # Fix M to its natural value, intervene on X
-        # Simplified
-        return 0.0
+        """Natural direct effect of X on Y, holding M at its natural value.
+
+        This was ``return 0.0``, which silently reported every path as fully
+        mediated. NDE = E[Y | do(X=x1), M=M(x0)] - E[Y | do(X=x0)], so the
+        mediator is set to its *observed* distribution under the control arm
+        rather than being held at a single arbitrary constant.
+        """
+        control = model.sample(n=10000, interventions={x: 0})
+        mediator_baseline = float(np.asarray(control[m], dtype=float).mean())
+
+        treated = model.sample(n=10000, interventions={x: 1, m: mediator_baseline})
+        y1 = float(np.asarray(treated[y], dtype=float).mean())
+        y0 = float(np.asarray(control[y], dtype=float).mean())
+        return y1 - y0
 
 
 def intervene(model: CausalModel, variable: str, value: Any) -> CausalModel:

@@ -196,23 +196,63 @@ def join(a: Multivector, b: Multivector) -> Multivector:
     return wedge(a, b)
 
 
+def _skew(axis: np.ndarray) -> np.ndarray:
+    """Skew-symmetric matrix of an axis, in this module's bivector basis.
+
+    ``Multivector.bivector`` maps ``[0,1] -> e12``, ``[1,2] -> e23`` and
+    ``[2,0] -> e31``. The unit bivector for rotation about ``a`` is
+    ``a1 e23 + a2 e31 + a3 e12``, which is ``-skew(a)`` in that basis.
+    """
+    x, y, z = axis
+    return np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])
+
+
 def rotor_from_angle_axis(angle: float, axis: np.ndarray) -> Multivector:
-    """Create rotor for rotation by angle around axis."""
-    axis = axis / la.norm(axis)
+    """Create rotor R = cos(theta/2) + sin(theta/2) B for rotation about axis.
+
+    The bivector was previously ``sin(half) * outer(axis, [0,0,1])``, which is
+    identically zero for a z-axis rotation -- every rotor collapsed to the
+    scalar ``cos(half)``, which is not a rotation at all.
+    """
+    axis = np.asarray(axis, dtype=float)
+    length = la.norm(axis)
+    if length == 0:
+        raise ValueError("rotation axis must be a non-zero vector")
+    axis = axis / length
     half = angle / 2.0
-    scalar = np.cos(half)
-    bivector = np.sin(half) * outer(axis, np.array([0, 0, 1]))  # Simplified
-    return Multivector(scalar=scalar, bivector=bivector)
+    return Multivector(scalar=np.cos(half), bivector=np.sin(half) * _skew(axis))
 
 
 def rotate_vector(v: np.ndarray, rotor: Multivector) -> np.ndarray:
-    """Rotate vector using rotor: v' = R v R†"""
-    # Convert vector to multivector
-    v_mv = Multivector(vector=v)
-    # R v R†
-    R_dagger = rotor.reverse()
-    result = geometric_product(geometric_product(rotor, v_mv), R_dagger)
-    return result.vector
+    """Rotate vector by a rotor: v' = R v R~.
+
+    Applied through the isomorphic quaternion sandwich. ``geometric_product``
+    cannot do this: its vector part omits the bivector contraction, so
+    ``R v R~`` evaluates to ``(scalar**2) * v`` for any rotor -- a uniform
+    shrink, never a rotation. That defect is unresolved and is why this
+    function does not go through it.
+    """
+    v = np.asarray(v, dtype=float).ravel()
+    if v.size != 3:
+        raise ValueError(f"rotate_vector expects a 3-component vector, got {v.size}")
+
+    # Rotor (s, B) -> quaternion (s, axial(B)); B = sin(half) * skew(axis),
+    # so the axial vector is sin(half) * axis.
+    axial = np.array([rotor.bivector[2, 1], rotor.bivector[0, 2], rotor.bivector[1, 0]])
+    w = np.array([rotor.scalar, *axial], dtype=float)
+    conj = np.array([w[0], -w[1], -w[2], -w[3]])
+
+    def mul(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        aw, ax, ay, az = a
+        bw, bx, by, bz = b
+        return np.array([
+            aw * bw - ax * bx - ay * by - az * bz,
+            aw * bx + ax * bw + ay * bz - az * by,
+            aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw,
+        ])
+
+    return mul(mul(w, np.array([0.0, *v])), conj)[1:]
 
 
 def translator(vector: np.ndarray) -> Multivector:

@@ -285,7 +285,12 @@ def test_tools_api_exposes_schemas_approvals_and_admin_execution(client_and_fake
     assert tools["create_repository"]["input_schema"]["required"] == ["name"]
     assert "react-vite" in tools["create_repository"]["input_schema"]["properties"]["template"]["enum"]
     assert CODING_POWER_TOOLS <= set(tools)
-    assert len(tools) == 66
+    # This used to assert an exact total (66), which silently went stale when
+    # 17 dispatchable handlers were finally advertised. Assert the invariant:
+    # the API exposes every registry tool exactly once.
+    listed_ids = [tool["id"] for tool in listed.json()]
+    assert len(listed_ids) == len(set(listed_ids)), "duplicate tool ids in /v1/tools"
+    assert set(tools) == {tool.id for tool in default_builtin_tools()}
     assert tools["project_scan"]["category"] == "projects"
     assert tools["find_files"]["category"] == "files"
     assert tools["file_outline"]["category"] == "code"
