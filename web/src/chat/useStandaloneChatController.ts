@@ -31,9 +31,11 @@ import {
   conversationalToStored,
   deleteChatSession,
   getChatSession,
+  isWelcomeMessage,
   listChatSessions,
   newSessionId,
   renameChatSession,
+  rewindChatSession,
   storedToConversational,
   summaryFromRecord,
   type HistorySource,
@@ -231,6 +233,7 @@ export function useStandaloneChatController() {
   const currentSessionIdRef = useRef(currentSessionId);
   const agentStatusRef = useRef(agentStatus);
   const stopSpeakingRef = useRef<() => void>(() => {});
+  const messagesRef = useRef(messages);
 
   useEffect(() => {
     selectedModelIdRef.current = selectedModelId;
@@ -251,6 +254,10 @@ export function useStandaloneChatController() {
   useEffect(() => {
     currentSessionIdRef.current = currentSessionId;
   }, [currentSessionId]);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
 
   useEffect(() => {
     agentStatusRef.current = agentStatus;
@@ -808,6 +815,86 @@ export function useStandaloneChatController() {
     [processNextCommand],
   );
 
+  /** True while a turn is streaming; rewinding mid-answer would corrupt the transcript. */
+  const canRewind = useCallback(() => !isProcessingRef.current, []);
+
+  /**
+   * Claude-style rewind: drop `anchorId` and every turn after it.
+   *
+   * The local transcript is trimmed immediately so the UI never shows a turn
+   * that is already gone server-side, then the stored session is rewound. The
+   * anchor is returned so callers can put its text back in the composer.
+   */
+  const rewindFrom = useCallback(
+    async (anchorId: string): Promise<ConversationalMessage | null> => {
+      const current = messagesRef.current;
+      const index = current.findIndex((message) => message.id === anchorId);
+      if (index < 0) return null;
+      const anchor = current[index];
+      // The stored transcript holds only persisted turns: no greeting, and no
+      // turn that failed before the backend could write it. Counting the same
+      // messages keeps `keep` aligned with what the store actually holds.
+      const persisted = current.filter(
+        (message) => !isWelcomeMessage(message) && message.status !== 'error',
+      );
+      const keep = persisted.findIndex((message) => message.id === anchorId);
+      if (keep < 0) return null;
+      setMessages(current.slice(0, index));
+      try {
+        const result = await rewindChatSession(currentSessionIdRef.current, { keep });
+        setHistorySource(result.source);
+        if (result.session) upsertSessionSummary(result.session);
+      } catch {
+        // History has a local fallback; the visible transcript is already trimmed.
+      }
+      return anchor;
+    },
+    [upsertSessionSummary],
+  );
+
+  /**
+   * Retract a prompt: the turn, its answer and everything after it disappear and
+   * the prompt text is handed back so the operator can edit and resend it.
+   */
+  const undoPrompt = useCallback(
+    async (messageId: string): Promise<string | null> => {
+      if (!canRewind()) return null;
+      const anchor = await rewindFrom(messageId);
+      return anchor ? anchor.content : null;
+    },
+    [canRewind, rewindFrom],
+  );
+
+  /** Edit a sent prompt: drop it and its answer, then send the edited text. */
+  const editSentPrompt = useCallback(
+    async (messageId: string, newContent: string): Promise<boolean> => {
+      if (!canRewind()) return false;
+      const trimmed = newContent.trim();
+      if (!trimmed) return false;
+      const anchor = await rewindFrom(messageId);
+      if (!anchor) return false;
+      await sendMessage(trimmed);
+      return true;
+    },
+    [canRewind, rewindFrom, sendMessage],
+  );
+
+  /** Regenerate the last answer from the prompt that produced it. */
+  const regenerateLast = useCallback(async (): Promise<boolean> => {
+    if (!canRewind()) return false;
+    const current = messagesRef.current;
+    for (let index = current.length - 1; index >= 0; index -= 1) {
+      const message = current[index];
+      if (message.role !== 'user') continue;
+      const prompt = message.content;
+      const anchor = await rewindFrom(message.id);
+      if (!anchor) return false;
+      await sendMessage(prompt);
+      return true;
+    }
+    return false;
+  }, [canRewind, rewindFrom, sendMessage]);
+
   const stopGeneration = useCallback(() => {
     activeControllerRef.current?.abort();
   }, []);
@@ -926,6 +1013,9 @@ export function useStandaloneChatController() {
     isStreaming: agentStatus === 'thinking',
     onSendMessage: sendMessage,
     onStopGeneration: stopGeneration,
+    onUndoPrompt: undoPrompt,
+    onEditSentPrompt: editSentPrompt,
+    onRegenerate: regenerateLast,
     queuedCount,
     checkpoints,
     artifacts,

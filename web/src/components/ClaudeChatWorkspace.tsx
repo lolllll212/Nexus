@@ -78,9 +78,11 @@ import {
 } from '../data/modelCatalog';
 import { ChatModelPicker } from './ChatModelPicker';
 import { NexusAuroraBackground } from './NexusAuroraBackground';
+import { MarkdownView } from '../chat/MarkdownView';
 import {
   formatSessionUpdatedAt,
   groupChatSessions,
+  isWelcomeMessage,
   type HistorySource,
 } from '../utils/chatHistory';
 import {
@@ -119,6 +121,12 @@ interface ClaudeChatWorkspaceProps {
   onClose: () => void;
   onSendMessage: (message: string, actionType?: 'GRAPH' | 'CODE' | 'RESEARCH', files?: File[]) => void;
   onStopGeneration?: () => void;
+  /** Retract a prompt and everything after it; resolves with the prompt text. */
+  onUndoPrompt?: (messageId: string) => MaybePromise<string | null | void>;
+  /** Edit a sent prompt: drops the old turn and its answer, then resends. */
+  onEditSentPrompt?: (messageId: string, content: string) => MaybePromise<boolean | void>;
+  /** Re-ask the last prompt, discarding its answer. */
+  onRegenerate?: () => MaybePromise<boolean | void>;
   queuedCount?: number;
 
   checkpoints?: CheckpointItem[];
@@ -225,6 +233,9 @@ const QUICK_TOOL_PRESETS: Array<{
   { id: 'web_search', label: 'Web search', detail: 'Titles, URLs, snippets', preset: { max_results: '5' } },
   { id: 'web_fetch', label: 'Fetch a page', detail: 'Readable text + links', preset: { url: 'https://example.com', max_chars: '8000' } },
   { id: 'json_query', label: 'Query JSON', detail: 'Dot/bracket paths', preset: { json_str: '{"users":[{"name":"Nexus"}]}', key_path: 'users[-1].name' } },
+  { id: 'rea', label: 'REA inspection', detail: 'Evidence on shipped artifacts', preset: { command: 'capabilities' } },
+  { id: 'blueprint_query', label: 'Recall blueprint', detail: 'Replay a proven recipe', preset: { query: '', k: '3' } },
+  { id: 'blueprint_save', label: 'Save blueprint', detail: 'Remember what worked', preset: { title: '', goal: '' } },
 ];
 
 function draftStorageKey(sessionId: string | null): string {
@@ -302,10 +313,6 @@ function greetingForNow(): string {
   return 'Good evening';
 }
 
-function isWelcomeMessage(message: ConversationalMessage): boolean {
-  return message.id.startsWith('init-') || Boolean(message.toolsUsed?.includes('system_boot'));
-}
-
 function parseContentSegments(content: string): ContentSegment[] {
   const segments: ContentSegment[] = [];
   const fencePattern = /```([^\n`]*)\n?([\s\S]*?)(?:```|$)/g;
@@ -343,73 +350,6 @@ function extractArtifacts(messages: ConversationalMessage[]): ArtifactItem[] {
     });
   });
   return artifacts;
-}
-
-function renderInline(text: string, keyPrefix: string) {
-  const tokenPattern = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\((?:https?:\/\/|mailto:)[^)\s]+\)|\*[^*]+\*)/g;
-  return text.split(tokenPattern).map((part, index) => {
-    const key = `${keyPrefix}-${index}`;
-    if (part.startsWith('**') && part.endsWith('**')) return <strong key={key}>{part.slice(2, -2)}</strong>;
-    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) return <em key={key}>{part.slice(1, -1)}</em>;
-    if (part.startsWith('`') && part.endsWith('`')) {
-      return (
-        <code key={key} className="rounded bg-[#efede6] px-1.5 py-0.5 font-mono text-[0.86em] text-[#7a3f21]">
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    const link = part.match(/^\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^)\s]+)\)$/);
-    if (link) {
-      return (
-        <a key={key} href={link[2]} target="_blank" rel="noreferrer" className="font-medium text-[#b85c38] underline underline-offset-2">
-          {link[1]}
-        </a>
-      );
-    }
-    return <React.Fragment key={key}>{part}</React.Fragment>;
-  });
-}
-
-function renderFormattedText(text: string, keyPrefix: string) {
-  return text.split('\n').map((line, lineIndex) => {
-    const key = `${keyPrefix}-${lineIndex}`;
-    const trimmed = line.trim();
-    if (!trimmed) return <div key={key} className="h-3" />;
-    const heading = trimmed.match(/^(#{1,4})\s+(.+)$/);
-    if (heading) {
-      return (
-        <div key={key} className={`mb-2 mt-5 font-semibold text-[#262624] ${heading[1].length === 1 ? 'text-2xl' : heading[1].length === 2 ? 'text-xl' : 'text-lg'}`}>
-          {renderInline(heading[2], key)}
-        </div>
-      );
-    }
-    const bullet = trimmed.match(/^[-*+]\s+(.+)$/);
-    if (bullet) {
-      return (
-        <div key={key} className="my-1 flex gap-3 pl-2">
-          <span className="mt-[11px] h-1.5 w-1.5 shrink-0 rounded-full bg-[#8a867d]" />
-          <span>{renderInline(bullet[1], key)}</span>
-        </div>
-      );
-    }
-    const numbered = trimmed.match(/^(\d+)[.)]\s+(.+)$/);
-    if (numbered) {
-      return (
-        <div key={key} className="my-1 flex gap-3 pl-2">
-          <span className="shrink-0 font-medium text-[#6f6c64]">{numbered[1]}.</span>
-          <span>{renderInline(numbered[2], key)}</span>
-        </div>
-      );
-    }
-    if (trimmed.startsWith('>')) {
-      return (
-        <blockquote key={key} className="my-3 border-l-2 border-[#d97757] pl-4 text-[#55534d]">
-          {renderInline(trimmed.replace(/^>\s?/, ''), key)}
-        </blockquote>
-      );
-    }
-    return <div key={key}>{renderInline(line, key)}</div>;
-  });
 }
 
 function cleanThinkingText(thinking: string | undefined, content: string): string {
@@ -550,6 +490,9 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
   onClose,
   onSendMessage,
   onStopGeneration,
+  onUndoPrompt,
+  onEditSentPrompt,
+  onRegenerate,
   queuedCount = 0,
   checkpoints = [],
   artifacts = [],
@@ -596,6 +539,9 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
   const [expandedThinkingIds, setExpandedThinkingIds] = useState<Set<string>>(() => new Set());
   const [workingOpen, setWorkingOpen] = useState(false);
   const [isDictating, setIsDictating] = useState(false);
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [editingDraft, setEditingDraft] = useState('');
+  const [rewindBusy, setRewindBusy] = useState(false);
   const [attachments, setAttachments] = useState<MediaAttachment[]>([]);
   const [attachError, setAttachError] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
@@ -995,6 +941,60 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
     setPlusOpen(false);
     setView('chat');
     setAttachments([]);
+  };
+
+  // Rewinding is only safe between turns: mid-stream there is no answer to drop
+  // and the queue would resend into a transcript that is still being written.
+  const canRewind = !isStreaming && !rewindBusy && queuedCount === 0;
+
+  const handleUndoPrompt = async (messageId: string) => {
+    if (!canRewind || !onUndoPrompt) return;
+    setRewindBusy(true);
+    try {
+      const text = await onUndoPrompt(messageId);
+      if (typeof text === 'string') {
+        setComposerMode('chat');
+        setView('chat');
+        setInput(text);
+        window.setTimeout(() => textareaRef.current?.focus(), 50);
+      }
+    } finally {
+      setRewindBusy(false);
+    }
+  };
+
+  const beginEditPrompt = (message: ConversationalMessage) => {
+    if (!canRewind || !onEditSentPrompt) return;
+    setEditingMessageId(message.id);
+    setEditingDraft(message.content);
+  };
+
+  const cancelEditPrompt = () => {
+    setEditingMessageId(null);
+    setEditingDraft('');
+  };
+
+  const commitEditPrompt = async () => {
+    if (!editingMessageId || !onEditSentPrompt) return;
+    const text = editingDraft.trim();
+    if (!text) return;
+    setRewindBusy(true);
+    try {
+      const accepted = await onEditSentPrompt(editingMessageId, text);
+      if (accepted !== false) cancelEditPrompt();
+    } finally {
+      setRewindBusy(false);
+    }
+  };
+
+  const handleRegenerate = async () => {
+    if (!canRewind || !onRegenerate) return;
+    setRewindBusy(true);
+    try {
+      await onRegenerate();
+    } finally {
+      setRewindBusy(false);
+    }
   };
 
   const handleAttachFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -1477,11 +1477,83 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
 
   const renderMessage = (message: ConversationalMessage) => {
     if (message.role === 'user') {
+      const isEditing = editingMessageId === message.id;
+      if (isEditing) {
+        return (
+          <div key={message.id} className="flex justify-end">
+            <div className="w-full max-w-[82%] rounded-[24px] rounded-br-lg border border-[#d97757]/45 bg-white px-4 py-3 shadow-[0_10px_30px_rgba(73,63,45,0.10)] sm:max-w-[72%]">
+              <textarea
+                value={editingDraft}
+                onChange={(event) => setEditingDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+                    event.preventDefault();
+                    void commitEditPrompt();
+                  } else if (event.key === 'Escape') {
+                    cancelEditPrompt();
+                  }
+                }}
+                rows={Math.min(10, Math.max(2, editingDraft.split('\n').length))}
+                autoFocus
+                className="w-full resize-none bg-transparent text-[15px] leading-7 text-[#262624] outline-none"
+              />
+              <div className="mt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={cancelEditPrompt}
+                  className="rounded-full px-3 py-1.5 text-xs font-semibold text-[#77736a] transition-colors hover:bg-[#f1ecdf] hover:text-[#262624]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void commitEditPrompt()}
+                  disabled={rewindBusy || !editingDraft.trim()}
+                  className="rounded-full bg-[#262624] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#3b3833] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {rewindBusy ? 'Resending…' : 'Save & resend'}
+                </button>
+              </div>
+              <p className="mt-1 text-[11px] leading-5 text-[#8a857c]">
+                Resending replaces this prompt and discards the answer that followed it.
+              </p>
+            </div>
+          </div>
+        );
+      }
       return (
-        <div key={message.id} className="flex justify-end">
+        <div key={message.id} className="group flex flex-col items-end gap-1.5">
           <div className="max-w-[82%] whitespace-pre-wrap rounded-[24px] rounded-br-lg border border-white/70 bg-[linear-gradient(135deg,rgba(233,230,220,0.96),rgba(238,243,255,0.88))] px-5 py-3.5 text-[16px] leading-7 text-[#262624] shadow-[0_8px_24px_rgba(73,63,45,0.06)] sm:max-w-[72%]">
             {message.content}
           </div>
+          {(onEditSentPrompt || onUndoPrompt) && (
+            <div className="flex items-center gap-1 text-[#8a857c] opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100 max-sm:opacity-100">
+              {onEditSentPrompt && (
+                <button
+                  type="button"
+                  onClick={() => beginEditPrompt(message)}
+                  disabled={!canRewind}
+                  title="Edit this prompt and resend it"
+                  className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors hover:bg-[#efede6] hover:text-[#262624] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Edit
+                </button>
+              )}
+              {onUndoPrompt && (
+                <button
+                  type="button"
+                  onClick={() => void handleUndoPrompt(message.id)}
+                  disabled={!canRewind}
+                  title="Retract this prompt and its answer, and put the text back in the composer"
+                  className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors hover:bg-[#efede6] hover:text-[#262624] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Undo className="h-3.5 w-3.5" />
+                  Undo
+                </button>
+              )}
+            </div>
+          )}
         </div>
       );
     }
@@ -1501,13 +1573,14 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
     const thinking = cleanThinkingText(message.thinking, message.content);
     const modelName = message.model ? getModelById(modelCatalog.models, message.model)?.name || message.model.split('/').pop() : null;
     const visibleTools = (message.toolsUsed || []).filter((tool) => tool !== 'system_boot' && tool !== 'ast_sandbox_guard');
+    const isLastVisible = visibleMessages[visibleMessages.length - 1]?.id === message.id;
     const effectiveEffort = message.execution?.effective_effort
       ? getChatEffortOption(String(message.execution.effective_effort)).label
       : null;
     const qualityIssues = message.quality?.issues?.map((issue) => issue.code).filter(Boolean) || [];
 
     return (
-      <article key={message.id} className="flex gap-3 sm:gap-4">
+      <article key={message.id} className="group flex gap-3 sm:gap-4">
         <div
           title="NEXUS"
           className="nexus-gradient-orb mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-2xl text-white shadow-[0_8px_20px_rgba(124,108,240,0.22)] ring-2 ring-white/80"
@@ -1529,36 +1602,34 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
             <>
               {/* Claude-style: all thinking visible in prominent expandable blocks */}
               {thinking && thinking.split('\n\n').filter(Boolean).map((thought, idx) => (
-                <div key={`${message.id}-think-${idx}`} className="mb-3 overflow-hidden rounded-xl border border-[#334155] bg-[#0f1012] shadow-sm animate-in fade-in slide-in-from-top-4 duration-300">
+                <div key={`${message.id}-think-${idx}`} className="mb-3 overflow-hidden rounded-xl border border-[#e6dfd2] bg-[#fbf8f1] shadow-[0_2px_10px_rgba(61,57,47,0.05)]">
                   <button
                     type="button"
                     onClick={() => toggleThinking(`${message.id}-${idx}`)}
-                    className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-xs font-bold text-[#c084fc] bg-[#111214] border-b border-[#334155]"
+                    className={`flex w-full items-center gap-2 px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-[0.14em] text-[#9a6b45] transition-colors hover:bg-[#f4efe4] ${
+                      expandedThinkingIds.has(`${message.id}-${idx}`) ? 'border-b border-[#eee6d8]' : ''
+                    }`}
                   >
-                    <Brain className="h-3.5 w-3.5 text-[#c084fc]" />
-                    <span className="text-[#a855f7]">Thinking</span>
-                    <span className="ml-auto text-xs text-[#64748b]">step {idx + 1}</span>
+                    <Brain className="h-3.5 w-3.5 text-[#c07a52]" />
+                    <span>Thinking</span>
+                    <span className="ml-auto text-[11px] font-normal normal-case tracking-normal text-[#a49c8d]">step {idx + 1}</span>
                     <ChevronRight className={`ml-1 h-3.5 w-3.5 transition-transform ${expandedThinkingIds.has(`${message.id}-${idx}`) ? 'rotate-90' : ''}`} />
                   </button>
                   {expandedThinkingIds.has(`${message.id}-${idx}`) && (
-                    <div className="whitespace-pre-wrap border-t border-[#334155] px-4 py-3 text-xs leading-5 text-[#cbd5e1] bg-[#0b0b0c]">{thought}</div>
+                    <div className="whitespace-pre-wrap px-4 py-3 text-[13px] leading-6 text-[#5b564c]">{thought}</div>
                   )}
                 </div>
               ))}
-              {parseContentSegments(message.content).map((segment, index) =>
-                segment.type === 'code'
-                  ? renderCodeBlock(segment, `${message.id}-${index}`)
-                  : <div key={`${message.id}-${index}`}>{renderFormattedText(segment.text, `${message.id}-${index}`)}</div>,
-              )}
+              <MarkdownView content={message.content} messageId={message.id} onDownload={downloadArtifact} />
             </>
           )}
 
           {/* Turn stats: tokens burned + elapsed time */}
-          <div className="mt-3 flex items-center gap-2 text-xs text-[#85817a]">
-            <span className="rounded-full border border-[#334155] bg-[#161619] px-2.5 py-1 font-mono text-[#d8d8dd]">
+          <div className="mt-3 flex items-center gap-2 text-[11px] text-[#8a857c]">
+            <span className="rounded-full border border-[#e8e2d5] bg-white/70 px-2.5 py-0.5 font-mono tabular-nums">
               {turnTokens} tok
             </span>
-            <span className="rounded-full border border-[#334155] bg-[#161619] px-2.5 py-1 font-mono text-[#d8d8dd]">
+            <span className="rounded-full border border-[#e8e2d5] bg-white/70 px-2.5 py-0.5 font-mono tabular-nums">
               {turnElapsed}s
             </span>
           </div>
@@ -1576,18 +1647,35 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
               {message.status === 'error' && (
                 <span className="rounded-full bg-red-100 px-2.5 py-1 font-semibold text-red-800">Stream error</span>
               )}
-              {visibleTools.map((tool) => (
-                <button
-                  key={tool}
-                  type="button"
-                  onClick={() => openTool(tool)}
-                  title={`Open ${tool} in the Tools panel`}
-                  className="flex items-center gap-1.5 rounded-full border border-[#ddd8cc] bg-white/85 px-2.5 py-1 font-medium text-[#625f58] shadow-sm backdrop-blur transition-colors hover:border-[#d97757]/50 hover:text-[#9a4b2f]"
-                >
-                  <Wrench className="h-3 w-3" />
-                  {tool}
-                </button>
-              ))}
+              {visibleTools.map((tool) => {
+                const isRea = tool === 'rea';
+                const isBlueprint = tool.startsWith('blueprint_');
+                const ChipIcon = isRea ? Telescope : isBlueprint ? Brain : Wrench;
+                const label = isRea
+                  ? 'REA · evidence'
+                  : tool === 'blueprint_save'
+                    ? 'Blueprint saved'
+                    : tool === 'blueprint_query'
+                      ? 'Blueprint recalled'
+                      : tool;
+                const tone = isRea
+                  ? 'border-cyan-200 bg-cyan-50 text-cyan-800 hover:border-cyan-400'
+                  : isBlueprint
+                    ? 'border-violet-200 bg-violet-50 text-violet-800 hover:border-violet-400'
+                    : 'border-[#ddd8cc] bg-white/85 text-[#625f58] hover:border-[#d97757]/50 hover:text-[#9a4b2f]';
+                return (
+                  <button
+                    key={tool}
+                    type="button"
+                    onClick={() => openTool(tool)}
+                    title={`Open ${tool} in the Tools panel`}
+                    className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-medium shadow-sm backdrop-blur transition-colors ${tone}`}
+                  >
+                    <ChipIcon className="h-3 w-3" />
+                    {label}
+                  </button>
+                );
+              })}
               {modelName && <span className="rounded-full bg-[#efede6] px-2.5 py-1">{modelName}</span>}
               {effectiveEffort && (
                 <span
@@ -1625,7 +1713,7 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
           )}
 
           {!isProcessing && (
-            <div className="mt-2 flex items-center gap-1 text-[#85817a]">
+            <div className="mt-2 flex items-center gap-1 text-[#85817a] opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover:opacity-100 max-sm:opacity-100">
               <button
                 type="button"
                 onClick={() => void copyText(message.id, message.content)}
@@ -1635,6 +1723,18 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
                 {copiedId === message.id ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
                 {copiedId === message.id ? 'Copied' : 'Copy'}
               </button>
+              {onRegenerate && isLastVisible && (
+                <button
+                  type="button"
+                  onClick={() => void handleRegenerate()}
+                  disabled={!canRewind}
+                  title="Ask the same prompt again and replace this answer"
+                  className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors hover:bg-[#efede6] hover:text-[#262624] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  Retry
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => handleSpeakToggle(message)}
