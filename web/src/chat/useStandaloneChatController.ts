@@ -215,14 +215,15 @@ export function useStandaloneChatController() {
   const [queuedCount, setQueuedCount] = useState(0);
   const [checkpoints, setCheckpoints] = useState<CheckpointRecord[]>([]);
   const [artifacts, setArtifacts] = useState<ArtifactRecord[]>([]);
-  const [turnTokens, setTurnTokens] = useState<number>(0);
-  const [turnElapsed, setTurnElapsed] = useState<string>('0.0');
   const [animatingTool, setAnimatingTool] = useState<{ toolId: string; toolName: string; target: string | null } | null>(null);
   const [attachments, setAttachments] = useState<MediaAttachment[]>([]);
   const [attachError, setAttachError] = useState<string>('');
 
   const commandQueueRef = useRef<QueuedChatCommand[]>([]);
   const startTimeRef = useRef<number>(0);
+  // Tokens the provider reports for THIS turn. Stats belong to the message that
+  // produced them; a shared counter painted every bubble "0 tok / 0.0s".
+  const turnTokensRef = useRef(0);
   const isProcessingRef = useRef(false);
   const activeControllerRef = useRef<AbortController | null>(null);
   const speechGatesQueueRef = useRef(false);
@@ -434,8 +435,7 @@ export function useStandaloneChatController() {
 
     setCheckpoints([]);
     setArtifacts([]);
-    setTurnTokens(0);
-    setTurnElapsed('0.0');
+    turnTokensRef.current = 0;
 
     const diff = difficultyForQuery(next.query);
     const userMsg = next.userMessage;
@@ -514,16 +514,25 @@ export function useStandaloneChatController() {
             }
 
             if (event.type === 'metadata') {
-              let turnTokens = 0;
+              let reportedTokens = 0;
               (event.usage || []).forEach((u) => {
-                if (u && typeof u.total_tokens === 'number') turnTokens += u.total_tokens;
+                if (u && typeof u.total_tokens === 'number') reportedTokens += u.total_tokens;
               });
-              setTurnTokens((prev) => prev + turnTokens);
-              setTurnElapsed(((Date.now() - startTimeRef.current) / 1000).toFixed(1));
+              turnTokensRef.current += reportedTokens;
+              const tokens = turnTokensRef.current;
+              const elapsedSeconds = Number(
+                ((Date.now() - startTimeRef.current) / 1000).toFixed(1),
+              );
               setMessages((prev) =>
                 prev.map((item) =>
                   item.id === assistantId
-                    ? { ...item, execution: finalExecution, quality: finalQuality }
+                    ? {
+                        ...item,
+                        tokens,
+                        elapsedSeconds,
+                        execution: finalExecution,
+                        quality: finalQuality,
+                      }
                     : item,
                 ),
               );
@@ -544,7 +553,8 @@ export function useStandaloneChatController() {
               event.type === 'start' ||
               event.type === 'thought' ||
               event.type === 'tool_call' ||
-              event.type === 'quality_repair'
+              event.type === 'quality_repair' ||
+              event.type === 'continuation'
             ) {
               setMessages((prev) =>
                 prev.map((item) =>
@@ -556,7 +566,9 @@ export function useStandaloneChatController() {
                             ? 'Nexus is reasoning…'
                             : event.type === 'quality_repair'
                               ? 'Nexus is verifying and improving the answer…'
-                              : 'Nexus is working…',
+                              : event.type === 'continuation'
+                                ? 'Nexus is finishing the answer it had only planned…'
+                                : 'Nexus is working…',
                         toolsUsed: [...toolsUsed],
                         model: finalModel,
                         modelSource: finalModelSource,
@@ -1022,8 +1034,6 @@ export function useStandaloneChatController() {
     animatingTool,
     undoFileOp,
     editPrompt,
-    turnTokens,
-    turnElapsed,
     modelCatalog,
     selectedModelId,
     onModelChange: handleModelChange,

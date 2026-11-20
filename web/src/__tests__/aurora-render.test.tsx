@@ -188,9 +188,54 @@ const capabilities: ChatCapabilities = {
 
 const voicePreferences: VoicePreferences = { accent: 'en-US', voiceURI: null, rate: 1, pitch: 1 };
 
+async function renderWorkspace(messages: ConversationalMessage[]): Promise<string> {
+  const noop = () => {};
+  const noopAsync = async () => {};
+  await act(async () => {
+    root?.render(
+      React.createElement(ClaudeChatWorkspace, {
+        messages,
+        isStreaming: false,
+        onClose: noop,
+        onSendMessage: noop,
+        onStopGeneration: noop,
+        modelCatalog,
+        selectedModelId: 'nexus-default',
+        onModelChange: noop,
+        capabilities,
+        onCapabilitiesChange: noop,
+        voicePreferences,
+        onVoicePreferencesChange: noop,
+        agentStatus: 'idle',
+        onAgentStatusChange: noop,
+        sessions: [],
+        historySource: 'backend',
+        currentSessionId: 'session-1',
+        onRefreshHistory: noopAsync,
+        onNewChat: noopAsync,
+        onOpenSession: noopAsync,
+        onRenameSession: noopAsync,
+        onDeleteSession: noopAsync,
+        onClearHistory: noopAsync,
+      } as never),
+    );
+  });
+  return container?.textContent || '';
+}
+
+function assistantMessage(overrides: Partial<ConversationalMessage> = {}): ConversationalMessage {
+  return {
+    id: 'a-stats',
+    role: 'assistant',
+    content: 'The fees page is in projects/dav-school-fees/index.html.',
+    timestamp: new Date().toISOString(),
+    ...overrides,
+  };
+}
+
 describe('ClaudeChatWorkspace', () => {
   it('renders the full chat surface with an assistant message', async () => {
-    const messages: ConversationalMessage[] = [
+    const text = await renderWorkspace([
       {
         id: 'u1',
         role: 'user',
@@ -206,42 +251,8 @@ describe('ClaudeChatWorkspace', () => {
         toolsUsed: ['edit_file'],
         model: 'nexus-default',
       },
-    ];
+    ]);
 
-    const noop = () => {};
-    const noopAsync = async () => {};
-
-    await act(async () => {
-      root?.render(
-        React.createElement(ClaudeChatWorkspace, {
-          messages,
-          isStreaming: false,
-          onClose: noop,
-          onSendMessage: noop,
-          onStopGeneration: noop,
-          modelCatalog,
-          selectedModelId: 'nexus-default',
-          onModelChange: noop,
-          capabilities,
-          onCapabilitiesChange: noop,
-          voicePreferences,
-          onVoicePreferencesChange: noop,
-          agentStatus: 'idle',
-          onAgentStatusChange: noop,
-          sessions: [],
-          historySource: 'backend',
-          currentSessionId: 'session-1',
-          onRefreshHistory: noopAsync,
-          onNewChat: noopAsync,
-          onOpenSession: noopAsync,
-          onRenameSession: noopAsync,
-          onDeleteSession: noopAsync,
-          onClearHistory: noopAsync,
-        } as never),
-      );
-    });
-
-    const text = container?.textContent || '';
     // Real conversation content rendered.
     expect(text).toContain('Hello NEXUS');
     expect(text).toContain('Here is a plan.');
@@ -254,5 +265,23 @@ describe('ClaudeChatWorkspace', () => {
     // The error boundary never took over the page.
     expect(text).not.toContain('hit a rendering error');
     expect(text).not.toContain('Invalid hook call');
+  });
+
+  it('shows the tokens and seconds of the turn that produced the message', async () => {
+    const text = await renderWorkspace([
+      assistantMessage({ tokens: 20800, elapsedSeconds: 7.3 }),
+    ]);
+
+    expect(text).toContain('20800 tok');
+    expect(text).toContain('7.3s');
+  });
+
+  it('omits stats for turns with no measured usage instead of printing zeros', async () => {
+    const text = await renderWorkspace([
+      assistantMessage({ tokens: undefined, elapsedSeconds: undefined }),
+    ]);
+
+    expect(text).not.toContain(' tok');
+    expect(text).not.toContain('0.0s');
   });
 });

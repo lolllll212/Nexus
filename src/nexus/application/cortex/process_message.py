@@ -69,6 +69,7 @@ from nexus.domain.value_objects.execution_quality import (
     build_execution_contract,
     build_execution_profile,
     build_quality_repair_prompt,
+    looks_like_unfinished_plan,
 )
 from nexus.domain.value_objects.schema import JSONSchema
 from nexus.domain.value_objects.solution_brief import build_solution_brief
@@ -299,6 +300,10 @@ class ProcessMessageUseCase:
     MAX_OBSERVATION_CHARS = 6000  # Cap any single tool observation (raised for detail)
     SUMMARIZE_KEEP_MESSAGES = 8  # Recent conv messages preserved verbatim
     REPEAT_CALL_LIMIT = 3  # Identical (tool_id, params) in a row -> force synthesis
+    # A final answer that only announces the next step is not an answer: nudge
+    # the model to continue (bounded, so a model that only ever promises cannot
+    # spin). Two is enough for a preamble followed by a real result.
+    MAX_PLAN_CONTINUATIONS = 2
     # Quality loop: when final-answer quality still fails after repairs, allow
     # additional focused reasoning passes before giving up.
     QUALITY_REASONING_PASSES = 2
@@ -1273,6 +1278,7 @@ class ProcessMessageUseCase:
         observations_for_quality: list[str] = []
         artifacts = artifacts if artifacts is not None else []
         repair_attempts_used = 0
+        plan_continuations = 0
         best_candidate: tuple[str, ResponseQualityReport] | None = None
         param_repairs = 0
         MAX_PARAM_REPAIRS = 2
@@ -1572,6 +1578,42 @@ class ProcessMessageUseCase:
                     continue
                 if self._is_final_answer(cleaned_reasoning):
                     candidate = self._extract_answer(cleaned_reasoning)
+                    # A turn can "finish" on a plan preamble ("First, the head
+                    # and CSS:") after real tool work. That is a promise, not a
+                    # result: continue the turn so the user gets the work, and
+                    # keep it bounded so a model that only ever promises cannot
+                    # spin. The domain gate still flags the answer if the
+                    # continuations run out.
+                    if (
+                        plan_continuations < self.MAX_PLAN_CONTINUATIONS
+                        and iteration < self.MAX_REACT_ITERATIONS - 1
+                        and looks_like_unfinished_plan(candidate)
+                    ):
+                        plan_continuations += 1
+                        context.append({"role": "assistant", "content": reasoning})
+                        context.append(
+                            {
+                                "role": "system",
+                                "content": (
+                                    "Your last reply was a plan, not a result: it announced "
+                                    "what you were about to do and stopped. Do that work "
+                                    "now. Either issue the next TOOL_CALL, or give FINAL "
+                                    "ANSWER with the completed result: what changed, the "
+                                    "exact file paths, and the verification you ran. Do "
+                                    "not restate the plan."
+                                ),
+                            }
+                        )
+                        total_tokens += self._estimate_tokens(context[-2:])
+                        if on_event is not None:
+                            await on_event(
+                                {
+                                    "type": "continuation",
+                                    "attempt": plan_continuations,
+                                    "reason": "unfinished_plan",
+                                }
+                            )
+                        continue
                     report = self._assess_candidate(
                         profile,
                         candidate,

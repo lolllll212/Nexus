@@ -126,6 +126,10 @@ export interface ConversationalMessage {
   coding?: ChatCodingMetadata;
   /** Lifecycle marker used to label partial/stopped streamed answers honestly. */
   status?: 'streaming' | 'complete' | 'stopped' | 'error';
+  /** Tokens the provider reported for this turn. Absent when unknown. */
+  tokens?: number;
+  /** Wall-clock seconds this turn took. Absent for turns restored from disk. */
+  elapsedSeconds?: number;
 }
 
 // ── Model changer + Claude-style capabilities ──────────────────────────────

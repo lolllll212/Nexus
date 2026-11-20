@@ -134,8 +134,6 @@ interface ClaudeChatWorkspaceProps {
   animatingTool?: { toolId: string; toolName: string; target: string | null } | null;
   undoFileOp?: () => Promise<void>;
   editPrompt?: () => Promise<void>;
-  turnTokens?: number;
-  turnElapsed?: string;
   rlMetrics?: {
     improvement_score: number;
     success_rate: number;
@@ -499,8 +497,6 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
   animatingTool = null,
   undoFileOp,
   editPrompt,
-  turnTokens = 0,
-  turnElapsed = '0.0',
   modelCatalog,
   selectedModelId,
   onModelChange,
@@ -1567,7 +1563,7 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
 
     const isProcessing =
       isBusy &&
-      /^(Connecting to NEXUS|NEXUS is (processing|reasoning|verifying)|Nexus is (working|reasoning|verifying))/.test(
+      /^(Connecting to NEXUS|NEXUS is (processing|reasoning|verifying)|Nexus is (working|reasoning|verifying|finishing))/.test(
         message.content,
       );
     const thinking = cleanThinkingText(message.thinking, message.content);
@@ -1624,15 +1620,22 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
             </>
           )}
 
-          {/* Turn stats: tokens burned + elapsed time */}
-          <div className="mt-3 flex items-center gap-2 text-[11px] text-[#8a857c]">
-            <span className="rounded-full border border-[#e8e2d5] bg-white/70 px-2.5 py-0.5 font-mono tabular-nums">
-              {turnTokens} tok
-            </span>
-            <span className="rounded-full border border-[#e8e2d5] bg-white/70 px-2.5 py-0.5 font-mono tabular-nums">
-              {turnElapsed}s
-            </span>
-          </div>
+          {/* Turn stats belong to the message that produced them: unknown
+              stats are omitted, never rendered as a false "0 tok / 0.0s". */}
+          {(message.tokens != null || message.elapsedSeconds != null) && (
+            <div className="mt-3 flex items-center gap-2 text-[11px] text-[#8a857c]">
+              {message.tokens != null && (
+                <span className="rounded-full border border-[#e8e2d5] bg-white/70 px-2.5 py-0.5 font-mono tabular-nums">
+                  {message.tokens} tok
+                </span>
+              )}
+              {message.elapsedSeconds != null && (
+                <span className="rounded-full border border-[#e8e2d5] bg-white/70 px-2.5 py-0.5 font-mono tabular-nums">
+                  {message.elapsedSeconds.toFixed(1)}s
+                </span>
+              )}
+            </div>
+          )}
 
           {(visibleTools.length > 0 ||
             modelName ||

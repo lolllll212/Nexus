@@ -168,6 +168,69 @@ _FUTURE_PROMISE_RE = re.compile(
     r"\b(?:check|inspect|look|search|fix|create|write|run|start|do that)\b",
     re.I,
 )
+# A final answer that only announces the next step. Small models do this
+# constantly ("I'll build the page in parts. First, the head and CSS:") and the
+# user is left holding a plan with no work behind it. Detection is lexical and
+# conservative: only a short answer whose last sentence is a promise/opener,
+# with no deliverable (code, table, list, link) and no completed-action report.
+_DELIVERABLE_RE = re.compile(
+    r"(```|^\s*(?:[-*+]\s+|\d+[.)]\s+|#{1,6}\s+)|\|.+\||https?://)",
+    re.I | re.M,
+)
+_PLAN_OPENER_RE = re.compile(
+    r"^(?:first(?:,|\s+of\s+all)?|step\s*1|to\s+start|next(?:,|\s+up)?|" r"then|now|after\s+that)\b",
+    re.I,
+)
+_INTENT_RE = re.compile(
+    r"\b(?:I(?:'ll| will| am going to|'m going to)|let me|we(?:'ll| will)|"
+    r"I(?:'m| am) (?:going to|about to))\b",
+    re.I,
+)
+_ACTION_VERB_RE = re.compile(
+    r"\b(?:add|apply|build|change|check|complete|continue|create|delete|edit|"
+    r"find|finish|fix|generate|install|inspect|look|make|move|open|patch|read|"
+    r"refactor|remove|rename|rewrite|run|search|start|test|update|verify|write)\b",
+    re.I,
+)
+_REPORTED_ACTION_RE = re.compile(
+    r"\b(?:added|applied|built|changed|checked|completed|created|deleted|edited|"
+    r"finished|fixed|generated|installed|moved|patched|ran|removed|renamed|"
+    r"rewrote|saved|tested|updated|verified|wrote|written|done|all set)\b",
+    re.I,
+)
+_CONVERSATIONAL_CLOSER_RE = re.compile(
+    r"\b(?:let me know|feel free|happy to|glad to|would you like|here you go|" r"anything else)\b",
+    re.I,
+)
+
+
+def looks_like_unfinished_plan(answer: str) -> bool:
+    """True when ``answer`` stops on a plan or promise instead of a result.
+
+    Used by the quality gate (so the UI cannot call such an answer "verified")
+    and by the ReAct loop (so the turn is continued instead of ended).
+    """
+    text = str(answer or "").strip()
+    if not text:
+        return False
+    if _DELIVERABLE_RE.search(text):
+        return False
+    cleaned = text.replace("**", "")
+    sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+", cleaned) if part.strip()]
+    if not sentences or len(sentences) > 3:
+        return False
+    if cleaned.endswith(":"):
+        return True
+    last = sentences[-1]
+    if last.endswith("?") or _CONVERSATIONAL_CLOSER_RE.search(last):
+        return False
+    if not _ACTION_VERB_RE.search(last):
+        return False
+    if not (_INTENT_RE.search(last) or _PLAN_OPENER_RE.match(last)):
+        return False
+    return not _REPORTED_ACTION_RE.search(cleaned)
+
+
 _SOURCE_CLAIM_RE = re.compile(
     r"\b(?:according to|source[s]? (?:say|show|report)|official(?:ly)?|reuters|"
     r"associated press|press release)\b|\[\d+\]",
@@ -1084,6 +1147,15 @@ def assess_response_quality(
             "major",
             "The draft promises future work instead of doing it.",
             "Use the necessary tools now, then report the observed result or the exact blocker.",
+        )
+    elif looks_like_unfinished_plan(candidate):
+        # Tool work may have happened, but the answer itself stops on the plan
+        # ("Let me fix both issues.") instead of reporting what changed.
+        issue(
+            "unfinished_plan",
+            "major",
+            "The answer stops on a plan or promise instead of the completed result.",
+            "Finish the work, then report the concrete result, affected paths, and verification.",
         )
 
     # Explicit output formats are acceptance criteria, not styling hints.

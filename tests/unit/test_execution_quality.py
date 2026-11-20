@@ -10,6 +10,7 @@ from nexus.domain.value_objects.execution_quality import (
     build_execution_contract,
     build_execution_profile,
     build_quality_repair_prompt,
+    looks_like_unfinished_plan,
     normalize_effort,
 )
 from nexus.domain.value_objects.schema import JSONSchema
@@ -434,6 +435,66 @@ async def test_quality_gate_repairs_unsupported_current_answer_with_a_tool():
     second_context = "\n".join(str(message.get("content", "")) for message in llm.calls[1]["messages"])
     assert "QUALITY REPAIR 1" in second_context
     assert "missing_current_evidence" in second_context
+
+
+def test_plan_preamble_is_detected_as_an_unfinished_answer():
+    """The three half-ended turns reported from chat must not read as results."""
+    reported = [
+        (
+            "The projects/dav-school-fees directory exists and is empty. I'll build the "
+            "futuristic fees structure page there as a single self-contained HTML5 file."
+        ),
+        "I'll build the HTML file in parts to avoid truncation. First, the head and CSS:",
+        (
+            "I see there's a duplicate script block and the inline handlers still exist. "
+            "Let me fix both issues."
+        ),
+    ]
+    for text in reported:
+        assert looks_like_unfinished_plan(text), text
+
+
+def test_delivered_or_conversational_replies_are_not_plan_preambles():
+    """A shipped deliverable, a question, or a closing line is not a preamble."""
+    legitimate = [
+        "Here is the page:\n\n```html\n<h1>Fees</h1>\n```",
+        "Choose a class:\n\n1. Class 1\n2. Class 2\n3. Class 3",
+        "I'll use the table in the docs. Let me know if you want a different layout.",
+        "Which folder should the page go in?",
+        "The fees table is in projects/dav-school-fees/index.html and uses the existing palette.",
+        "Created projects/dav-school-fees/index.html and verified it renders.",
+        "I'll walk through the fee structure for each class, then show the totals, and "
+        "finally list the transport charges so the whole sheet can be audited in one pass.",
+    ]
+    for text in legitimate:
+        assert not looks_like_unfinished_plan(text), text
+
+
+def test_quality_gate_refuses_to_verify_a_plan_preamble():
+    profile = build_execution_profile(
+        "Build a futuristic fees structure web page in html of class 1 to 10 at /projects"
+    )
+
+    preamble = assess_response_quality(
+        profile,
+        "I'll build the HTML file in parts to avoid truncation. First, the head and CSS:",
+        tools_used=["list_directory", "write_file"],
+    )
+    assert "unfinished_plan" in _codes(preamble)
+    assert preamble.passed is False
+    assert preamble.status == "needs_repair"
+    assert preamble.score < 100
+
+    finished = assess_response_quality(
+        profile,
+        (
+            "Wrote projects/dav-school-fees/index.html with the class 1-10 fees table "
+            "and verified it renders at 1280px."
+        ),
+        tools_used=["write_file", "code_diagnostics"],
+    )
+    assert "unfinished_plan" not in _codes(finished)
+    assert finished.passed is True
 
 
 def test_execution_configuration_is_environment_backed(monkeypatch):

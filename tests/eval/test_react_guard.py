@@ -172,6 +172,38 @@ async def test_guard_survives_param_key_reordering():
 # --------------------------------------------------------------------------- #
 
 
+async def test_plan_preamble_is_continued_instead_of_ending_the_turn():
+    """A 'FINAL ANSWER' that only announces the next step must not be returned."""
+    preamble = "FINAL ANSWER: I'll search for the needle now. First, the grep call:"
+    llm = ScriptedLLM(
+        [
+            preamble,
+            tool_call("grep", "needle"),
+            "FINAL ANSWER: The needle is in the first drawer.",
+        ]
+    )
+    fake = await _wire(llm, ["grep"])
+
+    result = await fake.process_message.execute(user_id="u", message="find the needle")
+
+    assert "First, the grep call" not in result.response
+    assert result.response == "The needle is in the first drawer."
+    assert len(llm.calls) == 3, "preamble -> continuation -> real tool work + result"
+    context_sent = "\n".join(str(m.get("content", "")) for call in llm.calls for m in call)
+    assert "Your last reply was a plan, not a result" in context_sent
+
+
+async def test_a_real_answer_is_not_mistaken_for_a_plan_preamble():
+    """A complete short answer still ends the turn on the first emission."""
+    llm = ScriptedLLM(["FINAL ANSWER: The needle is in the first drawer."])
+    fake = await _wire(llm, ["grep"])
+
+    result = await fake.process_message.execute(user_id="u", message="find the needle")
+
+    assert result.response == "The needle is in the first drawer."
+    assert len(llm.calls) == 1
+
+
 async def test_tool_call_wins_over_trailing_answer_text():
     """A turn containing both TOOL_CALL and 'FINAL ANSWER' must act, not answer."""
     llm = ScriptedLLM(
