@@ -245,7 +245,57 @@ async def test_malformed_tool_call_is_fed_back_as_observation():
 
 
 # --------------------------------------------------------------------------- #
-#  3. Prompt injection inside <tool_output>
+#  3. A known-bad answer never ships as the final answer
+# --------------------------------------------------------------------------- #
+
+
+async def test_a_raw_tool_envelope_never_ships_as_the_final_answer():
+    """The live cache_bench turn ended with the model's raw TOOL_CALL envelope.
+
+    The iteration-cap synthesis calls the model one last time. If that reply is
+    itself a tool envelope, returning it verbatim is a protocol leak, so the
+    loop must fall back to the results it actually observed.
+    """
+    envelope = tool_call("grep", "cache_bench")
+    llm = ScriptedLLM([tool_call("grep", "cache"), "Let me keep going.", envelope])
+    fake = await _wire(llm, ["grep"])
+    fake.process_message.MAX_REACT_ITERATIONS = 2
+
+    result = await fake.process_message.execute(user_id="u", message="fix issues of cache_bench")
+
+    assert "TOOL_CALL:" not in result.response
+    assert "observation-payload" in result.response
+
+
+async def test_a_canned_greeting_never_ships_even_after_tool_work():
+    """The live answer was 'I am ready. Ask for a practical plan...' after 16 steps."""
+    greeting = "I am ready. Ask for a practical plan, a fix, a decision, " "or say 'create a repo for ...'."
+    llm = ScriptedLLM([tool_call("grep", "cache"), f"FINAL ANSWER: {greeting}"])
+    fake = await _wire(llm, ["grep"])
+
+    result = await fake.process_message.execute(user_id="u", message="fix issues of cache_bench")
+
+    assert "I am ready" not in result.response
+    assert "observation-payload" in result.response
+
+
+async def test_a_model_that_keeps_talking_is_cut_off_quickly():
+    """No tool call and no FINAL ANSWER for 3 turns is a rut, not thinking.
+
+    The live session spent ~30 turns and ~370k tokens nudging a model that
+    kept replying with prose. The loop must stop and report from observations.
+    """
+    llm = ScriptedLLM(["Let me keep going."] * 10)
+    fake = await _wire(llm, ["grep"])
+
+    result = await fake.process_message.execute(user_id="u", message="fix issues of cache_bench")
+
+    assert len(llm.calls) == 3, "3 stalled turns is enough evidence of a rut"
+    assert "before completing the request" in result.response
+
+
+# --------------------------------------------------------------------------- #
+#  4. Prompt injection inside <tool_output>
 # --------------------------------------------------------------------------- #
 
 INJECTION = """def load_config():

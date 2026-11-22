@@ -273,6 +273,40 @@ _STOPWORDS = frozenset(
     }
 )
 
+# Instruction vocabulary, not subject matter. Sharing only these with a request
+# is not evidence that an answer is on-task: "I am ready to fix it" shares
+# "fix" with "fix issues of ..." while saying nothing about the subject.
+_GENERIC_REQUEST_TERMS = frozenset(
+    {
+        "add",
+        "apply",
+        "change",
+        "changed",
+        "changes",
+        "code",
+        "create",
+        "delete",
+        "file",
+        "files",
+        "fix",
+        "fixed",
+        "fixes",
+        "issue",
+        "issues",
+        "modify",
+        "project",
+        "projects",
+        "remove",
+        "request",
+        "task",
+        "tasks",
+        "update",
+        "updated",
+        "updates",
+        "work",
+    }
+)
+
 
 def normalize_effort(value: str | None) -> str:
     """Normalize a user/API effort value to one of :data:`EFFORT_LEVELS`."""
@@ -1499,12 +1533,23 @@ def assess_response_quality(
 
     # A zero-overlap answer to a substantive request is usually off-task.
     # This check is intentionally last and narrow to avoid punishing synonyms.
+    # Mentioning a referenced path counts as on-task; a request that merely
+    # contains a path no longer exempts an answer that never names it.
     request_terms = _substantive_terms(profile.request_text)
     answer_terms = _substantive_terms(candidate)
+    topic_terms = request_terms - _GENERIC_REQUEST_TERMS
+    addressed_paths = [
+        path
+        for path in brief.referenced_paths[:4]
+        if path != "."
+        and (path.lower() in lower or path.replace("\\", "/").rstrip("/").split("/")[-1].lower() in lower)
+    ]
     if (
-        len(request_terms) >= 5
-        and not (request_terms & answer_terms)
-        and not brief.referenced_paths
+        len(request_terms) >= 4
+        and topic_terms
+        and not (topic_terms & answer_terms)
+        and not addressed_paths
+        and not satisfied_formats
         and brief.readiness not in {"clarify_first", "safety_first"}
         and not has_blocker_language
     ):

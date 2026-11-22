@@ -23,11 +23,15 @@ import json
 import logging
 import re
 import time
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from nexus.application.cortex.final_answer_marker import (
+    has_final_answer_marker,
+    strip_final_answer_marker,
+)
 from nexus.application.cortex.react_prompt import (
     REACT_PROMPT_NAME,
     REACT_SYSTEM_PROMPT,
@@ -1048,6 +1052,70 @@ class ProcessMessageUseCase:
         )
         return report.with_repair_attempts(repair_attempts_used, exhausted=exhausted)
 
+    # A failed gate is a reason to keep working, not a licence to ship the
+    # draft. These issues mean the text is not merely incomplete: it is the
+    # wrong answer (a tool envelope, a canned greeting, a promise), or it
+    # claims an action/verification that never happened.
+    _UNUSABLE_ANSWER_CODES = frozenset(
+        {
+            "protocol_leak",
+            "off_task_answer",
+            "unfinished_plan",
+            "unsupported_action_claim",
+            "unsupported_verification_claim",
+            "contradicted_by_tool_evidence",
+        }
+    )
+
+    def _is_unusable_answer(self, candidate: str, report: ResponseQualityReport) -> bool:
+        if report.passed:
+            return False
+        blocking = {issue.code for issue in report.blocking_issues}
+        if blocking & self._UNUSABLE_ANSWER_CODES:
+            return True
+        if re.search(r"\bTOOL_CALL\s*:", candidate, re.IGNORECASE):
+            return True
+        # Several major findings leave no useful content to preserve. Keep the
+        # threshold low so a merely imperfect answer still reaches the user.
+        return report.score < 40
+
+    def _finalize_answer(
+        self,
+        candidate: str,
+        report: ResponseQualityReport,
+        *,
+        profile: ExecutionProfile,
+        tools_used: list[str],
+        observations: list[str],
+        context_pack: ContextPack | None,
+        context: list[dict],
+        repair_attempts_used: int,
+    ) -> tuple[str, ResponseQualityReport]:
+        """Return the draft unless the gate proved it is the wrong answer.
+
+        Repair exhaustion and the iteration cap are exactly where a small
+        model used to hand back its last plan or greeting. The user then saw
+        protocol JSON or "I am ready" as the answer. When that happens, report
+        the work that actually ran instead of the model's draft.
+        """
+        if not self._is_unusable_answer(candidate, report):
+            return candidate, report
+        fallback = self._synthesize_from_observations(
+            context,
+            "the model did not produce a usable final answer",
+            paths=profile.brief.referenced_paths,
+        )
+        fallback_report = self._assess_candidate(
+            profile,
+            fallback,
+            tools_used,
+            observations,
+            context_pack,
+            repair_attempts_used=repair_attempts_used,
+            exhausted=True,
+        )
+        return fallback, fallback_report
+
     async def _dispatch_to_subconscious(self, conversation: Conversation, message: str) -> None:
         """Publish the user message to the event bus. Non-blocking for the cortex."""
         await self._event_bus.publish(
@@ -1301,6 +1369,11 @@ class ProcessMessageUseCase:
         # and the loop would otherwise run to its iteration cap.
         non_progressive_iters = 0
         MAX_NON_PROGRESSIVE_ITERS = 3
+        # A model can also get stuck *talking*: no tool call, no FINAL ANSWER,
+        # just the same nudge-bait turn again and again. In the live cache_bench
+        # session that burned 30 turns and ~370k tokens before the cap.
+        stalled_iters = 0
+        MAX_STALLED_ITERS = 3
 
         # Greeting / casual-chat gate: a hello needs conversation, not 37 tool
         # calls. Short pleasantries with no question and no tool verbs skip the
@@ -1365,8 +1438,7 @@ class ProcessMessageUseCase:
                 )
             # Same answer contract as the loop: a model that prefixes its reply
             # with the final-answer marker gets it stripped here too.
-            if "FINAL ANSWER:" in casual_reasoning:
-                casual_reasoning = casual_reasoning.split("FINAL ANSWER:", 1)[-1].strip()
+            casual_reasoning = strip_final_answer_marker(casual_reasoning)
             if not casual_reasoning.strip():
                 # Local models (NIM simulation without an API key, offline LLMs)
                 # can return an empty string for casual greetings. Never surface
@@ -1418,7 +1490,11 @@ class ProcessMessageUseCase:
                 total_tokens = self._estimate_tokens(context)
                 # Hard budget: if compaction still can't fit, stop exploring.
                 if total_tokens > self.MAX_CONTEXT_TOKENS:
-                    fallback = self._synthesize_from_observations(context, "context budget exhausted")
+                    fallback = self._synthesize_from_observations(
+                        context,
+                        "context budget exhausted",
+                        paths=profile.brief.referenced_paths,
+                    )
                     return fallback, self._assess_candidate(
                         profile,
                         fallback,
@@ -1555,6 +1631,22 @@ class ProcessMessageUseCase:
                     }
                 )
                 total_tokens += self._estimate_tokens(context[-2:])
+                stalled_iters += 1
+                if stalled_iters >= MAX_STALLED_ITERS:
+                    fallback = self._synthesize_from_observations(
+                        context,
+                        f"the model repeated an unparseable reply {stalled_iters} times",
+                        paths=profile.brief.referenced_paths,
+                    )
+                    return fallback, self._assess_candidate(
+                        profile,
+                        fallback,
+                        tools_used,
+                        observations_for_quality,
+                        context_pack,
+                        repair_attempts_used=repair_attempts_used,
+                        exhausted=True,
+                    )
                 continue
 
             # 2. If NO tool call was emitted, check if it's a final answer
@@ -1575,6 +1667,23 @@ class ProcessMessageUseCase:
                         }
                     )
                     total_tokens += self._estimate_tokens(context[-2:])
+                    stalled_iters += 1
+                    if stalled_iters >= MAX_STALLED_ITERS:
+                        fallback = self._synthesize_from_observations(
+                            context,
+                            f"the model ignored tool_choice={profile.tool_choice} "
+                            f"{stalled_iters} times",
+                            paths=profile.brief.referenced_paths,
+                        )
+                        return fallback, self._assess_candidate(
+                            profile,
+                            fallback,
+                            tools_used,
+                            observations_for_quality,
+                            context_pack,
+                            repair_attempts_used=repair_attempts_used,
+                            exhausted=True,
+                        )
                     continue
                 if self._is_final_answer(cleaned_reasoning):
                     candidate = self._extract_answer(cleaned_reasoning)
@@ -1640,6 +1749,16 @@ class ProcessMessageUseCase:
                             and best_candidate[1].score > report.score
                         ):
                             chosen_answer, chosen_report = best_candidate
+                        chosen_answer, chosen_report = self._finalize_answer(
+                            chosen_answer,
+                            chosen_report,
+                            profile=profile,
+                            tools_used=tools_used,
+                            observations=observations_for_quality,
+                            context_pack=context_pack,
+                            context=context,
+                            repair_attempts_used=repair_attempts_used,
+                        )
                         return chosen_answer, chosen_report.with_repair_attempts(
                             repair_attempts_used,
                             exhausted=not chosen_report.passed,
@@ -1703,6 +1822,23 @@ class ProcessMessageUseCase:
                 )
                 context.append({"role": "system", "content": nudge})
                 total_tokens += self._estimate_tokens(context[-2:])
+                stalled_iters += 1
+                if stalled_iters >= MAX_STALLED_ITERS:
+                    fallback = self._synthesize_from_observations(
+                        context,
+                        f"the model replied {stalled_iters} times without a tool "
+                        f"call or a final answer",
+                        paths=profile.brief.referenced_paths,
+                    )
+                    return fallback, self._assess_candidate(
+                        profile,
+                        fallback,
+                        tools_used,
+                        observations_for_quality,
+                        context_pack,
+                        repair_attempts_used=repair_attempts_used,
+                        exhausted=True,
+                    )
                 continue
 
             # 3. ACT — execute all tool calls in parallel.
@@ -1725,6 +1861,7 @@ class ProcessMessageUseCase:
                         context,
                         f"repeated identical call {tool_name} with identical parameters "
                         f"{limit}x without new information",
+                        paths=profile.brief.referenced_paths,
                     )
                     return fallback, self._assess_candidate(
                         profile,
@@ -1808,6 +1945,7 @@ class ProcessMessageUseCase:
                         context,
                         f"repeated identical tool-call turn ({len(turn_sig)} calls) "
                         f"{turn_limit}x without new information",
+                        paths=profile.brief.referenced_paths,
                     )
                     return fallback, self._assess_candidate(
                         profile,
@@ -2030,6 +2168,7 @@ class ProcessMessageUseCase:
                     return observation
 
                 observations = await asyncio.gather(*[_execute_one(tn, t, p) for tn, t, p in resolved_tools])
+                stalled_iters = 0
 
                 # Append reasoning + all observations to context.
                 context.append({"role": "assistant", "content": reasoning})
@@ -2050,6 +2189,7 @@ class ProcessMessageUseCase:
         # answer; if synthesis fails, say so without leaking tool internals.
         # Either way, preserve the quality-aware ``(answer, report)`` contract
         # and mark the report exhausted so callers see this was a cap hit.
+        report: ResponseQualityReport | None = None
         try:
             context.append(
                 {
@@ -2062,16 +2202,16 @@ class ProcessMessageUseCase:
                     ),
                 }
             )
-            fallback = str(
-                await active_llm.complete(
-                    context,
-                    temperature=profile.temperature,
-                    max_tokens=profile.max_tokens,
+            fallback = strip_final_answer_marker(
+                str(
+                    await active_llm.complete(
+                        context,
+                        temperature=profile.temperature,
+                        max_tokens=profile.max_tokens,
+                    )
+                    or ""
                 )
-                or ""
-            ).strip()
-            if "FINAL ANSWER:" in fallback:
-                fallback = fallback.split("FINAL ANSWER:", 1)[-1].strip()
+            )
             if not fallback:
                 raise ValueError("cap-hit synthesis returned an empty answer")
 
@@ -2105,16 +2245,16 @@ class ProcessMessageUseCase:
                         ),
                     }
                 )
-                fallback = str(
-                    await active_llm.complete(
-                        context,
-                        temperature=profile.temperature,
-                        max_tokens=profile.max_tokens,
+                fallback = strip_final_answer_marker(
+                    str(
+                        await active_llm.complete(
+                            context,
+                            temperature=profile.temperature,
+                            max_tokens=profile.max_tokens,
+                        )
+                        or ""
                     )
-                    or ""
-                ).strip()
-                if "FINAL ANSWER:" in fallback:
-                    fallback = fallback.split("FINAL ANSWER:", 1)[-1].strip()
+                )
                 if not fallback:
                     break
                 report = self._assess_candidate(
@@ -2132,14 +2272,25 @@ class ProcessMessageUseCase:
                 "completing the synthesis. Please rephrase or narrow the "
                 "question and I'll try again."
             )
-        return fallback, self._assess_candidate(
-            profile,
+        if report is None:
+            report = self._assess_candidate(
+                profile,
+                fallback,
+                tools_used,
+                observations_for_quality,
+                context_pack,
+                repair_attempts_used=repair_attempts_used,
+                exhausted=True,
+            )
+        return self._finalize_answer(
             fallback,
-            tools_used,
-            observations_for_quality,
-            context_pack,
+            report,
+            profile=profile,
+            tools_used=tools_used,
+            observations=observations_for_quality,
+            context_pack=context_pack,
+            context=context,
             repair_attempts_used=repair_attempts_used,
-            exhausted=True,
         )
 
     async def _encode_episodic(self, conversation: Conversation, response: str) -> None:
@@ -2434,24 +2585,41 @@ class ProcessMessageUseCase:
                         total += max(1, len(part["text"]) // 3) + 4
         return total
 
-    def _synthesize_from_observations(self, context: list[dict], reason: str) -> str:
+    def _synthesize_from_observations(
+        self,
+        context: list[dict],
+        reason: str,
+        *,
+        paths: Sequence[str] = (),
+    ) -> str:
         """Assemble a readable final answer from what's already been gathered.
 
         This is a degraded path (loop guard / cap hit), so it runs without an
         LLM. It must still not dump raw observation framing or untrusted tool
         payloads verbatim: extract the useful fields and cap the length.
+        It also names the request's referenced paths so the user can see what
+        the turn was working on.
         """
         observations = [
             str(m.get("content", "")) for m in context if "[OBSERVATION" in str(m.get("content", ""))
         ]
         if not observations:
-            return (
+            answer = (
                 f"I auto-synthesized an answer before completing the request "
-                f"because the same step kept repeating ({reason}), and no usable "
-                f"result had been gathered yet."
+                f"because {reason}. I could not gather a usable result, so this "
+                f"is a progress report rather than a finished answer."
             )
-        summary = "\n".join(f"- {self._summarize_observation(o)}" for o in observations[-3:])
-        return f"I auto-synthesized these results before stopping ({reason}):\n{summary}"
+        else:
+            summary = "\n".join(f"- {self._summarize_observation(o)}" for o in observations[-3:])
+            answer = (
+                f"I auto-synthesized these results before stopping ({reason}). "
+                f"I could not produce a result to answer with, so treat this as "
+                f"a progress report rather than a finished answer.\n{summary}"
+            )
+        named = [path for path in paths[:4] if path and path != "."]
+        if named:
+            answer += "\n\nReferenced paths: " + ", ".join(named)
+        return answer
 
     @staticmethod
     def _summarize_observation(text: str) -> str:
@@ -2745,14 +2913,16 @@ class ProcessMessageUseCase:
         return system_msgs + [{"role": "system", "content": summary}] + kept_conv
 
     def _is_final_answer(self, reasoning: str) -> bool:
-        upper = reasoning.upper()
-        if "FINAL ANSWER:" in upper or "\nFINAL ANSWER:" in upper:
-            return True
-        for line in upper.splitlines():
-            line_str = line.strip()
-            if line_str.startswith("ANSWER:") or line_str.startswith("FINAL ANSWER:"):
-                return True
-        return False
+        """True when the model closed its turn with a final-answer marker.
+
+        The marker is recognised in every shape a model writes it: with the
+        colon the prompt asks for, bolded (``**FINAL ANSWER:**``), and
+        bolded without the colon (``**FINAL ANSWER**``). A model that
+        decorates the marker instead of following the prompt exactly has
+        still finished its turn - the loop must end there rather than nudge
+        it forever.
+        """
+        return has_final_answer_marker(reasoning)
 
     @staticmethod
     def _turn_repeats(
@@ -2768,22 +2938,14 @@ class ProcessMessageUseCase:
         return len(seen_turns) >= limit and set(seen_turns[-limit:]) == {turn_sig}
 
     def _extract_answer(self, reasoning: str) -> str:
-        for marker in ["FINAL ANSWER:", "\nFINAL ANSWER:"]:
-            upper = reasoning.upper()
-            marker_upper = marker.upper()
-            if marker_upper in upper:
-                idx = upper.index(marker_upper)
-                answer = reasoning[idx + len(marker) :].strip()
-                # Models often bold the marker (`**FINAL ANSWER:**`), which
-                # leaves a stray `**` glued to the start of the answer.
-                if answer.startswith("**"):
-                    answer = answer[2:].lstrip()
-                return answer
-        for line in reasoning.splitlines():
-            if line.strip().upper().startswith("ANSWER:"):
-                idx = line.upper().index("ANSWER:")
-                return line[idx + len("ANSWER:") :].strip()
-        return reasoning.strip()
+        """The answer text, with the final-answer marker taken off.
+
+        The marker is protocol and the answer is content: the answer's own
+        markdown must survive. Stripping the marker's emphasis
+        unconditionally used to eat the opening ``**`` of a bolded answer and
+        leave the closing one orphaned mid-text.
+        """
+        return strip_final_answer_marker(reasoning)
 
     def _rate_limit_message(self, exc: LLMRateLimitError) -> str:
         """Clear, honest reply when the provider throttles us (HTTP 429)."""

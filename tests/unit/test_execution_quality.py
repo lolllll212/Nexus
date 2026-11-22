@@ -135,6 +135,41 @@ def test_relevance_gate_still_catches_a_genuinely_unrelated_answer():
     assert "off_task_answer" in _codes(report)
 
 
+def test_generic_action_words_do_not_make_a_greeting_on_task():
+    """Sharing only 'fix' with 'fix issues of cache_bench' is not relevance."""
+    profile = build_execution_profile("fix issues of cache_bench")
+
+    report = assess_response_quality(
+        profile,
+        "I am ready. Ask for a practical plan, a fix, a decision, " "or say 'create a repo for ...'.",
+        tools_used=["grep"],
+    )
+
+    assert report.passed is False
+    assert "off_task_answer" in _codes(report)
+
+
+def test_referenced_path_only_exempts_an_answer_that_names_it():
+    """A path in the request must not let an unrelated answer pass as on-task."""
+    profile = build_execution_profile(
+        "Fix the O(N) scan in lru_cache.py and verify it with pytest, " "then report the exact test output."
+    )
+
+    greeting = assess_response_quality(
+        profile,
+        "I am ready. Ask for a practical plan, a fix, a decision, " "or say 'create a repo for ...'.",
+        tools_used=["read_file"],
+    )
+    named = assess_response_quality(
+        profile,
+        "lru_cache.py now expires lazily on read; the full sweep is gone.",
+        tools_used=["read_file", "edit_file"],
+    )
+
+    assert "off_task_answer" in _codes(greeting)
+    assert "off_task_answer" not in _codes(named)
+
+
 def test_current_claims_require_live_linked_dated_evidence():
     profile = build_execution_profile("Research the latest NVIDIA GPU prices today and compare them")
 
