@@ -1364,3 +1364,35 @@ The visual appears where the subject has a shape and not where a sentence says i
 **Next:** nothing blocking. The full suite is the last check.
 **Needs:** none
 **Verify:** `python -m pytest tests/eval/test_react_prompt.py tests/unit/test_execution_quality.py -q`; live: `python C:\\Users\\ashut\\AppData\\Local\\Temp\\opencode\\probe_shape.py`.
+
+### 2026-11-23 17:40 UTC - xenom
+**Task:** "expand the tool limit"
+**What changed:** three limits governed how much the agent could do in one turn; all three are now wider and all three are operator knobs:
+
+| limit | before | now | env var |
+|---|---|---|---|
+| tool schemas the model sees | 24 | 48 | `NEXUS_MAX_TOOLS_PER_TURN` |
+| tools added because the request named their capability | 8 | 16 | `NEXUS_MAX_MATCHED_TOOLS` |
+| tool calls one turn may make | 18 | 32 | `NEXUS_MAX_TOOL_CALLS_PER_TURN` |
+
+**Why:** the old numbers cut a turn off mid-list. A request naming several capabilities (find the file, fetch the page, run the query, write the summary) lost half of them, and a research turn ran out of calls before it could read three pages and write the summary. A conversation is unaffected - it still gets the four tools a chat needs (`CHAT_TOOL_IDS`); the cap is a ceiling, not a quota.
+
+**Where:**
+- `src/nexus/application/cortex/process_message.py` - the three constants, plus class-level defaults (`_max_tools_per_turn` etc.) so a use case built without `__init__` still works, and instance overrides set from the container. The class attributes are the defaults; `__init__` shadows them.
+- `src/nexus/infrastructure/di/container.py` - `Config.max_tools_per_turn` / `max_matched_tools` / `max_tool_calls_per_turn`, read through a new `_env_int` helper that falls back to the default (with a warning) when the value is not a number.
+- `src/nexus/infrastructure/api/routes/models.py` - the effective values are published in the `execution` block of `GET /v1/models`, next to the quality knobs.
+- `docs/architecture-map.md` (ops table), `.env.example`.
+
+**Evidence:**
+```
+python -m pytest tests/unit/test_tool_selection.py tests/eval/test_docs_env_vars.py tests/eval/test_docs_integrity.py -q  -> 17 passed
+```
+- Live wiring: `Container()` -> interactive **and** background cortex both report `48 / 16 / 32`.
+- Env override: `NEXUS_MAX_TOOLS_PER_TURN=99` -> 99; `NEXUS_MAX_TOOL_CALLS_PER_TURN=none` -> falls back to 32 and logs a warning (a knob that arrives as a word must not take the agent's tools away).
+- New tests: the defaults are wide enough, the limits can be set per instance, and a nonsense limit falls back to the default.
+
+**Files:** src/nexus/application/cortex/process_message.py, src/nexus/infrastructure/di/container.py, src/nexus/infrastructure/api/routes/models.py, docs/architecture-map.md, .env.example, tests/unit/test_tool_selection.py, docs/HANDOFF.md
+**Status:** done
+**Next:** nothing blocking. The full suite is the last check.
+**Needs:** none
+**Verify:** `python -m pytest tests/unit/test_tool_selection.py tests/eval/test_docs_env_vars.py -q`; `GET /v1/models` shows the three limits under `execution`.
