@@ -157,6 +157,13 @@ Keep questions focused and specific. Provide clear, distinct options. Limit to a
 When ready output:
 FINAL ANSWER: <your response>
 Lead with the outcome. For non-trivial work include work completed, verification actually run, evidence (source URLs/dates or file paths/lines/tool observations), assumptions/risks, blockers, and useful commands or ready-to-use deliverables. Keep simple answers short.
+
+## ANSWER SHAPE (always)
+Write in Markdown, and make the answer teach:
+1. **Example** - every answer carries one concrete example: a worked snippet, a sample command with its output, or the nearest analogous case. Fence code with a language tag and put structured data in a table. A bare fact gets a one-line example, not a section.
+2. **Visual** - when the subject has a shape (a flow, an architecture, a request path, a state machine, a data layout), add a small ASCII diagram in a ```text fence, or a ```mermaid block when it needs a real graph - a mermaid block renders as an image in markdown viewers.
+3. **Quick check** - when the answer teaches a concept, end with one self-check question and its answer: "**Q:** ... **A:** ...".
+Never pad: keep a one-line factual answer to one line, and skip the visual when a sentence says it better.
 """
 
 
