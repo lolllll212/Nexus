@@ -1244,3 +1244,29 @@ They proxy instead of embedding a second Container (and a second LLM client) in 
 **Next:** nothing blocking. Still uncommitted - see the earlier entries for the full untracked file list.
 **Needs:** none
 **Verify:** `python -m pytest tests/unit/test_memory_repository.py tests/unit/test_memory_encoding.py -q`; live: `python C:\\Users\\ashut\\AppData\\Local\\Temp\\opencode\\probe_memory.py` (teach -> restart the API -> ask).
+
+### 2026-11-23 13:50 UTC - xenom
+**Task:** "The answer has a stray `**` in the middle of it" - the `FINAL ANSWER` marker leak, part two. The first fix stopped the marker from being shipped; this one stops the marker's *own* closing emphasis mark from being left behind in the answer.
+**The symptom, reproduced live:** `POST /v1/chat/completions` -> "Who is the physics teacher at DAV School Jaddupur Bhabua?" -> **"Arvind Prajapati** is the physics teacher at DAV School Jaddupur Bhabua."** - the closing `**` sits in the middle of the sentence, glued to the name.
+**Why it happened (the shape the model actually writes):**
+```
+**FINAL ANSWER: Arvind Prajapati** is the physics teacher at DAV School Jaddupur Bhabua.
+```
+The model bolded the marker and the first words of the answer together. The old `_strip_marker_emphasis` only knew two places for the marker's closing mark: right at the start of the answer (`**FINAL ANSWER:** answer`) or at the very end (`**FINAL ANSWER: the whole answer**`). A close that lands **in the middle** of the answer fell through both branches and was left in the text.
+**The fix (`src/nexus/application/cortex/final_answer_marker.py`):**
+1. The marker that *opened* an emphasis run owns the mark that closes it, wherever that close stands: an odd number of the mark in the answer means the marker's close is the first one, and it is removed.
+2. Only the marker's **own line** counts when deciding that the marker opened a run - a bold run that ended in an earlier paragraph (`I checked **the file** FINAL ANSWER: ...`) is the reasoning's, not the marker's, so the answer keeps its own emphasis.
+3. An even number of the mark in the answer means the answer's own emphasis is balanced, and it survives: `**FINAL ANSWER: The principal is Rajesh** and it is **bold** here` -> `The principal is Rajesh and it is **bold** here`.
+**Live proof (the same question, after the fix):**
+- Before: `Arvind Prajapati** is the physics teacher at DAV School Jaddupur Bhabua.`
+- After: `Based on the available evidence, the physics teacher at DAV School Jaddupur Bhabua is **Arvind Prajapati**.` - the emphasis is balanced, nothing is orphaned.
+- 6 live DAV questions in a row (physics teacher / chairman / subject), every answer checked for an odd number of `**`: **0 answers with an orphaned emphasis mark** (`probe_orphan.py`).
+**Evidence:**
+- `python -m pytest tests/unit/test_final_answer_marker.py -q` -> **19 passed** (3 new: the orphan in the middle, the answer's own bold surviving next to the marker's close, and a bold run that ended before the marker).
+- `python -m pytest tests/unit/test_final_answer_marker.py tests/unit/test_execution_quality.py tests/eval/test_react_guard.py tests/unit/test_application_layers.py -q` -> **114 passed**.
+- `ruff check` + `black --check` clean on both files.
+**Files:** src/nexus/application/cortex/final_answer_marker.py, tests/unit/test_final_answer_marker.py, docs/HANDOFF.md
+**Status:** done
+**Next:** nothing blocking.
+**Needs:** none
+**Verify:** `python -m pytest tests/unit/test_final_answer_marker.py -q`; live: `python C:\\Users\\ashut\\AppData\\Local\\Temp\\opencode\\probe_orphan.py`.

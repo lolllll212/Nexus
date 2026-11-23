@@ -69,31 +69,58 @@ def has_final_answer_marker(text: str) -> bool:
     return bool(BARE_ANSWER_LINE.search(text))
 
 
+def _marker_emphasis(before: str) -> str | None:
+    """The emphasis mark the marker itself opened, if it opened one.
+
+    Only the marker's own line counts: a bold run that ended in an earlier
+    paragraph says nothing about the marker. The mark is an *opening* one
+    only when it is unbalanced on that line, so ``**FINAL ANSWER:`` opens a
+    run while ``I checked **the file** FINAL ANSWER:`` does not.
+    """
+    line = before.rsplit("\n", 1)[-1].rstrip()
+    for mark in _EMPHASIS_MARKS:  # longest first: "**" before "*"
+        if line.endswith(mark) and line.count(mark) % 2 == 1:
+            return mark
+    return None
+
+
 def _strip_marker_emphasis(before: str, after: str) -> str:
     """Remove the emphasis that belongs to the marker, not to the answer.
 
     ``before`` is the text in front of the marker word and ``after`` the text
     behind it (the colon already removed).
     """
+    body = after.lstrip()
+
     # Did the marker itself open an emphasis run? (`**FINAL ANSWER:**`)
     # If it did, the mark that closes that run belongs to the marker.
-    if before.rstrip().endswith(_EMPHASIS_MARKS):
-        for mark in _EMPHASIS_MARKS:
-            if after.startswith(mark):
-                return after[len(mark) :].lstrip()
-        for mark in _EMPHASIS_MARKS:
-            if len(after) > len(mark) and after.endswith(mark):
-                return after[: -len(mark)].rstrip()
-        return after
+    marker_mark = _marker_emphasis(before)
+    if marker_mark is not None:
+        if body.startswith(marker_mark):
+            return body[len(marker_mark) :].lstrip()
+        if body.endswith(marker_mark):
+            return body[: -len(marker_mark)].rstrip()
+        # The marker closed its own emphasis in the middle of the answer:
+        #
+        #     **FINAL ANSWER: Arvind Prajapati** is the physics teacher
+        #
+        # The closing mark belongs to the marker, so it must not be left
+        # orphaned in the middle of the sentence. An even number of the mark
+        # in the body means the answer's own emphasis is balanced - the
+        # answer keeps it.
+        if body.count(marker_mark) % 2 == 1:
+            first = body.find(marker_mark)
+            return (body[:first] + body[first + len(marker_mark) :]).strip()
+        return body
 
     # The marker was plain, so any emphasis now belongs to the answer - unless
     # it is unbalanced on the marker's own line, which is the model leaving a
     # stray close behind (`FINAL ANSWER**`). A balanced pair (`**Rajesh**`)
     # is the answer's own bold and must survive.
-    first_line = after.lstrip().split("\n", 1)[0]
+    first_line = body.split("\n", 1)[0]
     if first_line.startswith(("**", "__")) and first_line.count("**") % 2 == 1:
-        return after.lstrip()[2:].lstrip()
-    return after
+        return body[2:].lstrip()
+    return body
 
 
 def strip_final_answer_marker(text: str) -> str:

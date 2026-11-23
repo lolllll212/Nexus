@@ -99,6 +99,42 @@ def test_a_stray_bold_close_after_the_marker_is_removed():
     assert "FINAL ANSWER" not in answer
 
 
+def test_a_marker_close_inside_the_answer_is_not_left_orphaned():
+    """The marker's own closing mark belongs to the marker, wherever it stands.
+
+    The model bolded the marker and the first words of the answer together
+    (``**FINAL ANSWER: Arvind Prajapati** is the physics teacher``), so the
+    closing mark lands in the middle of the sentence. Left in place, the user
+    reads ``Arvind Prajapati** is the physics teacher`` - this is what the
+    live API shipped.
+    """
+    reasoning = "**FINAL ANSWER: Arvind Prajapati** is the physics teacher at " "DAV School Jaddupur Bhabua."
+
+    answer = strip_final_answer_marker(reasoning)
+
+    assert answer == ("Arvind Prajapati is the physics teacher at DAV School Jaddupur Bhabua.")
+    assert "**" not in answer
+    assert "FINAL ANSWER" not in answer
+
+
+def test_the_answer_keeps_its_own_bold_when_the_marker_close_is_inside_it():
+    """Only the marker's close is removed - the answer's bold is the answer's."""
+    reasoning = "**FINAL ANSWER: The principal is Rajesh** and it is **bold** here"
+
+    answer = strip_final_answer_marker(reasoning)
+
+    assert answer == "The principal is Rajesh and it is **bold** here"
+
+
+def test_a_bold_run_that_ended_before_the_marker_is_not_the_markers():
+    """Reasoning in bold does not make the marker look like it opened a run."""
+    reasoning = "I checked **the file** FINAL ANSWER: The answer is 4."
+
+    answer = strip_final_answer_marker(reasoning)
+
+    assert answer == "The answer is 4."
+
+
 def test_the_plain_marker_is_stripped():
     assert strip_final_answer_marker("FINAL ANSWER: The answer is 4.") == "The answer is 4."
 
