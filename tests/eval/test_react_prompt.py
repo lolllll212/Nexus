@@ -111,6 +111,23 @@ def test_build_react_prompt_orders_system_then_user():
     assert len(messages) == 2
 
 
+def test_the_prompt_asks_for_an_example_a_visual_and_a_quick_check():
+    """The answer shape is part of the prompt's contract with the model.
+
+    An answer that only asserts leaves the reader to work out how to apply it.
+    The prompt therefore asks for three things: a concrete example, a visual
+    when the subject has a shape, and a self-check question when the answer
+    teaches something.
+    """
+    assert "## ANSWER SHAPE" in REACT_SYSTEM_PROMPT
+    assert "**Example**" in REACT_SYSTEM_PROMPT
+    assert "**Visual**" in REACT_SYSTEM_PROMPT
+    assert "**Quick check**" in REACT_SYSTEM_PROMPT
+    # A visual has to be something a markdown client can render.
+    assert "```mermaid" in REACT_SYSTEM_PROMPT
+    assert "```text" in REACT_SYSTEM_PROMPT
+
+
 def test_build_react_prompt_includes_optional_sections_in_order():
     messages = build_react_prompt(
         "hi", tool_catalog="- tool_a: does a thing", context_additions="extra context"

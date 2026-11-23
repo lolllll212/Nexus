@@ -776,6 +776,23 @@ def test_a_test_claim_still_needs_a_verification_tool():
     assert "unsupported_verification_claim" in _codes(report)
 
 
+def test_the_contract_asks_for_an_example_a_visual_and_a_quick_check():
+    """The contract is the last instruction before the user message.
+
+    It repeats the answer shape, so the rule survives an operator who has
+    stored their own system prompt in the PromptStore - the default prompt
+    would then be the one thing not saying it.
+    """
+    profile = build_execution_profile(
+        "Who is the physics teacher at DAV School Jaddupur Bhabua?",
+    )
+    contract = build_execution_contract(profile)
+    assert "Answer shape" in contract
+    assert "mermaid" in contract
+    # The contract is capped; the answer-shape line has to fit inside it.
+    assert len(contract) <= 1400
+
+
 def test_an_unverified_no_change_needed_still_demands_the_action():
     """Without verification evidence, "nothing to do" is just a dodge."""
     profile = build_execution_profile(

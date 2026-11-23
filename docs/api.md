@@ -169,6 +169,36 @@ clients that care can render the reasoning trace.
 The final chunk carries `finish_reason: "stop"` and the `nexus` metadata
 block, including the `session_id`.
 
+## The shape of an answer
+
+NEXUS answers in Markdown, and every answer is written to teach rather than
+to just assert:
+
+- **Example** - one concrete example per answer: a worked snippet, a sample
+  command with its output, or the nearest analogous case. Code goes in
+  fenced blocks with a language tag; structured data goes in tables.
+- **Visual** - when the subject has a shape (a flow, an architecture, a
+  request path, a state machine, a data layout), the answer carries a small
+  ASCII diagram in a ` ```text ` fence, or a ` ```mermaid ` block for a real
+  graph - a mermaid block renders as an image in markdown viewers.
+- **Quick check** - when the answer teaches a concept, it ends with one
+  self-check question and its answer (`**Q:** ... **A:** ...`).
+
+```markdown
+The physics teacher at DAV School Jaddupur (Bhabua) is **Arvind Prajapati**.
+
+### Example
+A student asking *"who teaches physics in Grade 9?"* gets the same teacher:
+Arvind Prajapati, who joined DAV in 2025.
+
+### Quick check
+**Q:** Which teacher is from Ayodhya?  **A:** Arvind Prajapati, the physics
+teacher.
+```
+
+A one-line factual answer stays one line - the example is then one line too,
+not a section.
+
 ## Authentication
 
 The same contract as the rest of the NEXUS API:

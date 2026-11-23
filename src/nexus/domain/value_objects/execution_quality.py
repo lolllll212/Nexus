@@ -774,6 +774,12 @@ def build_execution_contract(profile: ExecutionProfile) -> str:
         "and blockers stated instead of guessed. Never say done/tested/sent unless "
         "an observation proves it."
     )
+    lines.append(
+        "Answer shape: Markdown, with one concrete example (worked snippet, sample "
+        "command + output, or the nearest analogous case), a small ASCII or mermaid "
+        "diagram when the subject has a shape, and a one-question quick check when "
+        "the answer teaches a concept."
+    )
     rendered = "\n".join(lines)
     if len(rendered) > 1400 and profile.coding_profile is not None:
         compact = build_coding_contract(profile.coding_profile, max_chars=300)
