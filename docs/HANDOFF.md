@@ -1396,3 +1396,45 @@ python -m pytest tests/unit/test_tool_selection.py tests/eval/test_docs_env_vars
 **Next:** nothing blocking. The full suite is the last check.
 **Needs:** none
 **Verify:** `python -m pytest tests/unit/test_tool_selection.py tests/eval/test_docs_env_vars.py -q`; `GET /v1/models` shows the three limits under `execution`.
+
+### 2026-11-23 18:20 UTC - xenom
+**Task:** "please add a tool for searching url and presenting it as markdown from any website using google dorking or something else."
+**What changed:** a new tool, `web_markdown`, with two modes.
+
+| mode | what it does |
+|---|---|
+| `url` | fetches the page (through the same SSRF-guarded fetch as `web_fetch`) and returns it as Markdown |
+| `query` | runs the existing search chain with Google's advanced-search operators and, with `fetch_pages`, fetches the top hits and converts those too |
+
+**The Markdown it returns** keeps the shape of the page: headings, paragraphs, links with resolved targets, images, nested lists, code fences with their language and their indentation, blockquotes, GFM tables, emphasis.
+
+**The dork operators** (`site:`, `filetype:`, `intitle:`, `inurl:`, an exact phrase, exclusions) can be written in the query itself or passed as fields - `site`, `filetype`, `intitle`, `inurl`, `exact`, `exclude`. An operator the query already carries is not repeated.
+
+**Where:**
+- `src/nexus/infrastructure/adapters/execution/web_markdown.py` (new) - the converter and the query builder. Stdlib only, no I/O, no nexus imports, so it is testable without a network.
+- `src/nexus/infrastructure/adapters/execution/extended_tools.py` - the `TOOL_DEFS` entry, the `_web_markdown` handler, the registry entry. `web_search`'s result parsing moved into a shared `_run_search` so both tools read the same shape.
+- `src/nexus/application/cortex/react_prompt.py` - the tool is advertised next to `web_search` and `web_fetch`.
+- `docs/architecture-map.md` (tool list + count), `tests/eval/test_architecture_map.py` (the count).
+
+**Live proof** - the agent reaches for the tool by itself, and the answer it builds from the page keeps the answer shape (example, visual, quick check):
+```
+Q1 | 11.8s | web_markdown=True degraded=False | tools=['web_markdown']
+    "Search the web for the Python asyncio documentation and show me the page as markdown."
+Q2 |  6.3s | web_markdown=True degraded=False | tools=['web_markdown']
+    "Find the README of the requests python library on github and render it as markdown."
+```
+Direct calls (not through the agent):
+- A dorked search for `python asyncio tutorial site:docs.python.org` returned the three real Python documentation pages through SearXNG, and the first came back as 4000 characters of Markdown with its headings, links and lists intact.
+- `https://docs.python.org/3/library/asyncio-task.html` -> 200, title "Coroutines and tasks - Python 3.15.2 documentation", converted.
+
+**Two things worth knowing:**
+- `web_markdown` fails on `https://example.com` with `CERTIFICATE_VERIFY_FAILED` - **the same failure `web_fetch` has** on that host (this machine's CA bundle does not trust its chain). It is not the new tool: every other URL tried returns 200 through both.
+- The converter keeps the whole page, navigation and footer included. It is an honest conversion, not a reader-mode extraction.
+
+**Evidence:** `python -m pytest tests/unit/test_web_markdown.py -q` -> **23 passed** (the converter, the dork builder, the rendering and the handler). `python -m pytest tests/eval/test_architecture_map.py tests/eval/test_react_prompt.py tests/unit/test_tool_registry_contract.py tests/unit/test_claude_chat_tools.py tests/eval/test_docs_integrity.py tests/unit/test_web_markdown.py -q` -> **259 passed**.
+
+**Files:** src/nexus/infrastructure/adapters/execution/web_markdown.py, src/nexus/infrastructure/adapters/execution/extended_tools.py, src/nexus/application/cortex/react_prompt.py, docs/architecture-map.md, tests/eval/test_architecture_map.py, tests/unit/test_web_markdown.py, docs/HANDOFF.md
+**Status:** done
+**Next:** nothing blocking. The full suite is the last check.
+**Needs:** none
+**Verify:** `python -m pytest tests/unit/test_web_markdown.py -q`; live: `python C:\\Users\\ashut\\AppData\\Local\\Temp\\opencode\\probe_agent_webmd.py`.
