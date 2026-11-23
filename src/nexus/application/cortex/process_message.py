@@ -444,7 +444,12 @@ class ProcessMessageUseCase:
     # even "which editor do I use?" - paid for the whole catalogue in
     # prefill, and the model picked wrong tools because it had to choose
     # between 88 descriptions. The turn now gets the tools it needs.
-    MAX_TOOLS_PER_TURN = 24
+    #
+    # The cap was raised from 24 to 48: a turn that needs the web tools, the
+    # database tools and the code tools should be able to carry them all
+    # instead of being cut off mid-list. A conversation still gets only the
+    # four tools it needs - the cap is a ceiling, not a quota.
+    MAX_TOOLS_PER_TURN = 48
     # Tools worth offering on a turn that is not about doing something.
     CHAT_TOOL_IDS = ("read_file", "list_directory", "grep", "run_python")
     # Tools worth offering on a turn that does need work.
@@ -465,14 +470,26 @@ class ProcessMessageUseCase:
         "web_fetch",
     )
     # How many request-matched tools are added on top of the core set.
-    MAX_MATCHED_TOOLS = 8
+    # Raised from 8 to 16: a request that names several capabilities ("find
+    # the pdf, fetch it, run the query, write the summary") used to lose half
+    # of them to the cap, and the model then reached for the wrong tool.
+    MAX_MATCHED_TOOLS = 16
     # How many tool calls one turn may make before it has to report.
     # A forgotten fact used to cost 24 calls and 83 seconds of the agent
     # grepping the repository for an answer that was never there. A real
     # coding turn needs more than a dozen (create the directory, write the
-    # file, run it, read it back, run the tests...), so the budget sits
-    # above that and well below the runaway.
-    MAX_TOOL_CALLS_PER_TURN = 18
+    # file, run it, read it back, run the tests...), and a research turn now
+    # needs more than that too (search, fetch three pages, read the local
+    # file, write the summary). The budget sits above that and well below
+    # the runaway.
+    MAX_TOOL_CALLS_PER_TURN = 32
+
+    # Instance overrides for the three limits above. They are class attributes
+    # so a use case built without __init__ (the tests do that) still has the
+    # defaults; the container sets the instance values from the environment.
+    _max_tools_per_turn: int = MAX_TOOLS_PER_TURN
+    _max_matched_tools: int = MAX_MATCHED_TOOLS
+    _max_tool_calls_per_turn: int = MAX_TOOL_CALLS_PER_TURN
 
     # Control-flow tokens that untrusted tool output must never be able to forge.
     # Order matters only in that <tool_output> is disarmed before the markers
@@ -501,6 +518,9 @@ class ProcessMessageUseCase:
         quality_gate_enabled: bool = True,
         native_tool_calling_enabled: bool = True,
         quality_max_repairs: int = 3,
+        max_tools_per_turn: int | None = None,
+        max_matched_tools: int | None = None,
+        max_tool_calls_per_turn: int | None = None,
         workspace_repo: WorkspaceRepository | None = None,
         project_repository: ProjectRepository | None = None,
         cost_tracker: CostTracker | None = None,
@@ -523,6 +543,11 @@ class ProcessMessageUseCase:
         self._quality_gate_enabled = bool(quality_gate_enabled)
         self._native_tool_calling_enabled = bool(native_tool_calling_enabled)
         self._quality_max_repairs = max(0, int(quality_max_repairs))
+        self._max_tools_per_turn = self._tool_limit(max_tools_per_turn, self.MAX_TOOLS_PER_TURN)
+        self._max_matched_tools = self._tool_limit(max_matched_tools, self.MAX_MATCHED_TOOLS)
+        self._max_tool_calls_per_turn = self._tool_limit(
+            max_tool_calls_per_turn, self.MAX_TOOL_CALLS_PER_TURN
+        )
         self._workspace_repo = workspace_repo
         self._project_repository = project_repository
         self._cost_tracker = cost_tracker
@@ -536,6 +561,21 @@ class ProcessMessageUseCase:
         self._undo_history: dict[str, list[dict[str, Any]]] = {}
         # Per-session system prompt overrides (edit-prompt feature).
         self._prompt_overrides: dict[str, str] = {}
+
+    @staticmethod
+    def _tool_limit(value: int | None, default: int) -> int:
+        """A tool limit is a positive integer, whatever the environment says.
+
+        A knob that arrives as ``"none"`` or ``""`` must not take the agent's
+        tools away: the limit falls back to the class default. Zero and
+        negative values are clamped to one - a turn that may not call a tool
+        at all is not a configuration, it is an outage.
+        """
+        try:
+            number = int(default if value is None else value)
+        except (TypeError, ValueError):
+            return int(default)
+        return max(1, number)
 
     def _spawn_background_task(
         self, coro: Coroutine[Any, Any, Any], name: str = "background"
@@ -1100,7 +1140,7 @@ class ProcessMessageUseCase:
         for tool_id in self._match_tools(request_text, tool_entities):
             add(tool_id)
 
-        return [by_id[tool_id] for tool_id in chosen[: self.MAX_TOOLS_PER_TURN]]
+        return [by_id[tool_id] for tool_id in chosen[: self._max_tools_per_turn]]
 
     def _answer_candidate(self, reasoning: str, observations: list[str]) -> str | None:
         """The answer this reply carries, or None when it carries none yet.
@@ -1199,7 +1239,7 @@ class ProcessMessageUseCase:
             if overlap:
                 scored.append((overlap, tool_id))
         scored.sort(key=lambda item: (-item[0], item[1]))
-        return [tool_id for _, tool_id in scored[: self.MAX_MATCHED_TOOLS]]
+        return [tool_id for _, tool_id in scored[: self._max_matched_tools]]
 
     @staticmethod
     def _native_tool_definitions(
@@ -2327,14 +2367,14 @@ class ProcessMessageUseCase:
                 # All tools resolved — execute in parallel. Guard against a
                 # model that re-issues the same *turn* (possibly several tools
                 # alternating) forever: a per-call guard misses that pattern.
-                if tool_calls_made + len(resolved_tools) > self.MAX_TOOL_CALLS_PER_TURN:
+                if tool_calls_made + len(resolved_tools) > self._max_tool_calls_per_turn:
                     # The turn ran out of tool budget. Report what ran instead
                     # of letting the agent keep fishing for an answer that is
                     # not there - the report is what the user gets.
                     fallback = self._synthesize_from_observations(
                         context,
                         f"the turn reached its tool budget "
-                        f"({self.MAX_TOOL_CALLS_PER_TURN} calls)",
+                        f"({self._max_tool_calls_per_turn} calls)",
                         paths=profile.brief.referenced_paths,
                     )
                     return fallback, self._assess_candidate(

@@ -32,6 +32,24 @@ _UNDER_TEST = "pytest" in sys.modules or "PYTEST_CURRENT_TEST" in os.environ
 
 logger = logging.getLogger(__name__)
 
+
+def _env_int(name: str, default: int) -> int:
+    """Read an integer knob, falling back to the default.
+
+    A knob that arrives as ``"none"``, ``""`` or a word must not stop the
+    server from starting: the default is the safe answer, and the operator
+    sees the default in GET /v1/models.
+    """
+    raw = os.getenv(name)
+    if raw is None or not str(raw).strip():
+        return int(default)
+    try:
+        return int(str(raw).strip())
+    except (TypeError, ValueError):
+        logger.warning("%s=%r is not an integer - using %s", name, raw, default)
+        return int(default)
+
+
 from nexus.application.autonomy.goal_generator import (
     AutonomousGoalCycleUseCase,
     GoalEvaluatorUseCase,
@@ -302,6 +320,19 @@ class Config:
     ai_quality_max_repairs: int = field(
         default_factory=lambda: max(0, min(5, int(os.getenv("NEXUS_AI_QUALITY_MAX_REPAIRS", "3"))))
     )
+    # ---- Tool budget ----
+    # How many tools the model sees in one turn, how many of them may be
+    # picked because the request named their capability, and how many tool
+    # calls one turn may make before it has to report.
+    max_tools_per_turn: int = field(
+        default_factory=lambda: max(1, _env_int("NEXUS_MAX_TOOLS_PER_TURN", 48))
+    )
+    max_matched_tools: int = field(
+        default_factory=lambda: max(1, _env_int("NEXUS_MAX_MATCHED_TOOLS", 16))
+    )
+    max_tool_calls_per_turn: int = field(
+        default_factory=lambda: max(1, _env_int("NEXUS_MAX_TOOL_CALLS_PER_TURN", 32))
+    )
     ai_default_effort: str = field(default_factory=lambda: os.getenv("NEXUS_AI_DEFAULT_EFFORT", "auto"))
     # ---- Extended Thinking (P2+) ----
     ai_thinking_enabled: bool = field(
@@ -427,6 +458,9 @@ class Container:
             quality_gate_enabled=self.ai_execution_config["quality_gate_enabled"],
             native_tool_calling_enabled=self.ai_execution_config["native_tool_calling_enabled"],
             quality_max_repairs=self.ai_execution_config["quality_max_repairs"],
+            max_tools_per_turn=self.ai_execution_config["max_tools_per_turn"],
+            max_matched_tools=self.ai_execution_config["max_matched_tools"],
+            max_tool_calls_per_turn=self.ai_execution_config["max_tool_calls_per_turn"],
             workspace_repo=self.workspace_repo,
             project_repository=self.project_repository,
             cost_tracker=self.cost_tracker,
@@ -453,6 +487,9 @@ class Container:
             quality_gate_enabled=self.ai_execution_config["quality_gate_enabled"],
             native_tool_calling_enabled=self.ai_execution_config["native_tool_calling_enabled"],
             quality_max_repairs=self.ai_execution_config["quality_max_repairs"],
+            max_tools_per_turn=self.ai_execution_config["max_tools_per_turn"],
+            max_matched_tools=self.ai_execution_config["max_matched_tools"],
+            max_tool_calls_per_turn=self.ai_execution_config["max_tool_calls_per_turn"],
             cost_tracker=self.cost_tracker,
             policy_store=self.policy_store,
         )
@@ -1108,6 +1145,10 @@ class Container:
             "native_tool_calling_enabled": bool(self.config.ai_native_tool_calling_enabled),
             "quality_max_repairs": max(0, min(5, int(self.config.ai_quality_max_repairs))),
             "default_effort": normalize_effort(self.config.ai_default_effort),
+            # Tool budget
+            "max_tools_per_turn": max(1, int(self.config.max_tools_per_turn)),
+            "max_matched_tools": max(1, int(self.config.max_matched_tools)),
+            "max_tool_calls_per_turn": max(1, int(self.config.max_tool_calls_per_turn)),
             # Extended Thinking
             "thinking_enabled": bool(self.config.ai_thinking_enabled),
             "thinking_effort_levels": list(self.config.ai_thinking_effort_levels),
