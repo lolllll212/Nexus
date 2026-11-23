@@ -29,6 +29,8 @@ Then:
 
 - `POST /v1/chat` - talk to the conscious engine
 - `POST /v1/chat/stream` - watch it think, event by event (SSE)
+- `POST /v1/chat/completions` - the same brain, OpenAI-compatible, for any
+  OpenAI client (see [NEXUS as an API](api.md))
 - `GET /api/ai/capabilities` - inspect guardrail, context, execution-quality, and feedback features
 - `POST /api/ai/feedback` - rate a response by its returned `response_id`
 - `GET /dashboard` - the live brain dashboard
@@ -62,6 +64,8 @@ nexus train <add|search|...> # coding-training data CLI
 - [Backup & DR](backup-dr.md) - snapshots, retention, and restore runbook
 - [Upgrade Spaces](upgrade-spaces.md) - the 10-space autonomous-operation plan,
   status, and how to enable each landed space
+- [NEXUS as an API](api.md) - the OpenAI-compatible surface: point any
+  OpenAI client at `/v1/chat/completions` and get the conscious loop
 - [MCP Server](mcp.md) - standard JSON-RPC 2.0 over stdio; 18 tools + 5
   resources for any MCP client
 - [REA (Reverse Engineer Anything)](rea.md) - vendored reverse-engineering MCP
