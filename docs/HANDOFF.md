@@ -1320,3 +1320,17 @@ TURN 6 |  3.5s | degraded=False | tools=[]             | repair_issues=[]
 **Next:** nothing blocking.
 **Needs:** none
 **Verify:** `python -m pytest tests/unit/test_execution_quality.py -q`; live: `python C:\\Users\\ashut\\AppData\\Local\\Temp\\opencode\\probe_sse_dav.py`.
+
+### 2026-11-23 14:55 UTC - xenom
+**Task:** "A clean checkout fails the docs link test" - the last hole in the committed tree.
+**How it showed up:** the full suite in a clean worktree at `65d1631` -> **1 failed, 1626 passed**: `tests/eval/test_docs_integrity.py::test_relative_file_links_resolve`.
+**Why:** the architecture map now points at `[NEXUS as an API](api.md)`, and `docs/api.md` is **my** document - the OpenAI-compatible guide I wrote for the API work - but it was never committed. It existed only as an untracked file in the working tree, so the working tree passed the link test and a clean checkout did not. (The same class of mistake as the two failures before it: a file that only the working tree had.)
+**The fix:** `docs/api.md` is committed - the quick start, the OpenAI SDK and JavaScript examples, the `nexus` metadata block, keeping a conversation with `session_id`, and the SSE streaming shape.
+**Evidence:**
+- `python -m pytest tests/eval/test_docs_integrity.py -q` -> **7 passed**.
+- The full suite in a clean worktree at the new HEAD is the last check.
+**Files:** docs/api.md, docs/HANDOFF.md
+**Status:** done
+**Next:** nothing blocking.
+**Needs:** none
+**Verify:** `python -m pytest tests/eval/test_docs_integrity.py -q` in a clean checkout of HEAD.
