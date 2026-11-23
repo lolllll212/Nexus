@@ -62,8 +62,8 @@ the `Container` class. See [Ops configuration](#ops-configuration).
 | `ports/speech.py` | `SpeechToText` | `OpenAISpeechToText` | same |
 | `ports/speech.py` | `TextToSpeech` | `OpenAITextToSpeech` | same |
 | `ports/sandbox.py` | `Sandbox` | `DockerSandbox` (default), `SubprocessSandbox` if `config.sandbox_backend` is `subprocess` | same |
-| `ports/memory_repository.py` | `MemoryRepository` | `QdrantMemoryRepository` | `InMemoryMemoryRepository` |
-| `ports/memory_repository.py` | `ConceptRepository` | `Neo4jConceptRepository` | `InMemoryConceptRepository` |
+| `ports/memory_repository.py` | `MemoryRepository` | `QdrantMemoryRepository` | `InMemoryMemoryRepository` or `JsonMemoryRepository` |
+| `ports/memory_repository.py` | `ConceptRepository` | `Neo4jConceptRepository` | `InMemoryConceptRepository` or `JsonConceptRepository` |
 | `ports/memory_repository.py` | `ShortTermMemory` | `RedisShortTermMemory` | `InMemoryShortTermMemory` |
 | `ports/tool_registry.py` | `ToolRegistry` | `BuiltinToolRegistry(default_builtin_tools())` | same |
 | `ports/execution.py` | `ToolExecutor` | `RegistryBackedToolExecutor` (+ `PluginLoader` over `config.plugins_dir`) | same |
@@ -244,13 +244,22 @@ non-empty targets unless overwrite is explicit; and returns the actual files,
 Git status, and next commands. It can configure an existing GitHub remote but
 never creates or pushes a remote repository by itself.
 
-## API route modules (28)
+## API route modules (29)
 
 `infrastructure/api/routes/`: `chat`, `memory`, `tools`, `coding`, `goals`,
 `swarm`, `graph`, `system`, `telemetry`, `research`, `analyze`, `workflows`,
 `mcp`, `multimodal`, `audio`, `nim`, `integrations`, `coding_assistant`,
 `workspace`, `history`, `models`, `ai_feedback`, `costs`, `llm`, `prompts`,
-`projects`, `rea`, `process_supervisor`.
+`projects`, `rea`, `process_supervisor`, `openai_compat`.
+
+### OpenAI-compatible surface
+
+`openai_compat` exposes `POST /v1/chat/completions` and `GET /v1/models` so
+any OpenAI client can drive the conscious loop. It calls the same
+`container.process_message.execute` use case as `/v1/chat`, so the endpoint
+inherits the same guardrails, rate limit and daily quota; the response adds a
+non-standard `nexus` metadata block (session id, tools used, memories
+recalled, thought count, provider model). See [NEXUS as an API](api.md).
 
 ### Chat history and model changer
 
@@ -393,6 +402,8 @@ mentions a variable the code never reads.
 | `NEXUS_LLM_BASE_URL` | Points the OpenAI-compatible adapters at a local server (LM Studio, Ollama). |
 | `NEXUS_API_KEYS` | JSON map of key to `{user_id, tenant_id, role}`. Empty means fail-closed: every request gets 401. |
 | `NEXUS_TENANTS` | Comma-separated tenant ids; each one gets its memory collection pre-created at startup. |
+| `NEXUS_MEMORY_STORE_DIR` | Directory of the durable brain used by the `memory` backend (`data/memory_store`): `memories.json` and `concepts.json`. Without it a restart forgets everything the user said. Empty, `memory`, `:memory:` or `none` keeps the brain process-local; pytest always keeps it process-local so a test never writes into the operator's store. The files are gitignored - they contain user data. |
+| `NEXUS_KNOWLEDGE_SEED_DIR` | Directory of curated knowledge files re-loaded into the memory graph on every start (`config/knowledge`). Point it elsewhere, or at an empty directory, to seed a different set of facts. |
 | `NEXUS_HISTORY_PATH` | JSON file for the chat history window's server-side conversation sessions (`data/chat_history.json`). Empty or `memory` keeps history process-local and ephemeral. The file is gitignored — it contains transcripts. |
 | `NEXUS_AI_GUARDRAILS_ENABLED` | Enables the deterministic input/output guardrail (`true` by default; `false`, `0`, `no`, or `off` disables it for controlled debugging only). |
 | `NEXUS_AI_GUARDRAIL_REDACT_PII` | Enables email/phone/SSN/payment-card redaction in the guardrail (`true` by default; `false`, `0`, `no`, or `off` disables only that category). |
@@ -401,6 +412,22 @@ mentions a variable the code never reads.
 | `NEXUS_AI_NATIVE_TOOL_CALLING_ENABLED` | Enables provider-native tool calls (`true` by default); textual ReAct remains the per-request fallback. |
 | `NEXUS_AI_QUALITY_MAX_REPAIRS` | Deployment-wide quality-repair ceiling (`3`, clamped to 0–5), further capped by the effective effort profile. |
 | `NEXUS_AI_DEFAULT_EFFORT` | Operator chat effort default (`auto`), normalized to Auto/Fast/Balanced/Deep/Max for requests that do not select a non-Auto effort. |
+
+### Durable knowledge seed
+
+What NEXUS learns lives in the memory repository. With
+`NEXUS_INFRA_BACKEND=memory` that repository is now **file-backed**
+(`NEXUS_MEMORY_STORE_DIR`, default `data/memory_store`): `memories.json` and
+`concepts.json` are written atomically on every change and read back at
+startup, so a restart keeps what the user said. Set the directory to
+`memory`/`none` for a process-local brain, and note that pytest always uses
+a process-local brain so a test never writes into the operator's store.
+
+Curated knowledge files still matter - they are the source of truth for
+*facts the operator wants NEXUS to know*, not merely to have heard once - and
+`Container.start()` re-stores every fact in them on each start
+(`NEXUS_KNOWLEDGE_SEED_DIR`, default `config/knowledge`), with deterministic
+ids so a restart updates the facts instead of duplicating them.
 
 ### Models and providers
 
