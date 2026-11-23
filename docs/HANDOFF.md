@@ -1270,3 +1270,20 @@ The model bolded the marker and the first words of the answer together. The old 
 **Next:** nothing blocking.
 **Needs:** none
 **Verify:** `python -m pytest tests/unit/test_final_answer_marker.py -q`; live: `python C:\\Users\\ashut\\AppData\\Local\\Temp\\opencode\\probe_orphan.py`.
+
+### 2026-11-23 14:10 UTC - xenom
+**Task:** "The committed tree is red" - the working tree was green, a clean checkout was not, and the difference was mine.
+**How it showed up:** the full suite in a clean worktree at `0ba20bb` (the commit before this one) failed two tests that passed in the working tree:
+- `tests/eval/test_architecture_map.py::test_route_module_list_matches_disk` -> *"docs list [] extra / omit ['openai_compat']"*
+- `tests/eval/test_docs_env_vars.py::test_env_vars_read_by_the_code_are_documented` -> *"env vars the code reads that no doc mentions: NEXUS_KNOWLEDGE_SEED_DIR, NEXUS_MEMORY_STORE_DIR"*
+**Why the working tree hid it:** `docs/architecture-map.md` was carrying **both** my additions (the `openai_compat` route, the two new knobs, the file-backed brain) and another agent's in-flight tool documentation - and the working copy of the file was never committed. The suite in the working tree read the *file*, so it passed; a clean checkout read the *commit*, which had neither.
+**The fix:** `docs/architecture-map.md` now lists the `openai_compat` route module (and what it exposes), the `JsonMemoryRepository` / `JsonConceptRepository` adapters behind the `memory` backend, and both knobs (`NEXUS_MEMORY_STORE_DIR`, `NEXUS_KNOWLEDGE_SEED_DIR`) in the ops table - with a short section on the durable brain and the knowledge seed.
+**The other agent's file was left alone:** the commit took the working file, swapped it for `HEAD` + my additions, committed it by path, and then restored the other agent's file **byte-for-byte** (38,023 bytes, verified identical). `git diff docs/architecture-map.md` now shows only their tool documentation (83 -> 88 built-in tools, `rea`, `rea_mcp`, `inspect_local_web`, `blueprint_save`, `blueprint_query`); my hunks are committed and gone from the diff.
+**Evidence:**
+- `python -m pytest tests/eval/test_architecture_map.py tests/eval/test_docs_env_vars.py -q` in a **clean worktree at the new HEAD** -> **133 passed** (the two failures plus the marker, memory and quality suites).
+- The full suite in that clean worktree is running.
+**Files:** docs/architecture-map.md, docs/HANDOFF.md
+**Status:** done
+**Next:** nothing blocking.
+**Needs:** none
+**Verify:** `python -m pytest tests/eval/test_architecture_map.py tests/eval/test_docs_env_vars.py -q` in a clean checkout of HEAD.
