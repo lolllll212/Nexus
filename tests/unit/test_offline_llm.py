@@ -281,7 +281,12 @@ def test_build_background_llm_uses_own_key():
     assert llm._api_key == "sk-bg"
 
 
-def test_build_background_llm_falls_back_to_openai_key():
+def test_build_background_llm_falls_back_to_openai_key(monkeypatch):
+    # The point of the test is the fallback, so the background key must be
+    # absent - not merely absent from the developer's shell. `backend/main.py`
+    # loads the project .env on import, so a checkout that configures a
+    # background provider would otherwise leak that key into this test.
+    monkeypatch.delenv("NEXUS_BACKGROUND_LLM_API_KEY", raising=False)
     container = object.__new__(Container)
     container.config = Config(
         background_llm_base_url="http://localhost:11434/v1",

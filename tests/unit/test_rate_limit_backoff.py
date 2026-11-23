@@ -196,6 +196,38 @@ async def test_nim_extract_structured_reraises_throttling():
     assert completions.attempts == 6
 
 
+async def test_nim_throttling_does_not_simulate_by_default(monkeypatch):
+    """Throttling must not become an answer.
+
+    The simulated fallback is a generic plan. Returning it after a throttled
+    live call stored that plan in the session transcript as if it were the
+    model's answer, and the session forgot the task without saying so.
+    The knob still exists for operators who want the old behaviour.
+    """
+    monkeypatch.delenv("NEXUS_NIM_FALLBACK_ON_RATE_LIMIT", raising=False)
+    completions = _FakeCompletions(failures=99, retry_after="0")
+    provider = NvidiaNimProvider(api_key="nvapi-test", model="nvidia/nemotron-3.5-lightning-30b-a3b")
+    provider._client = lambda: _FakeClient(completions)  # type: ignore[method-assign]
+
+    with pytest.raises(LLMRateLimitError):
+        await provider.complete([{"role": "user", "content": "hi"}])
+
+    assert completions.attempts == 6
+
+
+async def test_nim_throttling_can_be_configured_to_simulate(monkeypatch):
+    """The knob still works - the default changed, the capability did not."""
+    monkeypatch.setenv("NEXUS_NIM_FALLBACK_ON_RATE_LIMIT", "true")
+    completions = _FakeCompletions(failures=99, retry_after="0")
+    provider = NvidiaNimProvider(api_key="nvapi-test", model="nvidia/nemotron-3.5-lightning-30b-a3b")
+    provider._client = lambda: _FakeClient(completions)  # type: ignore[method-assign]
+
+    answer = await provider.complete([{"role": "user", "content": "hi"}])
+
+    assert answer
+    assert completions.attempts == 6
+
+
 async def test_openai_retries_429_then_succeeds():
     completions = _FakeCompletions(failures=1, retry_after="0")
     provider = _openai_with(completions)

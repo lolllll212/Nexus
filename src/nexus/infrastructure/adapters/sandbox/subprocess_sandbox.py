@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
 import tempfile
 import time
@@ -11,6 +12,19 @@ from pathlib import Path
 from typing import Any
 
 from nexus.domain.ports.sandbox import Sandbox
+
+
+def _workspace_root() -> Path | None:
+    """The configured workspace root, or None when it is not a directory.
+
+    Same knob as ``extended_tools.get_workspace_root``
+    (``NEXUS_WORKSPACE_ROOT``, default: the process working directory).
+    """
+    try:
+        root = Path(os.getenv("NEXUS_WORKSPACE_ROOT", ".")).resolve()
+    except (OSError, RuntimeError):
+        return None
+    return root if root.is_dir() else None
 
 
 def _indent(code: str, spaces: int) -> str:
@@ -101,9 +115,24 @@ class SubprocessSandbox(Sandbox):
         return result
 
     async def run_code(self, code: str, timeout: int = 30) -> dict[str, Any]:
-        """Execute raw python code in a temporary directory subprocess."""
+        """Execute raw python code in a subprocess rooted at the workspace.
+
+        The *script* lives in a temporary directory (so the interpreter has a
+        clean place to write its own files), but the working directory is the
+        workspace root - the same root the file tools use and the same root
+        the agent is told about as the current workspace. Running in a temp
+        dir instead meant a project-relative path (`data/stm-demo/test_money.py`)
+        never resolved, and the agent's own "run the tests" call reported
+        "no tests ran" - a false negative that looks like a broken test suite.
+
+        The canonical workspace root lives in
+        ``nexus.infrastructure.adapters.execution.extended_tools.get_workspace_root``
+        (the same ``NEXUS_WORKSPACE_ROOT`` knob); it is read here directly to
+        avoid importing the tool registry from the sandbox.
+        """
         started = time.monotonic()
         tmpdir = tempfile.mkdtemp(prefix="nexus-subproc-run-")
+        workdir = _workspace_root() or tmpdir
         try:
             script_path = Path(tmpdir) / "script.py"
             script_path.write_text(code, encoding="utf-8")
@@ -111,7 +140,7 @@ class SubprocessSandbox(Sandbox):
                 proc = await asyncio.create_subprocess_exec(
                     self._python_bin,
                     str(script_path),
-                    cwd=tmpdir,
+                    cwd=str(workdir),
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )

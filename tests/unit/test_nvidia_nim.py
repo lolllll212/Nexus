@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
+from nexus.domain.exceptions import LLMUnavailableError
 from nexus.infrastructure.adapters.llm.nvidia_nim_provider import (
     DEFAULT_NIM_BASE_URL,
     DEFAULT_NIM_MODEL,
@@ -35,6 +36,43 @@ async def test_nvidia_nim_complete_simulated():
     reply = await provider.complete([{"role": "user", "content": "Tell me about the AI Workshop hub"}])
     assert "AI Workshop" in reply
     assert "J.A.R.V.I.S." in reply or "nucleus" in reply
+
+
+@pytest.mark.asyncio
+async def test_a_failed_live_call_does_not_answer_with_a_simulated_reply(monkeypatch):
+    """A provider hiccup must never be stored as the model's answer.
+
+    The simulated reply is a generic plan ("## Practical solution plan").
+    Returning it for a failed *live* call put that plan into the session
+    transcript as if it were the answer - the session then forgot what it
+    was doing, and nothing said so.
+    """
+    monkeypatch.delenv("NEXUS_NIM_FALLBACK_ON_RATE_LIMIT", raising=False)
+    provider = NvidiaNimProvider(api_key="nvapi-real-key-12345")
+
+    mock_client = MagicMock()
+    mock_client.chat.completions.create = AsyncMock(side_effect=RuntimeError("Connection error."))
+
+    with patch.object(provider, "_client", return_value=mock_client):
+        with pytest.raises(LLMUnavailableError):
+            await provider.complete([{"role": "user", "content": "hi"}])
+
+        with pytest.raises(LLMUnavailableError):
+            await provider.complete_with_tools(
+                [{"role": "user", "content": "hi"}],
+                tools=[{"type": "function", "function": {"name": "grep", "parameters": {}}}],
+            )
+
+
+@pytest.mark.asyncio
+async def test_the_no_key_simulation_mode_still_answers():
+    """The offline simulation is a deliberate mode - it must keep working."""
+    provider = NvidiaNimProvider(api_key="")
+    reply = await provider.complete(
+        [{"role": "user", "content": "What is the difference between a port and an adapter?"}]
+    )
+    assert reply
+    assert "Practical solution plan" in reply
 
 
 @pytest.mark.asyncio
@@ -96,6 +134,11 @@ def test_nim_api_routes():
 
     app = create_app()
     fake = FakeContainer()
+    # No key -> the provider answers with its deterministic offline
+    # simulation. A unit test must not reach NVIDIA: a live call that fails
+    # now raises (a failed provider must not answer for the model), which
+    # would make this test depend on the network.
+    fake.nim_provider.set_api_key("")
     app.state.container = fake
     client = TestClient(app, headers={"Authorization": f"Bearer {TEST_API_KEY_1}"})
 

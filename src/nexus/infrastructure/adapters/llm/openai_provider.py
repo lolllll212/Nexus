@@ -48,6 +48,25 @@ def _retry_after_seconds(exc: Exception) -> float | None:
         return None
 
 
+def _message_text(message) -> str:
+    """The answer text of a completion message, reasoning content included.
+
+    Reasoning models (nemotron, and the Qwen family) can answer with the
+    chain of thought in ``reasoning_content`` and an empty ``content`` when
+    the token budget goes to the reasoning. Discarding that leaves the caller
+    with an empty string and no error - so it is never discarded here.
+    """
+    content = getattr(message, "content", None) or ""
+    if not isinstance(content, str):
+        content = str(content)
+    if content.strip():
+        return content
+    reasoning = getattr(message, "reasoning_content", None) or ""
+    if not isinstance(reasoning, str):
+        reasoning = str(reasoning)
+    return reasoning
+
+
 class OpenAIProvider(StreamingLLMProvider):
     """Implements LLMProvider + StreamingLLMProvider via an OpenAI-compatible API."""
 
@@ -137,7 +156,7 @@ class OpenAIProvider(StreamingLLMProvider):
             usage = usage_from_response(resp, model=self._model, provider="openai")
             if usage is not None:
                 record_usage(usage)
-            return resp.choices[0].message.content or ""
+            return _message_text(resp.choices[0].message)
         except LLMRateLimitError:
             raise
         except Exception as exc:
@@ -175,7 +194,7 @@ class OpenAIProvider(StreamingLLMProvider):
                 }
 
             # Model returned a text answer
-            return {"type": "text", "content": msg.content or ""}
+            return {"type": "text", "content": _message_text(msg)}
         except LLMRateLimitError:
             raise
         except Exception as exc:
@@ -196,7 +215,7 @@ class OpenAIProvider(StreamingLLMProvider):
                 messages=messages,
                 response_format={"type": "json_object"},
             )
-            text = resp.choices[0].message.content or "{}"
+            text = _message_text(resp.choices[0].message) or "{}"
             usage = usage_from_response(resp, model=self._model, provider="openai")
             if usage is not None:
                 record_usage(usage)

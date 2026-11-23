@@ -51,6 +51,7 @@ from nexus.infrastructure.api.routes import (
     models,
     multimodal,
     nim,
+    openai_compat,
     process_supervisor,
     projects,
     prompts,
@@ -182,6 +183,8 @@ def create_app(config: Config | None = None) -> FastAPI:
     app.include_router(prompts.router)
     app.include_router(projects.router)
     app.include_router(process_supervisor.router)
+    # OpenAI-compatible surface: any OpenAI client can point at NEXUS.
+    app.include_router(openai_compat.router)
 
     @app.api_route("/healthz", methods=["GET", "HEAD"], tags=["meta"], include_in_schema=False)
     async def healthz() -> dict:

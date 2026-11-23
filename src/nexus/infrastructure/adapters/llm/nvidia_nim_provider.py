@@ -70,7 +70,12 @@ DEFAULT_NIM_MODEL = "meta/llama-3.3-70b-instruct"
 # Rate-limit retry configuration (can be overridden via env vars)
 # NEXUS_NIM_MAX_RETRIES: max retry attempts for HTTP 429 (default: 6)
 # NEXUS_NIM_MAX_RETRY_DELAY: max delay per retry in seconds (default: 120)
-# NEXUS_NIM_FALLBACK_ON_RATE_LIMIT: fall back to simulated response after retries exhausted (default: true)
+# NEXUS_NIM_FALLBACK_ON_RATE_LIMIT: fall back to simulated response after retries exhausted
+#   (default: false). A *simulated* reply is a generic plan that answers a
+#   different question; if it is returned for a live call that failed, it is
+#   stored in the session transcript as if it were the model's answer - and the
+#   session silently forgets what it was doing. The no-key offline simulation
+#   mode is unaffected: that is a deliberate mode, not a failure path.
 
 
 def _nim_max_retries() -> int:
@@ -82,7 +87,7 @@ def _nim_max_retry_delay() -> float:
 
 
 def _nim_fallback_on_rate_limit() -> bool:
-    return os.getenv("NEXUS_NIM_FALLBACK_ON_RATE_LIMIT", "true").lower() == "true"
+    return os.getenv("NEXUS_NIM_FALLBACK_ON_RATE_LIMIT", "false").lower() == "true"
 
 
 # Capability keys mirror the Claude-style capability panel in the web chat:
@@ -1554,6 +1559,14 @@ class NvidiaNimProvider(StreamingLLMProvider):
             # For all other errors (including request too large, malformed, etc.)
             # raise so the caller can handle it properly instead of silently
             # returning a simulated response.
+            #
+            # A *live* call that fails must not answer for the model: the
+            # simulated reply is a generic plan ("## Practical solution plan")
+            # that answers a different question, and the caller stores it in
+            # the session transcript as if it were the model's answer. The
+            # session then forgets what it was doing - the failure is silent
+            # and permanent. The no-key simulation mode (the branch above) is
+            # untouched: that is a deliberate mode, not a failure path.
             if (
                 "401" in err_str
                 or "410" in err_str
@@ -1565,9 +1578,11 @@ class NvidiaNimProvider(StreamingLLMProvider):
                 or "timeout" in err_str
             ):
                 logger.warning(
-                    "NVIDIA NIM completion error (recoverable): %s. Falling back to simulated reply.", exc
+                    "NVIDIA NIM completion error (recoverable): %s. Raising instead of "
+                    "simulating a reply.",
+                    exc,
                 )
-                return self._simulated_response(messages)
+                raise LLMUnavailableError(f"NVIDIA NIM completion failed: {exc}") from exc
             logger.error("NVIDIA NIM completion error (non-recoverable): %s", exc)
             raise LLMUnavailableError(f"NVIDIA NIM completion failed: {exc}") from exc
 
@@ -1618,20 +1633,11 @@ class NvidiaNimProvider(StreamingLLMProvider):
             raise
         except Exception as exc:
             logger.warning("NVIDIA NIM complete_with_tools error: %s", exc)
-            err_str = str(exc).lower()
-            # Fall back to simulation for auth errors, model EOL (410), server errors (5xx), and network issues
-            if (
-                not self.has_api_key
-                or "401" in err_str
-                or "410" in err_str
-                or "500" in err_str
-                or "502" in err_str
-                or "503" in err_str
-                or "504" in err_str
-                or "connection" in err_str
-                or "timeout" in err_str
-            ):
-                return {"type": "text", "content": self._simulated_response(messages)}
+            # A live call that fails must not answer for the model - see the
+            # same note in complete(): the simulated reply is a generic plan,
+            # and returning it here stores it in the session transcript as if
+            # it were the model's answer. The no-key simulation mode returns
+            # earlier, before this call is made.
             raise LLMUnavailableError(f"NVIDIA NIM tool call failed: {exc}") from exc
 
     async def extract_structured(
