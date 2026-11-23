@@ -638,8 +638,14 @@ def _extract_referenced_paths(message: str) -> tuple[str, ...]:
     return _dedupe(normalized, limit=8)
 
 
+# Marks a constraint that was carried over from an earlier turn. The quality
+# gate strips it before checking the constraint's words: the marker is not
+# something the user asked for, and the answer has no reason to repeat it.
+CONSTRAINT_INHERITANCE_SUFFIX = " (earlier context)"
+
+
 def _constraint_suffix(inherited: bool) -> str:
-    return " (earlier context)" if inherited else ""
+    return CONSTRAINT_INHERITANCE_SUFFIX if inherited else ""
 
 
 def _extract_constraints_for_text(text: str, *, inherited: bool = False) -> tuple[str, ...]:

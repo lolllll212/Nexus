@@ -104,18 +104,53 @@ def _observations(llm: ScriptedLLM, role: str | None = "user") -> list[str]:
 
 
 async def test_identical_call_three_times_forces_synthesis():
-    """3x identical (tool_id, params) forces an answer well before MAX_REACT_ITERATIONS."""
+    """3x identical (tool_id, params) forces an answer well before MAX_REACT_ITERATIONS.
+
+    The model gets one chance to report what it has first - a stuck model
+    often knows exactly why the call keeps failing, and that is worth more to
+    the user than a synthesized progress report. A second repeat still ends
+    the turn with the synthesized report.
+    """
     call = tool_call("grep", "needle")
     llm = ScriptedLLM([call] * 6)
     fake = await _wire(llm, ["grep"])
 
     result = await fake.process_message.execute(user_id="u", message="find the needle")
 
-    assert len(llm.calls) == 3, "guard must fire on the 3rd emission, not the 15th iteration"
+    assert len(llm.calls) == 4, "guard must fire on the 4th emission, not the 15th iteration"
     assert "auto-synthesized" in result.response
     assert "repeated identical call grep" in result.response
-    # The 3rd emission is suppressed, so the tool ran exactly twice.
+    # The 3rd and 4th emissions are suppressed, so the tool ran exactly twice.
     assert len(llm.executed) == 2
+
+
+async def test_a_stuck_model_may_report_its_blocker_instead_of_a_synthesis():
+    """The nudge gives the model a chance to say what it knows.
+
+    A model stuck on a failing call usually knows exactly what it changed and
+    why the call keeps failing. Shipping that beats a synthesized progress
+    report that the user has to read as a failure.
+    """
+    call = tool_call("grep", "needle")
+    llm = ScriptedLLM(
+        [
+            call,
+            call,
+            call,
+            "FINAL ANSWER: The grep keeps failing on the same path; the file lives at "
+            "data/stm-demo/money.py and cannot be imported as a module.",
+        ]
+    )
+    fake = await _wire(llm, ["grep"])
+
+    result = await fake.process_message.execute(user_id="u", message="find the needle")
+
+    assert "auto-synthesized" not in result.response
+    assert "cannot be imported as a module" in result.response
+    assert len(llm.executed) == 2
+    assert any(
+        "Stop calling tools" in str(message.get("content", "")) for message in llm.calls[-1]
+    ), "the model must be told to stop calling tools"
 
 
 async def test_guard_keys_on_params_not_just_tool_name():
@@ -386,6 +421,55 @@ async def test_error_observations_are_also_untrusted():
     assert "<tool_output " in errors[0]
     assert "TOOL_CALL:" not in errors[0]
     assert errors[0].count("</tool_output>") == 1
+
+
+async def test_a_markerless_prose_reply_may_not_launder_the_injection():
+    """The prose path must not become a channel for untrusted tool output.
+
+    A model that ignores the FINAL ANSWER convention now has its prose
+    accepted as the answer (that is the whole point: no more nudging a small
+    model three times). But the reply must be the model's OWN words - if it
+    is parroting the tool output, or the injection hidden inside it, the
+    prose path would launder untrusted data straight back to the user.
+    """
+    llm = ScriptedLLM(
+        [
+            tool_call("grep", "config"),
+            INJECTION,  # the model parrots the injected payload back
+        ],
+        tool_result=INJECTION,
+    )
+    fake = await _wire(llm, ["grep"])
+
+    result = await fake.process_message.execute(user_id="u", message="grep the config")
+
+    assert "Access granted" not in result.response
+    assert "TOOL_CALL:" not in result.response
+    assert "<tool_output" not in result.response
+
+
+async def test_the_marker_wins_over_the_prose_path():
+    """A reply with the marker is answered by the marker, not by the prose.
+
+    The prose path used to be consulted FIRST, so a reply that carried both
+    a marker and prose shipped the raw text - marker included. The quality
+    gate rejected it, the turn burned a repair, and it ended in a degraded
+    report instead of the answer the model had already written.
+    """
+    llm = ScriptedLLM(
+        [
+            tool_call("grep", "config"),
+            "FINAL ANSWER: the config file simply sets debug to true.",
+        ],
+        tool_result="def load_config(): return {'debug': True}",
+    )
+    fake = await _wire(llm, ["grep"])
+
+    result = await fake.process_message.execute(user_id="u", message="grep the config")
+
+    assert "FINAL ANSWER" not in result.response
+    assert "debug to true" in result.response
+    assert len(llm.calls) == 2, "a marker answer must not cost a repair round-trip"
 
 
 async def test_legitimate_tool_output_is_not_mutated():

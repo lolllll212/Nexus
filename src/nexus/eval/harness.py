@@ -19,12 +19,23 @@ from nexus.domain.ports.llm_provider import LLMProvider
 # are defensive in case the templates are reworded. Kept as a set so adding
 # a phrase is a one-line change, and so a reworded fallback fails loudly
 # rather than silently resuming the inflated-quality behaviour.
+#
+# Two more degraded shapes are listed here:
+# - "auto-synthesized": the ReAct loop's own report when the model never
+#   produced a usable final answer. It reports what ran, not what the
+#   request asked for.
+# - "simulation)": the offline simulation provider's generic plan. It is a
+#   template, not an answer to the question.
+# Both used to grade as real answers, and a template that happens to contain
+# a golden keyword ("report" contains "port") could pass a case on its own.
 _DEGRADED_REPLY_MARKERS = (
     "briefly unavailable",
     "deterministic template",
     "deterministic subcortex",
     "nexus degraded-mode diagnostic",
     "fallback path: deterministic",
+    "auto-synthesized",
+    "simulation)",
 )
 
 

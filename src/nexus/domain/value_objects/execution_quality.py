@@ -33,6 +33,7 @@ from nexus.domain.value_objects.coding_excellence import (
     normalize_coding_focus,
 )
 from nexus.domain.value_objects.solution_brief import (
+    CONSTRAINT_INHERITANCE_SUFFIX,
     SolutionBrief,
     analyze_solution_request,
     detect_read_only_tool_call,
@@ -157,6 +158,23 @@ _EXTERNAL_CLAIM_RE = re.compile(
     r"\b(?:I(?:'ve| have)?\s+)?(?:sent|emailed|deployed|published|pushed|merged|" r"booked|paid|submitted)\b",
     re.I,
 )
+# A failure signal in a tool observation. `failed` and `error` are matched as
+# words because that is how tools report trouble - but a *count* of zero is the
+# opposite of a failure ("4 passed, 0 failed"), so the zero forms are excluded
+# separately rather than by loosening the pattern.
+_FAILURE_SIGNAL_RE = re.compile(
+    r"(?:approval_required\s*[:=]\s*true|requires approval|\"ok\"\s*[:=]\s*false|"
+    r"\"success\"\s*[:=]\s*false|permissionerror|traceback|timed out|"
+    r"\b\w*(?:error|exception)s?\b\s*:|failed|not found|iserror\s*[:=]\s*true)",
+    re.I,
+)
+_ZERO_COUNT_RE = re.compile(
+    r"(?:\b0\s+(?:failed|failures?|errors?)\b|"
+    r"\b(?:failed|failures?|errors?)\s*[:=]\s*0\b|"
+    r"\bno\s+(?:failed|failures?|errors?)\b)",
+    re.I,
+)
+_TOOL_OUTPUT_NAME_RE = re.compile(r"<tool_output\s+name=\"([^\"]+)\"", re.I)
 _BLOCKER_RE = re.compile(
     r"\b(?:blocked|blocker|could not|couldn't|cannot|can't|unable|failed|failure|error|"
     r"approval|permission|not completed|not changed|pending|needs? (?:your )?"
@@ -233,12 +251,55 @@ def looks_like_unfinished_plan(answer: str) -> bool:
 
 _SOURCE_CLAIM_RE = re.compile(
     r"\b(?:according to|source[s]? (?:say|show|report)|official(?:ly)?|reuters|"
-    r"associated press|press release)\b|\[\d+\]",
+    r"associated press|press release)\b|(?<![\w\]])\[\d+\]",
     re.I,
 )
+# Code is not prose. A Python subscript (``parts[0]``) inside a fenced block
+# used to read as a numbered citation and made the gate demand a source link
+# for an answer that only ever talked about the user's own files.
+_FENCED_CODE_RE = re.compile(r"```.*?```", re.S)
+_INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
+
+
+def _prose_only(text: str) -> str:
+    """The answer without its code blocks and inline code spans."""
+    return _INLINE_CODE_RE.sub(" ", _FENCED_CODE_RE.sub(" ", text))
+
+
 _MEMORY_CLAIM_RE = re.compile(
     r"\b(?:you (?:previously|earlier|already)|we (?:previously )?(?:decided|discussed)|"
     r"as (?:we )?(?:discussed|decided)|your saved|from (?:our|the) (?:previous|earlier))\b",
+    re.I,
+)
+# A request that explicitly points at the evidence the session already has
+# ("do not re-read the files - use what you already know"). Demanding fresh
+# evidence in that turn contradicts the request, and the only way to satisfy
+# the gate is to ignore the user - which then reads as a broken answer.
+_RECAP_REQUEST_RE = re.compile(
+    r"\b(?:use what you (?:already )?know|from what you (?:already )?know|"
+    r"based on what you (?:already )?know|"
+    r"without re-?reading|without re-?running|without re-?checking|"
+    r"do(?:n't| not) re-?read|do(?:n't| not) re-?run|do(?:n't| not) re-?check|"
+    r"no need to re-?read|no need to re-?run|no need to re-?check)\b",
+    re.I,
+)
+
+
+def _is_recap_request(profile: ExecutionProfile) -> bool:
+    """Whether the request asks for a recap of what is already known."""
+    return bool(_RECAP_REQUEST_RE.search(str(profile.request_text or "")))
+
+
+# "No code changes are needed" - the requested behaviour is already there.
+_NO_CHANGE_NEEDED_RE = re.compile(
+    r"\bno\s+(?:code |file |further |additional |any )?changes?\b"
+    r"|\bno\s+(?:update|fix|modification|edit)s?\b"
+    r"|\bnothing\s+(?:to|needed|was required)\b"
+    r"|\balready\s+(?:satisf(?:y|ies|ying)|handl(?:e|es|ing)|implement(?:s|ed|ing)|"
+    r"includ(?:e|es|ing)|rais(?:e|es|ing)|support(?:s|ed|ing)|contain(?:s|ed|ing)|"
+    r"cover(?:s|ed|ing)|pass(?:es|ed|ing)|work(?:s|ed|ing)|correct)\b"
+    r"|\bdoes\s+not\s+(?:need|require)\b"
+    r"|\bdid\s+not\s+need\s+(?:to\s+change|any\s+change)\b",
     re.I,
 )
 _STOPWORDS = frozenset(
@@ -980,6 +1041,270 @@ def _observation_texts(observations: Sequence[Any]) -> list[str]:
     return texts
 
 
+def _latest_observations_by_tool(observations: Sequence[str]) -> list[tuple[int, str]]:
+    """The latest observation of each tool, in the order those observations happened."""
+    latest: dict[str, tuple[int, str]] = {}
+    for index, text in enumerate(observations):
+        match = _TOOL_OUTPUT_NAME_RE.search(text)
+        key = match.group(1) if match else f"__unframed_{index}"
+        latest[key] = (index, text)
+    return [latest[key] for key in sorted(latest, key=lambda name: latest[name][0])]
+
+
+def _observation_tool_name(text: str) -> str:
+    """The tool an observation came from ("" when it is not framed)."""
+    match = _TOOL_OUTPUT_NAME_RE.search(text)
+    return match.group(1) if match else ""
+
+
+def _contradicting_failure(observations: Sequence[str]) -> str | None:
+    """The failed observation that still contradicts a success claim.
+
+    A failure the agent recovered from is history, not the turn's outcome. When
+    the agent called a tool with the wrong arguments ("path must be a project
+    directory"), carried on, and later produced the evidence that supports the
+    answer, that earlier failure does not contradict the answer.
+
+    A *verification* failure is stricter: only a later successful verification
+    supersedes it, so "the tests failed" cannot be papered over by a later
+    unrelated read.
+    """
+    entries = _latest_observations_by_tool(_observation_texts(observations))
+    for index, text in entries:
+        if not _payload_failed(_observation_payload(text)):
+            continue
+        failed_tool = _observation_tool_name(text)
+        failed_is_verification = failed_tool in _VERIFICATION_TOOLS
+        superseded = False
+        for later_index, later_text in entries:
+            if later_index <= index:
+                continue
+            if _payload_failed(_observation_payload(later_text)):
+                continue
+            later_tool = _observation_tool_name(later_text)
+            if failed_is_verification and later_tool not in _VERIFICATION_TOOLS:
+                continue
+            superseded = True
+            break
+        if not superseded:
+            return text
+    return None
+
+
+def _no_change_needed_evidence(
+    candidate: str,
+    observations: Sequence[str],
+    tool_set: set[str],
+) -> bool:
+    """Whether the draft honestly says the work was already done - and shows it.
+
+    The user asked for an update; the agent checked and found the requirement
+    already met. That is a legitimate answer, and demanding an edit would
+    change working code for no reason. The draft has to say so *and* back it
+    with a verification observation that produced something.
+    """
+    if not _NO_CHANGE_NEEDED_RE.search(candidate):
+        return False
+    if not (tool_set & _VERIFICATION_TOOLS):
+        return False
+    for _index, text in _latest_observations_by_tool(_observation_texts(observations)):
+        if _observation_tool_name(text) not in _VERIFICATION_TOOLS:
+            continue
+        payload = _observation_payload(text)
+        if _payload_failed(payload):
+            continue
+        data = _payload_mapping(payload)
+        if data is None:
+            if payload.strip():
+                return True
+            continue
+        for key in ("output", "stdout", "result", "summary"):
+            value = data.get(key)
+            if value and str(value).strip():
+                return True
+    return False
+
+
+def _latest_observation_per_tool(observations: Sequence[str]) -> list[str]:
+    """Only the most recent observation of each tool decides the turn's outcome.
+
+    An agent that hits a failure, fixes it and re-runs has already resolved it.
+    Reading the whole history made a *stale* failure contradict the answer that
+    correctly reports the fixed state - and that answer was then thrown away
+    and replaced by a "I could not produce a result" progress report, which is
+    what poisons the session's short-term memory for every following turn.
+
+    An observation whose tool cannot be parsed keeps its own slot: nothing is
+    merged that we cannot attribute.
+    """
+    latest: dict[str, str] = {}
+    order: list[str] = []
+    for index, text in enumerate(observations):
+        match = _TOOL_OUTPUT_NAME_RE.search(text)
+        key = match.group(1) if match else f"__unframed_{index}"
+        if key not in latest:
+            order.append(key)
+        latest[key] = text
+    return [latest[key] for key in order]
+
+
+def _signals_failure(text: str) -> bool:
+    """True when the text reports a failure - a zero count is not one.
+
+    Test runners print "4 passed, 0 failed" and linters print "0 errors" on a
+    clean run. Those lines contain the words the failure pattern looks for, so
+    they have to be recognised as the absence of a failure.
+    """
+    for match in _FAILURE_SIGNAL_RE.finditer(text):
+        window = text[max(0, match.start() - 16) : match.end() + 16]
+        if _ZERO_COUNT_RE.search(window):
+            continue
+        return True
+    return False
+
+
+def _observation_payload(text: str) -> str:
+    """The tool's payload, without the observation framing."""
+    match = re.search(r'<tool_output\s+name="[^"]+">\s*(.*?)\s*</tool_output>', text, re.DOTALL)
+    if match:
+        return match.group(1)
+    opening = re.search(r'<tool_output\s+name="[^"]+">', text)
+    if opening:
+        payload = text[opening.end() :]
+        return re.split(r"\[END OBSERVATION", payload, maxsplit=1)[0]
+    return text
+
+
+def _payload_mapping(payload: str) -> dict[str, Any] | None:
+    """Parse a payload that is a JSON or Python dict, else None."""
+    candidate = payload.strip()
+    if not candidate.startswith("{"):
+        return None
+    for parser in (json.loads, ast.literal_eval):
+        try:
+            data = parser(candidate)
+        except (TypeError, ValueError, SyntaxError, json.JSONDecodeError):
+            continue
+        if isinstance(data, dict):
+            return data
+    return None
+
+
+def _outcome_of(payload: str) -> str:
+    """The part of a tool payload that describes the *outcome*.
+
+    A successful `write_file` carries the whole diff it wrote, and a
+    `read_files` carries the file contents. Those are the content the agent
+    produced, not the result of the call - and they routinely contain the
+    word "error" (`raise ValueError(...)`). Scanning them turned successful
+    steps into "failed" steps.
+    """
+    data = _payload_mapping(payload)
+    if data is None:
+        return payload
+    parts: list[str] = []
+    for key in ("error", "message", "detail", "summary", "output", "stdout", "stderr", "result"):
+        value = data.get(key)
+        if value:
+            parts.append(str(value))
+    return "\n".join(parts)
+
+
+# Keys that only appear on the result of an executed program. A payload that
+# carries one of them is a *run result*, and its "output"/"stdout"/"result"
+# text is the program's own output rather than the tool's verdict.
+_EXECUTION_MARKER_KEYS = (
+    "duration_ms",
+    "returncode",
+    "exit_code",
+    "passed",
+    "total_failed",
+    "security",
+)
+_OUTPUT_TEXT_KEYS = ("output", "stdout", "result")
+
+
+def _explicit_payload_failure(data: dict[str, Any]) -> bool:
+    """Whether a structured payload explicitly says the call failed.
+
+    Explicit keys are authoritative. A tool that reports ``error`` or a
+    non-zero exit code failed, no matter what its output text contains.
+    """
+    if data.get("ok") is False or data.get("success") is False:
+        return True
+    if data.get("error") or data.get("approval_required"):
+        return True
+    for key in ("returncode", "exit_code"):
+        code = data.get(key)
+        if code is None or isinstance(code, bool):
+            continue
+        if isinstance(code, int):
+            if code != 0:
+                return True
+            continue
+        if str(code).strip() not in {"", "0"}:
+            return True
+    for key in ("failed", "total_failed"):
+        count = data.get(key)
+        if isinstance(count, int) and not isinstance(count, bool) and count > 0:
+            return True
+    return False
+
+
+def _payload_is_execution_success(data: dict[str, Any]) -> bool:
+    """Whether a structured payload is the successful result of a run.
+
+    The sandbox returns ``{"output": ..., "duration_ms": ...}`` and only adds
+    ``"error"`` when the process exited non-zero or wrote to stderr. The output
+    of a *successful* run routinely contains the agent's own expected-error-path
+    output (``ValueError: Negative amounts are not allowed``), so scanning that
+    text for exception names misreads a passing run as a failed step.
+
+    Only payloads that carry an execution marker are treated this way, so a
+    tool that merely returns text in an ``output`` key still gets that text
+    scanned as before.
+    """
+    if not any(key in data for key in _OUTPUT_TEXT_KEYS):
+        return False
+    if data.get("stderr"):
+        return False
+    return any(key in data for key in _EXECUTION_MARKER_KEYS)
+
+
+def _payload_failed(payload: str) -> bool:
+    """Whether a tool payload reports a failed call."""
+    data = _payload_mapping(payload)
+    if data is None:
+        return _signals_failure(payload.lower())
+    if _explicit_payload_failure(data):
+        return True
+    if _payload_is_execution_success(data):
+        # The call itself succeeded; its stdout is data, not a verdict.
+        return False
+    return _signals_failure(_outcome_of(payload).lower())
+
+
+def current_tool_outcomes(observations: Sequence[Any]) -> tuple[list[str], list[str]]:
+    """Split the turn's current tool state into (successful, failed).
+
+    Only the most recent observation of each tool counts: a failure that a
+    later successful run superseded is history, not the turn's outcome. A zero
+    count ("4 passed, 0 failed") is not a failure, and the content a tool
+    wrote is not the tool's outcome.
+
+    The degraded answer path uses this to say what actually happened instead of
+    claiming that nothing was produced - the tool outputs are the evidence.
+    """
+    successful: list[str] = []
+    failed: list[str] = []
+    for text in _latest_observation_per_tool(_observation_texts(observations)):
+        if _payload_failed(_observation_payload(text)):
+            failed.append(text)
+        else:
+            successful.append(text)
+    return successful, failed
+
+
 def _valid_json_answer(answer: str) -> bool:
     candidate = answer.strip()
     fenced = re.search(r"```(?:json)?\s*(.*?)```", candidate, re.I | re.S)
@@ -1050,7 +1375,11 @@ def _format_constraint_satisfied(
 
 
 def _constraint_value_present(value: str, answer: str) -> bool:
+    # "must both raise ValueError (earlier context)" - the marker is the
+    # brief's, not the user's. The answer has no reason to repeat it.
     normalized_value = " ".join(value.lower().split())
+    if normalized_value.endswith(CONSTRAINT_INHERITANCE_SUFFIX.lower()):
+        normalized_value = normalized_value[: -len(CONSTRAINT_INHERITANCE_SUFFIX)].strip()
     normalized_answer = " ".join(answer.lower().split())
     if normalized_value in normalized_answer:
         return True
@@ -1064,7 +1393,156 @@ def _constraint_value_present(value: str, answer: str) -> bool:
             return True
     compact_value = re.sub(r"[₹$€£,\s]", "", normalized_value)
     compact_answer = re.sub(r"[₹$€£,\s]", "", normalized_answer)
-    return bool(compact_value and compact_value in compact_answer)
+    if compact_value and compact_value in compact_answer:
+        return True
+    # A constraint extracted from a sentence is a clause, not a phrase the
+    # answer has to quote back: "must both raise ValueError" is met by
+    # "raises ValueError", or by "Negative amount -5.25 -> ValueError: ...".
+    # Fall back to the clause's substantive words.
+    tokens = _constraint_tokens(normalized_value)
+    if len(tokens) >= 2:
+        answer_tokens = set(re.findall(r"[a-z0-9_]+", normalized_answer))
+        if _tokens_present(tokens, answer_tokens):
+            return True
+    return False
+
+
+# Modal verbs and filler carry no content in a constraint clause
+# ("must both raise ValueError" -> "raise ValueError").
+_CONSTRAINT_STOPWORDS = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "and",
+        "or",
+        "of",
+        "to",
+        "in",
+        "on",
+        "for",
+        "with",
+        "at",
+        "by",
+        "from",
+        "as",
+        "is",
+        "are",
+        "was",
+        "were",
+        "be",
+        "been",
+        "being",
+        "both",
+        "all",
+        "any",
+        "each",
+        "every",
+        "must",
+        "should",
+        "shall",
+        "will",
+        "would",
+        "can",
+        "could",
+        "may",
+        "might",
+        "need",
+        "needs",
+        "have",
+        "has",
+        "had",
+        "it",
+        "its",
+        "this",
+        "that",
+        "these",
+        "those",
+        "there",
+        "then",
+        "than",
+        "so",
+        "not",
+        "no",
+        "up",
+        "out",
+        "into",
+        "onto",
+        "over",
+        "under",
+        "same",
+        "such",
+        "please",
+        "also",
+        "just",
+        "only",
+        "very",
+        "more",
+        "most",
+        "make",
+        "made",
+        "get",
+        "got",
+        "use",
+        "used",
+    }
+)
+
+
+def _constraint_tokens(value: str) -> list[str]:
+    """The substantive words of a constraint clause."""
+    return [
+        token
+        for token in re.findall(r"[a-z0-9_]+", value.lower())
+        if token not in _CONSTRAINT_STOPWORDS and len(token) > 2
+    ]
+
+
+def _tokens_present(tokens: list[str], answer_tokens: set[str]) -> bool:
+    """Whether the answer states the constraint.
+
+    Simple morphology is tolerated ("raise" vs "raises") so that a table row
+    reading "Negative amount raises ValueError" still satisfies "must both
+    raise ValueError". A clause may also be answered in its own words: "the
+    negative amount gives ValueError: ..." states the requirement without the
+    verb, so half of the words are enough.
+    """
+
+    def present(token: str) -> bool:
+        if token in answer_tokens:
+            return True
+        return any(
+            candidate.startswith(token) or token.startswith(candidate)
+            for candidate in answer_tokens
+            if len(candidate) >= 4 and len(token) >= 4
+        )
+
+    found = sum(1 for token in tokens if present(token))
+    return found >= max(1, -(-len(tokens) // 2))
+
+
+# A prohibitive constraint ("do not re-read the files", "avoid secrets") is
+# satisfied by *complying* with it, not by repeating its words. The user asks
+# for no re-read, the agent does not re-read, and the answer never mentions it
+# - so a lexical presence check can only ever report a false omission.
+_PROHIBITIVE_CONSTRAINT_RE = re.compile(
+    r"^\s*(?:do not|do n't|don't|dont|never|avoid|without|no|not|must not|mustn't|"
+    r"should not|shouldn't|wouldn't|would not|rather than|instead of|refrain from|"
+    r"no need to|there is no need to)\b",
+    re.I,
+)
+
+
+def _is_prohibitive_constraint(value: str) -> bool:
+    """Whether the constraint forbids something instead of demanding content."""
+    text = str(value or "").strip()
+    if not text:
+        return False
+    if _PROHIBITIVE_CONSTRAINT_RE.match(text):
+        return True
+    # "keep the work local/private", "do not share" and friends are extracted
+    # by the brief as a positive-looking label but are prohibitions in meaning.
+    return bool(re.search(r"\b(?:do not|don't|never|must not|without)\b", text, re.I))
 
 
 def _substantive_terms(text: str) -> set[str]:
@@ -1103,8 +1581,7 @@ def assess_response_quality(
     brief = profile.brief
     tools = tuple(dict.fromkeys(str(tool) for tool in tools_used if str(tool)))
     tool_set = set(tools)
-    observation_text = "\n".join(_observation_texts(observations))
-    observation_lower = observation_text.lower()
+    observation_texts = _observation_texts(observations)
     word_count = len(re.findall(r"\S+", candidate))
     issues: list[QualityIssue] = []
     checks: list[str] = []
@@ -1150,6 +1627,7 @@ def assess_response_quality(
 
     has_blocker_language = bool(_BLOCKER_RE.search(candidate))
     has_success_claim = bool(_SUCCESS_CLAIM_RE.search(candidate))
+    recap_request = _is_recap_request(profile)
 
     if brief.readiness in {"clarify_first", "safety_first"}:
         if "?" in candidate and not has_success_claim:
@@ -1256,6 +1734,17 @@ def assess_response_quality(
         key, value = (part.strip() for part in constraint.split(":", 1))
         if key.lower() in {"output format", "technology"} or value.lower() in {"today", "now"}:
             continue
+        if value.lower().endswith(CONSTRAINT_INHERITANCE_SUFFIX.lower()):
+            # A constraint carried over from an earlier turn was checked in the
+            # turn that stated it. This turn's answer does not have to quote it
+            # back - demanding that made every follow-up turn of a session look
+            # incomplete and cost a repair round each time.
+            continue
+        if _is_prohibitive_constraint(value):
+            # "Do not re-read the files" is met by not re-reading them. The
+            # answer does not have to quote the prohibition back, so a
+            # lexical presence check would report a false omission.
+            continue
         if _format_constraint_satisfied(value, candidate, satisfied_formats):
             continue
         if len(value) >= 2 and not _constraint_value_present(value, candidate):
@@ -1314,6 +1803,9 @@ def assess_response_quality(
     if profile.needs_workspace_evidence and brief.readiness not in {"clarify_first", "safety_first"}:
         if tool_set & (_WORKSPACE_EVIDENCE_TOOLS | _MUTATION_TOOLS | _VERIFICATION_TOOLS):
             passed("workspace_evidence")
+        elif recap_request:
+            # The request points at the evidence the session already gathered.
+            passed("recap_requested")
         elif not has_blocker_language:
             issue(
                 "missing_workspace_evidence",
@@ -1324,7 +1816,8 @@ def assess_response_quality(
 
     mutation_expected = bool(set(brief.workstreams) & _MUTATION_WORKSTREAMS or brief.repository)
     mutation_done = bool(tool_set & _MUTATION_TOOLS)
-    if has_success_claim and mutation_expected and not mutation_done:
+    no_change_needed = _no_change_needed_evidence(candidate, observation_texts, tool_set)
+    if has_success_claim and mutation_expected and not mutation_done and not no_change_needed:
         if _EXTERNAL_CLAIM_RE.search(candidate) or re.search(
             r"\b(?:fixed|implemented|created|updated|changed|written|completed|done)\b", lower
         ):
@@ -1336,25 +1829,37 @@ def assess_response_quality(
             )
     elif mutation_expected and not mutation_done and not has_blocker_language:
         if brief.readiness not in {"clarify_first", "safety_first"}:
-            issue(
-                "action_not_executed",
-                "major",
-                "The user asked for a workspace/repository action, but no mutation tool ran.",
-                "Carry out the requested action with the appropriate approved tool instead of only describing it.",
-            )
+            if no_change_needed:
+                # The draft says the requirement is already met and backs that
+                # with a verification observation. Forcing a pointless edit
+                # would change working code for no reason.
+                passed("no_change_needed")
+            else:
+                issue(
+                    "action_not_executed",
+                    "major",
+                    "The user asked for a workspace/repository action, but no mutation tool ran.",
+                    "Carry out the requested action with the appropriate approved tool instead of only describing it.",
+                )
     if mutation_done:
         passed("mutation_evidence")
 
     if _VERIFIED_CLAIM_RE.search(candidate) and not (tool_set & _VERIFICATION_TOOLS):
-        issue(
-            "unsupported_verification_claim",
-            "critical",
-            "The draft claims tests/checks passed without a verification tool observation.",
-            "Run targeted verification and report its real outcome, or remove the passing claim.",
-        )
+        if recap_request:
+            # The request points at the evidence the session already gathered.
+            passed("recap_requested")
+        else:
+            issue(
+                "unsupported_verification_claim",
+                "critical",
+                "The draft claims tests/checks passed without a verification tool observation.",
+                "Run targeted verification and report its real outcome, or remove the passing claim.",
+            )
     elif profile.needs_verification and (mutation_done or "verification" in brief.workstreams):
         if tool_set & _VERIFICATION_TOOLS:
             passed("verification_evidence")
+        elif recap_request:
+            passed("recap_requested")
         elif not has_blocker_language:
             issue(
                 "missing_verification",
@@ -1363,15 +1868,11 @@ def assess_response_quality(
                 "Run the targeted test/check/diagnostic tool and report the actual pass or failure.",
             )
 
-    tool_failure = bool(
-        re.search(
-            r"(?:approval_required\s*[:=]\s*true|requires approval|\"ok\"\s*:\s*false|"
-            r"\"success\"\s*:\s*false|permissionerror|traceback|timed out|"
-            r"errors?\s*:|failed|not found|iserror\s*[:=]\s*true)",
-            observation_lower,
-        )
-    )
-    if tool_failure and has_success_claim and not has_blocker_language:
+    # The turn's current state, not its history: a failure the agent already
+    # fixed (and re-ran successfully) does not contradict the answer that
+    # reports the fixed state.
+    contradicting = _contradicting_failure(observation_texts)
+    if contradicting is not None and has_success_claim and not has_blocker_language:
         issue(
             "contradicted_by_tool_evidence",
             "critical",
@@ -1391,7 +1892,9 @@ def assess_response_quality(
                 "Only claim the external action if a tool/result proves it; otherwise say it is drafted or pending.",
             )
 
-    if _SOURCE_CLAIM_RE.search(candidate) and not (_URL_RE.search(candidate) or tool_set & _RESEARCH_TOOLS):
+    if _SOURCE_CLAIM_RE.search(_prose_only(candidate)) and not (
+        _URL_RE.search(candidate) or tool_set & _RESEARCH_TOOLS
+    ):
         issue(
             "unsupported_source_claim",
             "major",
@@ -1466,7 +1969,9 @@ def assess_response_quality(
         source_confidence = 0.1 if _URL_RE.search(candidate) else 0.0
 
     # Source claim without URL or tool evidence
-    if _SOURCE_CLAIM_RE.search(candidate) and not (_URL_RE.search(candidate) or tool_set & _RESEARCH_TOOLS):
+    if _SOURCE_CLAIM_RE.search(_prose_only(candidate)) and not (
+        _URL_RE.search(candidate) or tool_set & _RESEARCH_TOOLS
+    ):
         issue(
             "unsupported_source_claim",
             "major",
@@ -1640,5 +2145,6 @@ __all__ = [
     "build_execution_contract",
     "build_execution_profile",
     "build_quality_repair_prompt",
+    "current_tool_outcomes",
     "normalize_effort",
 ]
