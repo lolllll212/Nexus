@@ -95,6 +95,9 @@ TOOL_CALL: {"tool_id": "diff_text", "params": {"old_text": "old code", "new_text
 TOOL_CALL: {"tool_id": "web_search", "params": {"query": "official current admission deadline", "max_results": 5}}
 ### web_fetch
 TOOL_CALL: {"tool_id": "web_fetch", "params": {"url": "https://example.com", "max_chars": 8000}}
+### web_markdown — fetch a URL, or search with Google's advanced-search operators (site:, filetype:, intitle:, inurl:, an exact phrase), and get the page back as Markdown: headings, links, lists, code fences, blockquotes, tables. Use it when the user wants a website read as Markdown or a dorked search rendered in Markdown
+TOOL_CALL: {"tool_id": "web_markdown", "params": {"url": "https://example.com", "max_chars": 12000}}
+TOOL_CALL: {"tool_id": "web_markdown", "params": {"query": "quantum error correction tutorial", "site": "arxiv.org", "fetch_pages": 1, "max_chars": 12000}}
 ### current_datetime
 TOOL_CALL: {"tool_id": "current_datetime", "params": {"timezone": "Asia/Kolkata"}}
 ### pytest_runner

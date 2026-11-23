@@ -59,6 +59,12 @@ from nexus.infrastructure.adapters.execution.searxng_instances import (
     SearxngInstance,
     resolve_instances,
 )
+from nexus.infrastructure.adapters.execution.web_markdown import (
+    build_dork_query,
+    extract_title,
+    html_to_markdown,
+    render_search_markdown,
+)
 from nexus.infrastructure.adapters.security.ssrf import safe_http_fetch_detailed
 
 _AUTONOMY_POLICY: Any = None
@@ -1039,6 +1045,45 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "title": {"type": "string"},
             "status": {"type": "integer"},
             "links": {"type": "array"},
+            "truncated": {"type": "boolean"},
+        },
+    },
+    {
+        "id": "web_markdown",
+        "name": "web_markdown",
+        "description": (
+            "Search the web with Google's advanced-search operators (site:, filetype:, "
+            "intitle:, inurl:, an exact phrase, exclusions) and/or fetch a URL, and get "
+            "the page back as Markdown - headings, links, images, lists, code fences, "
+            "blockquotes and tables - instead of plain text. Use it when the user wants "
+            "a website read as Markdown, a page turned into notes, or the top hits of a "
+            "dorked search rendered in Markdown."
+        ),
+        "input": {
+            "url": {"type": "string"},
+            "query": {"type": "string"},
+            "site": {"type": "string"},
+            "filetype": {"type": "string"},
+            "intitle": {"type": "string"},
+            "inurl": {"type": "string"},
+            "exact": {"type": "string"},
+            "exclude": {"type": "string"},
+            "max_results": {"type": "integer"},
+            "fetch_pages": {"type": "integer"},
+            "max_chars": {"type": "integer"},
+            "timeout": {"type": "number"},
+        },
+        "required": [],
+        "output": {
+            "url": {"type": "string"},
+            "final_url": {"type": "string"},
+            "query": {"type": "string"},
+            "title": {"type": "string"},
+            "status": {"type": "integer"},
+            "source": {"type": "string"},
+            "results": {"type": "array"},
+            "pages": {"type": "array"},
+            "markdown": {"type": "string"},
             "truncated": {"type": "boolean"},
         },
     },
@@ -3326,12 +3371,13 @@ async def _fetch_search(query: str, max_results: int) -> dict[str, Any]:
     }
 
 
-async def _web_search(params: dict[str, Any]) -> dict[str, Any]:
-    query = str(params.get("query") or "").strip()
-    if not query:
-        return {"query": "", "results": [], "source": "none", "error": "query is required"}
+async def _run_search(query: str, max_results: int) -> dict[str, Any]:
+    """Run the search provider chain and return the results in one shape.
 
-    max_results = _clamp_int(params.get("max_results"), 5, 1, 10)
+    ``web_search`` and ``web_markdown`` need the same thing - the result
+    list, the source label and a usable error - so the parsing lives here
+    and the provider chain stays in ``_fetch_search``.
+    """
     fetched = await _fetch_search(query, max_results)
 
     # DuckDuckGo or SearXNG succeeded - parse and return results
@@ -3392,7 +3438,6 @@ async def _web_search(params: dict[str, Any]) -> dict[str, Any]:
     primary_error = fetched.get("error") or {}
     ddg_error = fetched.get("ddg_error") or primary_error
 
-    # All failed - return comprehensive error info
     return {
         "query": query,
         "results": [],
@@ -3401,6 +3446,155 @@ async def _web_search(params: dict[str, Any]) -> dict[str, Any]:
         "ddg_error": ddg_error,
         "searxng_error": primary_error if primary_error is not ddg_error else {},
     }
+
+
+async def _web_search(params: dict[str, Any]) -> dict[str, Any]:
+    query = str(params.get("query") or "").strip()
+    if not query:
+        return {"query": "", "results": [], "source": "none", "error": "query is required"}
+
+    max_results = _clamp_int(params.get("max_results"), 5, 1, 10)
+    return await _run_search(query, max_results)
+
+
+async def _fetch_markdown_page(
+    url: str,
+    *,
+    max_chars: int,
+    timeout: float,
+) -> dict[str, Any]:
+    """Fetch a URL and hand back the page as Markdown.
+
+    The fetch goes through ``safe_http_fetch_detailed``, so the SSRF rules
+    that guard ``web_fetch`` guard this too: a request may not reach a
+    private address, and the response is bounded.
+    """
+    try:
+        response = await asyncio.to_thread(
+            safe_http_fetch_detailed,
+            url,
+            timeout=timeout,
+            max_bytes=2_000_000,
+        )
+    except Exception as exc:
+        return {
+            "url": url,
+            "final_url": url,
+            "status": 0,
+            "title": "",
+            "markdown": "",
+            "error": str(exc),
+        }
+
+    headers = {str(k).lower(): str(v) for k, v in dict(response["headers"]).items()}
+    content_type = headers.get("content-type", "")
+    raw_body = str(response["body"])
+    final_url = str(response["final_url"])
+    status = int(response["status"])
+    looks_html = "html" in content_type.lower() or bool(
+        re.search(r"<(?:html|body|head|div|p|article|section|table)\b", raw_body, re.I)
+    )
+    if looks_html:
+        title = extract_title(raw_body)
+        markdown = html_to_markdown(raw_body, final_url)
+    else:
+        title = ""
+        markdown = raw_body.strip()
+
+    truncated = bool(response.get("truncated")) or len(markdown) > max_chars
+    payload: dict[str, Any] = {
+        "url": url,
+        "final_url": final_url,
+        "status": status,
+        "title": title,
+        "content_type": content_type,
+        "markdown": markdown[:max_chars],
+        "truncated": truncated,
+        "bytes_read": int(response["bytes_read"]),
+    }
+    if status >= 400:
+        payload["error"] = f"HTTP {status}"
+    return payload
+
+
+async def _web_markdown(params: dict[str, Any]) -> dict[str, Any]:
+    """Search the web, or fetch a page, and answer in Markdown.
+
+    Two modes, chosen by what the caller passes:
+
+    * ``url`` - fetch that page and convert it to Markdown.
+    * ``query`` - run the search chain with the dork operators, and
+      optionally fetch the top hits (``fetch_pages``) and convert those too.
+
+    A request may carry both; the query wins, and the URL is fetched as the
+    first page of the search.
+    """
+    url = str(params.get("url") or "").strip()
+    query = str(params.get("query") or "").strip()
+    if not url and not query:
+        return {
+            "url": "",
+            "query": "",
+            "markdown": "",
+            "results": [],
+            "pages": [],
+            "error": "url or query is required",
+        }
+
+    max_chars = _clamp_int(params.get("max_chars"), 12000, 500, 100_000)
+    timeout = _clamp_float(params.get("timeout"), 15.0, 1.0, 60.0)
+
+    if query:
+        dork = build_dork_query(
+            query,
+            site=str(params.get("site") or ""),
+            filetype=str(params.get("filetype") or ""),
+            intitle=str(params.get("intitle") or ""),
+            inurl=str(params.get("inurl") or ""),
+            exact=str(params.get("exact") or ""),
+            exclude=params.get("exclude"),
+        )
+        max_results = _clamp_int(params.get("max_results"), 5, 1, 10)
+        found = await _run_search(dork, max_results)
+        results = list(found.get("results") or [])
+
+        fetch_pages = _clamp_int(params.get("fetch_pages"), 0, 0, 5)
+        pages: list[dict[str, Any]] = []
+        targets = [item.get("url", "") for item in results[:fetch_pages] if item.get("url")]
+        if url and url not in targets:
+            targets.insert(0, url)
+        for target in targets:
+            pages.append(await _fetch_markdown_page(target, max_chars=max_chars, timeout=timeout))
+
+        payload: dict[str, Any] = {
+            "query": dork,
+            "url": url,
+            "source": found.get("source", "none"),
+            "results": results,
+            "pages": pages,
+            "markdown": render_search_markdown(
+                dork, results, pages, source=str(found.get("source") or "")
+            ),
+            "truncated": any(bool(page.get("truncated")) for page in pages),
+        }
+        if found.get("error"):
+            payload["error"] = found["error"]
+        return payload
+
+    page = await _fetch_markdown_page(url, max_chars=max_chars, timeout=timeout)
+    payload = {
+        "query": "",
+        "results": [],
+        "pages": [page],
+        "markdown": page.get("markdown", ""),
+        "truncated": bool(page.get("truncated")),
+        "status": page.get("status", 0),
+        "title": page.get("title", ""),
+        "final_url": page.get("final_url", url),
+    }
+    if page.get("error"):
+        payload["error"] = page["error"]
+    return payload
 
 
 async def _web_fetch(params: dict[str, Any]) -> dict[str, Any]:
@@ -15000,6 +15194,7 @@ async def _reasoning_symbolic(params: dict[str, Any]) -> dict[str, Any]:
 EXTENDED_HANDLERS: dict[str, Any] = {
     "web_search": _web_search,
     "web_fetch": _web_fetch,
+    "web_markdown": _web_markdown,
     "calculator": _calculator,
     "run_python": _run_python,
     "run_shell": _run_shell,

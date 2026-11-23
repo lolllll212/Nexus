@@ -182,12 +182,12 @@ through the output guardrail, and computes personal/admin-tenant quality
 summaries from `domain/value_objects/ai_feedback.py`. See
 [Modern AI Platform](ai-platform.md) for the API and operator contract.
 
-## Built-in tools (83)
+## Built-in tools (84)
 
 Registered by `BuiltinToolRegistry(default_builtin_tools())`; handlers live in
 `infrastructure/adapters/execution/extended_tools.py`.
 
-`web_search`, `web_fetch`, `calculator`, `run_python`, `run_shell`, `read_file`,
+`web_search`, `web_fetch`, `web_markdown`, `calculator`, `run_python`, `run_shell`, `read_file`,
 `write_file`, `list_directory`, `edit_file`, `delete_file`, `create_directory`,
 `create_repository`, `project_scan`, `find_files`, `directory_tree`,
 `read_files`, `file_outline`, `find_symbol`, `code_diagnostics`, `git_diff`,
