@@ -412,6 +412,9 @@ mentions a variable the code never reads.
 | `NEXUS_AI_NATIVE_TOOL_CALLING_ENABLED` | Enables provider-native tool calls (`true` by default); textual ReAct remains the per-request fallback. |
 | `NEXUS_AI_QUALITY_MAX_REPAIRS` | Deployment-wide quality-repair ceiling (`3`, clamped to 0–5), further capped by the effective effort profile. |
 | `NEXUS_AI_DEFAULT_EFFORT` | Operator chat effort default (`auto`), normalized to Auto/Fast/Balanced/Deep/Max for requests that do not select a non-Auto effort. |
+| `NEXUS_MAX_TOOLS_PER_TURN` | How many tool schemas the model sees in one turn (`48`). The ceiling, not a quota - a conversation still gets the four tools it needs, a work turn gets the core set plus the tools the request named. |
+| `NEXUS_MAX_MATCHED_TOOLS` | How many tools may be added because the request named their capability (`16`), on top of the core set. |
+| `NEXUS_MAX_TOOL_CALLS_PER_TURN` | How many tool calls one turn may make before it has to report what ran (`32`). A non-numeric or empty value falls back to the default; the effective values are published in `GET /v1/models`. |
 
 ### Durable knowledge seed
 
