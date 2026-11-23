@@ -150,10 +150,15 @@ _SUCCESS_CLAIM_RE = re.compile(
     re.I,
 )
 _VERIFIED_CLAIM_RE = re.compile(
-    r"\b(?:tests? (?:pass|passed|passing)|test suite (?:passes|passed)|verified|"
+    r"\b(?:tests? (?:pass|passed|passing)|test suite (?:passes|passed)|"
     r"build (?:passes|passed|succeeds)|lint (?:passes|passed)|all checks pass)\b",
     re.I,
 )
+# "verified" on its own says what was checked, not what checked it. A research
+# answer ("verified from the official website") is backed by the source it
+# cites, and only research evidence can back it; reading it as a test claim
+# threw away correct research answers and shipped the degraded report instead.
+_GENERIC_VERIFIED_CLAIM_RE = re.compile(r"\bverified\b", re.I)
 _EXTERNAL_CLAIM_RE = re.compile(
     r"\b(?:I(?:'ve| have)?\s+)?(?:sent|emailed|deployed|published|pushed|merged|" r"booked|paid|submitted)\b",
     re.I,
@@ -1844,7 +1849,13 @@ def assess_response_quality(
     if mutation_done:
         passed("mutation_evidence")
 
-    if _VERIFIED_CLAIM_RE.search(candidate) and not (tool_set & _VERIFICATION_TOOLS):
+    # A verification claim needs evidence of the same kind: a test claim needs
+    # a verification tool, a source claim needs the source it cites.
+    research_evidence = bool(_URL_RE.search(candidate)) or bool(tool_set & _RESEARCH_TOOLS)
+    claims_test_verification = bool(_VERIFIED_CLAIM_RE.search(candidate))
+    claims_generic_verification = bool(_GENERIC_VERIFIED_CLAIM_RE.search(candidate))
+    claims_verification = claims_test_verification or (claims_generic_verification and not research_evidence)
+    if claims_verification and not (tool_set & _VERIFICATION_TOOLS):
         if recap_request:
             # The request points at the evidence the session already gathered.
             passed("recap_requested")

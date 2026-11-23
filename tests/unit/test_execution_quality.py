@@ -720,6 +720,62 @@ def test_a_normal_turn_still_demands_its_own_evidence():
     assert "unsupported_verification_claim" in _codes(report)
 
 
+# --------------------------------------------------------------------------- #
+#  A source claim is not a test claim
+# --------------------------------------------------------------------------- #
+
+
+def test_a_research_answer_that_says_verified_is_not_a_test_claim():
+    """ "Verified from the official website" is backed by the source it cites.
+
+    The gate read the bare word "verified" as "the tests passed", threw away
+    a correct research answer, and shipped the degraded progress report
+    instead. Only research evidence can back a source claim - and the source
+    checks already demand that evidence.
+    """
+    profile = build_execution_profile(
+        "Who is the chairman of DAV School Jaddupur Bhabua?",
+    )
+    report = assess_response_quality(
+        profile,
+        "**Answer:** Dinesh Kumar Singh is the Chairman of DAV School Jaddupur "
+        "(Bhabua). Verified from the official website: https://davbhabua.org/ "
+        "lists him as Chairman.",
+        tools_used=["web_fetch"],
+        observations=[],
+    )
+    assert "unsupported_verification_claim" not in _codes(report)
+
+
+def test_a_verified_claim_without_any_evidence_is_still_blocking():
+    """With nothing behind it, "verified" is still an unbacked claim."""
+    profile = build_execution_profile(
+        "Who is the chairman of DAV School Jaddupur Bhabua?",
+    )
+    report = assess_response_quality(
+        profile,
+        "**Answer:** Dinesh Kumar Singh is the Chairman of DAV School Jaddupur "
+        "(Bhabua). Verified from the official website.",
+        tools_used=[],
+        observations=[],
+    )
+    assert "unsupported_verification_claim" in _codes(report)
+
+
+def test_a_test_claim_still_needs_a_verification_tool():
+    """Web research cannot prove that tests passed."""
+    profile = build_execution_profile(
+        "Who is the chairman of DAV School Jaddupur Bhabua?",
+    )
+    report = assess_response_quality(
+        profile,
+        "**Answer:** Dinesh Kumar Singh is the Chairman. Verified: all 10 tests " "passed after the change.",
+        tools_used=["web_search"],
+        observations=[],
+    )
+    assert "unsupported_verification_claim" in _codes(report)
+
+
 def test_an_unverified_no_change_needed_still_demands_the_action():
     """Without verification evidence, "nothing to do" is just a dodge."""
     profile = build_execution_profile(

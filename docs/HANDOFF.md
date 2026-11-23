@@ -1287,3 +1287,36 @@ The model bolded the marker and the first words of the answer together. The old 
 **Next:** nothing blocking.
 **Needs:** none
 **Verify:** `python -m pytest tests/eval/test_architecture_map.py tests/eval/test_docs_env_vars.py -q` in a clean checkout of HEAD.
+
+### 2026-11-23 14:35 UTC - xenom
+**Task:** "The DAV answers sometimes come back as 'I auto-synthesized these results before stopping'" - a correct answer was thrown away by the quality gate and replaced with the degraded report.
+**How it showed up:** the DAV questions over SSE (`probe_sse_dav.py`) printed the gate's own issue codes. One run:
+```
+TURN 5 | 14.3s | degraded=False | tools=['web_fetch'] | repair_issues=[['unsupported_source_claim']]
+TURN 6 | 16.0s | degraded=True  | tools=[...]          | repair_issues=[['unsupported_verification_claim', 'unsupported_source_claim']]
+```
+Turn 6 shipped *"I auto-synthesized these results before stopping (the model did not produce a usable final answer)"* - for the question *"Which subject does Pramod Chaubey teach at DAV School Jaddupur?"*, which the agent had answered correctly from memory two turns earlier.
+**The bug:** `_VERIFIED_CLAIM_RE` matched the bare word **"verified"**, and the check demanded a *verification tool* (`run_python`, `pytest_runner`, ...) for it. But "verified" in a research answer is a **source** claim - "Verified from the official website: ..." - and the evidence for it is the web source the answer cites. The gate read it as "the tests passed", found no test run, and marked the answer *unusable* (`unsupported_verification_claim` is in `_UNUSABLE_ANSWER_CODES`), so the draft was discarded and the degraded report was shipped instead.
+**The fix (`src/nexus/domain/value_objects/execution_quality.py`):** the evidence must match the domain of the claim.
+- A **test** claim ("tests pass", "build passes", "lint passes", "all checks pass") still needs a verification tool. Web research cannot prove that tests passed.
+- A bare **"verified"** is a verification claim only when there is **no research evidence** - no URL cited and no `web_search` / `web_fetch` / `http_request` ran. With research evidence it is a source claim, and the source checks (`missing_web_source_citation`, `unsupported_source_claim`) already demand that evidence.
+- With nothing behind it at all, "verified" is still blocked exactly as before.
+**Live proof (the same probe, after the fix):**
+```
+TURN 1 |  5.5s | degraded=False | tools=[]             | repair_issues=[]
+TURN 2 | 34.9s | degraded=False | tools=[... web_fetch] | repair_issues=[]
+TURN 3 |  3.1s | degraded=False | tools=[]             | repair_issues=[]
+TURN 4 |  3.0s | degraded=False | tools=[]             | repair_issues=[]
+TURN 5 | 10.9s | degraded=False | tools=['web_fetch']   | repair_issues=[['unsupported_source_claim']]
+TURN 6 |  3.5s | degraded=False | tools=[]             | repair_issues=[]
+```
+**No degraded turn**, and the one repair that remains is the fair one: *"you invoked a source, cite it"* (the model cited the website without the link). The 5-turn guided coding session is still clean: 14.3 / 21.5 / 10.8 / 27.9 / 3.2 s, `degraded=False` in every turn.
+**Evidence:**
+- `python -m pytest tests/unit/test_execution_quality.py -q` -> **59 passed** (3 new: a research answer that says "verified" and cites its URL is not a test claim; "verified" with nothing behind it is still blocking; "all 10 tests passed" with only a web search is still blocking).
+- `python -m pytest tests/unit/test_execution_quality.py tests/eval/test_react_guard.py tests/unit/test_final_answer_marker.py -q` -> **100 passed**.
+- `ruff check` + `black --check` clean on both files.
+**Files:** src/nexus/domain/value_objects/execution_quality.py, tests/unit/test_execution_quality.py, docs/HANDOFF.md
+**Status:** done
+**Next:** nothing blocking.
+**Needs:** none
+**Verify:** `python -m pytest tests/unit/test_execution_quality.py -q`; live: `python C:\\Users\\ashut\\AppData\\Local\\Temp\\opencode\\probe_sse_dav.py`.
