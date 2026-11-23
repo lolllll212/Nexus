@@ -126,6 +126,9 @@ def test_the_prompt_asks_for_an_example_a_visual_and_a_quick_check():
     # A visual has to be something a markdown client can render.
     assert "```mermaid" in REACT_SYSTEM_PROMPT
     assert "```text" in REACT_SYSTEM_PROMPT
+    # The headings are given verbatim, because a model copies headings.
+    for heading in ("### Example", "### Visual", "### Quick check"):
+        assert heading in REACT_SYSTEM_PROMPT
 
 
 def test_build_react_prompt_includes_optional_sections_in_order():

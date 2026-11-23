@@ -789,6 +789,9 @@ def test_the_contract_asks_for_an_example_a_visual_and_a_quick_check():
     contract = build_execution_contract(profile)
     assert "Answer shape" in contract
     assert "mermaid" in contract
+    # The headings are given verbatim, because a model copies headings.
+    for heading in ("### Example", "### Visual", "### Quick check"):
+        assert heading in contract
     # The contract is capped; the answer-shape line has to fit inside it.
     assert len(contract) <= 1400
 

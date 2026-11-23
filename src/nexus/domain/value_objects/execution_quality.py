@@ -775,10 +775,11 @@ def build_execution_contract(profile: ExecutionProfile) -> str:
         "an observation proves it."
     )
     lines.append(
-        "Answer shape: Markdown, with one concrete example (worked snippet, sample "
-        "command + output, or the nearest analogous case), a small ASCII or mermaid "
-        "diagram when the subject has a shape, and a one-question quick check when "
-        "the answer teaches a concept."
+        "Answer shape: Markdown, with the headings ### Example, ### Visual and "
+        "### Quick check - one concrete example (worked snippet, sample command + "
+        "output, or the nearest analogous case), a small ASCII or mermaid diagram "
+        "when the subject has a shape, and a one-question quick check when the "
+        "answer teaches a concept."
     )
     rendered = "\n".join(lines)
     if len(rendered) > 1400 and profile.coding_profile is not None:
