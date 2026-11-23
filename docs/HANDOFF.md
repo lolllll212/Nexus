@@ -1438,3 +1438,24 @@ Direct calls (not through the agent):
 **Next:** nothing blocking. The full suite is the last check.
 **Needs:** none
 **Verify:** `python -m pytest tests/unit/test_web_markdown.py -q`; live: `python C:\\Users\\ashut\\AppData\\Local\\Temp\\opencode\\probe_agent_webmd.py`.
+
+### 2026-11-23 19:05 UTC - xenom
+**Task:** verification result for the two units above (web_markdown + the expanded tool budget)
+**Clean-checkout suite** — a fresh worktree at `230b2a6` (every commit of this session), not the working tree, so another agent's uncommitted tools cannot mask a hole:
+```
+python -m pytest tests/ -q
+1660 passed, 9 skipped, 1 xfailed, 77 warnings in 1876.31s (0:31:16)
+```
+**Shared working tree** (with the other agents' uncommitted work in it): `1727 passed, 6 skipped, 1 xfailed`.
+
+**Live checks after the change** (the API restarted on the new commits):
+- The agent reaches for `web_markdown` by itself: two turns, `web_markdown=True`, `degraded=False`, 11.8s and 6.3s.
+- The guided coding session is unchanged: 14.2 / 11.8 / 12.7 / 7.8 / 4.9 s, `degraded=False` in every turn, no repair rounds. The wider tool budget did not slow a coding turn down.
+- The memory probe still answers **HELIX** after a restart (8 memories recalled).
+- `GET /api/models` publishes the new budget: `max_tools_per_turn: 48`, `max_matched_tools: 16`, `max_tool_calls_per_turn: 32`.
+
+**Files:** docs/HANDOFF.md
+**Status:** done
+**Next:** nothing blocking.
+**Needs:** none
+**Verify:** `python -m pytest tests/ -q` in a clean worktree at `230b2a6`.
