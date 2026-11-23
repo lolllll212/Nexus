@@ -184,6 +184,9 @@ to just assert:
 - **Quick check** - when the answer teaches a concept, it ends with one
   self-check question and its answer (`**Q:** ... **A:** ...`).
 
+The headings are fixed - `### Example`, `### Visual`, `### Quick check` - so a
+client can style or skip them.
+
 ```markdown
 The physics teacher at DAV School Jaddupur (Bhabua) is **Arvind Prajapati**.
 

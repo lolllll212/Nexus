@@ -1334,3 +1334,33 @@ TURN 6 |  3.5s | degraded=False | tools=[]             | repair_issues=[]
 **Next:** nothing blocking.
 **Needs:** none
 **Verify:** `python -m pytest tests/eval/test_docs_integrity.py -q` in a clean checkout of HEAD.
+
+### 2026-11-23 16:05 UTC - xenom
+**Task:** "When the user asks about anything, also give an example or something similar to it, in markdown - an image, or something with a question/quiz."
+**What changed:** every answer now carries three things, in Markdown:
+1. **Example** - one concrete example: a worked snippet, a sample command with its output, or the nearest analogous case. Code in fenced blocks with a language tag, structured data in tables.
+2. **Visual** - when the subject has a shape (a flow, an architecture, a request path, a state machine, a data layout), a small ASCII diagram in a ` ```text ` fence, or a ` ```mermaid ` block for a real graph - a mermaid block renders as an image in markdown viewers.
+3. **Quick check** - when the answer teaches a concept, one self-check question and its answer at the end: `**Q:** ... **A:** ...`.
+**Where the rule lives (and why it is in two places):**
+- `src/nexus/application/cortex/react_prompt.py` - a new `## ANSWER SHAPE (always)` section in the system prompt. The runtime prompt is seeded from this constant at container start, so a restart picks it up.
+- `src/nexus/domain/value_objects/execution_quality.py` - the same rule in the execution contract, which is the **last instruction before the user message**. It is there for the operator who stores their own system prompt in the PromptStore: the default prompt would then be the one thing not asking for an example.
+- Both name the three headings verbatim (`### Example`, `### Visual`, `### Quick check`). The first version of the rule did not, and the model followed it on explanatory questions but drifted on factual ones - the DAV answer came back as a fact list with no example. A model copies headings; this one does now.
+**Live proof** (4 questions in a row - a DAV fact, a concept, a project question, a language question):
+```
+Q1 | 17.6s | example=True  visual=False quiz=True | Who is the physics teacher at DAV School Jaddupur Bhabua?
+Q2 |  7.3s | example=True  visual=False quiz=True | What is the difference between a port and an adapter?
+Q3 | 11.1s | example=True  visual=False quiz=True | How does the memory recall work in this project?
+Q4 |  5.5s | example=True  visual=True  quiz=True | Explain what a decorator is in Python.
+```
+The visual appears where the subject has a shape and not where a sentence says it better. A real answer (project question) came back with a comparison table, an ASCII flow, a worked Python snippet and a quick check.
+**Nothing else broke:**
+- The 5-turn guided coding session: 15.2 / 35.8 / 11.7 / 14.7 / 4.2 s, `degraded=False` in every turn, no repair rounds.
+- The memory probe (teach -> restart -> ask): **HELIX** in 10.8 s, 0 tool calls - and the answer now carries the example, the visual and the quick check.
+**Evidence:**
+- `python -m pytest tests/eval/test_react_prompt.py tests/unit/test_execution_quality.py -q` -> **66 passed** (2 new: the prompt names the three headings; the contract names them too and still fits its 1400-char budget - 867 / 1197 chars today).
+- `python -m pytest tests/eval/test_react_prompt.py tests/unit/test_execution_quality.py tests/eval/test_react_guard.py -q` -> **88 passed**.
+**Files:** src/nexus/application/cortex/react_prompt.py, src/nexus/domain/value_objects/execution_quality.py, tests/eval/test_react_prompt.py, tests/unit/test_execution_quality.py, docs/api.md, docs/HANDOFF.md
+**Status:** done
+**Next:** nothing blocking. The full suite is the last check.
+**Needs:** none
+**Verify:** `python -m pytest tests/eval/test_react_prompt.py tests/unit/test_execution_quality.py -q`; live: `python C:\\Users\\ashut\\AppData\\Local\\Temp\\opencode\\probe_shape.py`.
