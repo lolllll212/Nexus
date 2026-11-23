@@ -25,6 +25,11 @@ _root_env = Path(__file__).resolve().parents[4] / ".env"
 if _root_env.exists() and "pytest" not in sys.modules and "PYTEST_CURRENT_TEST" not in os.environ:
     load_dotenv(_root_env, override=False)
 
+# Under pytest the brain must stay ephemeral: a test that stores a memory
+# would otherwise write into the operator's real store and the next test
+# would read it back.
+_UNDER_TEST = "pytest" in sys.modules or "PYTEST_CURRENT_TEST" in os.environ
+
 logger = logging.getLogger(__name__)
 
 from nexus.application.autonomy.goal_generator import (
@@ -130,6 +135,15 @@ class Config:
     )
     llm_provider: str = field(default_factory=lambda: os.getenv("NEXUS_LLM_PROVIDER", "openai").lower())
     llm_model: str = field(default_factory=lambda: os.getenv("NEXUS_LLM_MODEL", "gpt-4o"))
+    # Curated knowledge files, re-loaded into the memory graph on every
+    # start. The default lives in the checkout; a deployment may point
+    # elsewhere (or at nothing) with NEXUS_KNOWLEDGE_SEED_DIR.
+    knowledge_seed_dir: str = field(
+        default_factory=lambda: os.getenv(
+            "NEXUS_KNOWLEDGE_SEED_DIR",
+            str(Path(__file__).resolve().parents[4] / "config" / "knowledge"),
+        )
+    )
     llm_max_tokens: int = field(default_factory=lambda: int(os.getenv("NEXUS_LLM_MAX_TOKENS", "8192")))
     embedding_model: str = field(
         default_factory=lambda: os.getenv("NEXUS_EMBEDDING_MODEL", "text-embedding-3-large")
@@ -256,6 +270,14 @@ class Config:
     # File-backed JSON store for conversation sessions; empty or "memory" = ephemeral only.
     history_path: str = field(
         default_factory=lambda: os.getenv("NEXUS_HISTORY_PATH", "data/chat_history.json")
+    )
+    # ---- Durable brain (the `memory` infra backend) ----
+    # Directory that holds the JSON brain (memories + concept graph). Empty,
+    # "memory" or "none" keeps the brain purely in-process (tests, ephemeral
+    # deploys); anything else is a directory, relative paths resolved against
+    # the repository root so the API finds the same brain whatever its CWD.
+    memory_store_dir: str = field(
+        default_factory=lambda: os.getenv("NEXUS_MEMORY_STORE_DIR", "data/memory_store")
     )
     # ---- Modern AI platform layer ----
     ai_guardrails_enabled: bool = field(
@@ -959,8 +981,14 @@ class Container:
     def _build_memory_repo(self) -> MemoryRepository:
         if self.config.infra_backend == "memory":
             from nexus.infrastructure.adapters.inmemory.memory_repository import InMemoryMemoryRepository
+            from nexus.infrastructure.adapters.persistence.json_memory_repository import (
+                JsonMemoryRepository,
+            )
 
-            return InMemoryMemoryRepository()
+            store = self._memory_store_file("memories.json")
+            if store is None:
+                return InMemoryMemoryRepository()
+            return JsonMemoryRepository(path=store)
 
         from nexus.infrastructure.adapters.persistence.qdrant_memory_repository import QdrantMemoryRepository
 
@@ -975,8 +1003,14 @@ class Container:
     def _build_concept_repo(self) -> ConceptRepository:
         if self.config.infra_backend == "memory":
             from nexus.infrastructure.adapters.inmemory.concept_repository import InMemoryConceptRepository
+            from nexus.infrastructure.adapters.persistence.json_concept_repository import (
+                JsonConceptRepository,
+            )
 
-            return InMemoryConceptRepository(synapse=self.synapse)
+            store = self._memory_store_file("concepts.json")
+            if store is None:
+                return InMemoryConceptRepository(synapse=self.synapse)
+            return JsonConceptRepository(path=store, synapse=self.synapse)
 
         from nexus.infrastructure.adapters.persistence.neo4j_concept_repository import Neo4jConceptRepository
 
@@ -986,6 +1020,25 @@ class Container:
             password=self.config.neo4j_password,
             synapse=self.synapse,
         )
+
+    def _memory_store_file(self, name: str) -> Path | None:
+        """Where one file of the brain lives, or None for an ephemeral brain.
+
+        A restart must not wipe what the user told the agent, so the `memory`
+        backend keeps its state on disk by default. An explicit "memory" /
+        "none" / empty value turns that off again for tests and ephemeral
+        deploys - and so does pytest itself, which must never write into the
+        operator's brain.
+        """
+        configured = (self.config.memory_store_dir or "").strip()
+        if not configured or configured.lower() in {"memory", ":memory:", "none"}:
+            return None
+        if _UNDER_TEST:
+            return None
+        directory = Path(configured)
+        if not directory.is_absolute():
+            directory = Path(__file__).resolve().parents[4] / directory
+        return directory / name
 
     def _build_workspace_repo(self) -> WorkspaceRepository:
         """Conversation workspace files.
@@ -1224,7 +1277,29 @@ class Container:
                 await self.memory_repo.ensure_collection(tenant_id=tenant_id)
         except Exception:
             pass  # Qdrant/Neo4j not available; in-memory mode
+        await self._load_knowledge_seed()
         self._started = True
+
+    async def _load_knowledge_seed(self) -> int:
+        """Re-load the curated knowledge files into the memory graph.
+
+        The files are the source of truth, so this runs on every start: a
+        fact the operator wrote down is there again after a restart, and a
+        corrected fact replaces the stored one. A missing or broken seed
+        directory is never fatal - the brain starts without it.
+        """
+        from nexus.infrastructure.adapters.persistence.knowledge_seed import KnowledgeSeedLoader
+
+        loader = KnowledgeSeedLoader(
+            self.config.knowledge_seed_dir,
+            self.memory_repo,
+            self.concept_repo,
+        )
+        try:
+            return await loader.load()
+        except Exception as exc:  # noqa: BLE001 - curated knowledge is optional
+            logger.warning("Could not load the curated knowledge seed: %s", exc)
+            return 0
 
     async def _on_dream_completed(self, event: Event) -> None:
         """Record a completed dream cycle on the recent-activity feed."""

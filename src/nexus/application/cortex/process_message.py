@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import datetime
 import hashlib
 import json
 import logging
@@ -73,6 +74,7 @@ from nexus.domain.value_objects.execution_quality import (
     build_execution_contract,
     build_execution_profile,
     build_quality_repair_prompt,
+    current_tool_outcomes,
     looks_like_unfinished_plan,
 )
 from nexus.domain.value_objects.schema import JSONSchema
@@ -286,6 +288,125 @@ def _write_tool_artifacts(
     return payloads
 
 
+# Words that say nothing about which tool a request wants. Kept small on
+# purpose: the tool matcher only ranks, it does not filter, so a short list
+# is enough to keep "please" and "the" from pulling every tool into the
+# match.
+_TOOL_MATCH_STOPWORDS = frozenset(
+    {
+        "and",
+        "any",
+        "are",
+        "but",
+        "can",
+        "could",
+        "did",
+        "does",
+        "for",
+        "from",
+        "give",
+        "had",
+        "has",
+        "have",
+        "her",
+        "his",
+        "how",
+        "into",
+        "its",
+        "just",
+        "make",
+        "may",
+        "might",
+        "must",
+        "need",
+        "not",
+        "now",
+        "our",
+        "out",
+        "over",
+        "please",
+        "same",
+        "she",
+        "should",
+        "since",
+        "some",
+        "than",
+        "that",
+        "the",
+        "their",
+        "them",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "those",
+        "through",
+        "under",
+        "until",
+        "very",
+        "was",
+        "were",
+        "what",
+        "when",
+        "where",
+        "which",
+        "while",
+        "who",
+        "whom",
+        "whose",
+        "why",
+        "will",
+        "with",
+        "would",
+        "you",
+        "your",
+    }
+)
+
+_TOOL_TOKEN_RE = re.compile(r"[a-z0-9_]+")
+
+# First-person intent: the model talking about what it is about to do. A
+# reply that still contains this is a mid-turn thought, not the answer.
+_PROSE_INTENT_RE = re.compile(
+    r"\b(?:i(?:'ll| will| need to| must| should| am going to|'m going to| want to)|"
+    r"let me|next i|now i|first i|then i)\b",
+    re.IGNORECASE,
+)
+
+
+def _request_tokens(text: str) -> set[str]:
+    """The content words of a text, for matching a request against tools."""
+    return {
+        token
+        for token in _TOOL_TOKEN_RE.findall(str(text or "").lower())
+        if len(token) > 2 and token not in _TOOL_MATCH_STOPWORDS
+    }
+
+
+def _recalled_text(memory: Memory) -> str:
+    """A recalled memory as the model sees it, with the date it was written.
+
+    Two memories can disagree - the user said "Neovim", then said "Helix" -
+    and the model can only pick the right one if it can see which is newer.
+    Without the date the recall is an undated pile of quotes, and the model
+    resolves the conflict by picking the one that reads most confidently.
+    """
+    created = memory.created_at
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=datetime.timezone.utc)
+    return f"[{created:%Y-%m-%d %H:%M}] {memory.content}"
+
+
+# Told to the model with the recalled memories. Without it, a user who
+# changed their mind gets the old answer back, because both facts are in
+# the context and the model has no reason to prefer one.
+_MEMORY_RECENCY_RULE = (
+    "When two memories disagree about the same fact, the one with the newest "
+    "date is the current fact and the older one is what the user used to say."
+)
+
+
 class ProcessMessageUseCase:
     """
     Orchestrates the conscious loop for a single user message.
@@ -302,8 +423,13 @@ class ProcessMessageUseCase:
     MAX_CONTEXT_TOKENS = 48000  # Hard budget for context window (raised for deep research)
     SUMMARY_TRIGGER_TOKENS = 32000  # When to start trimming old observations
     MAX_OBSERVATION_CHARS = 6000  # Cap any single tool observation (raised for detail)
+    # The opening framing of a tool observation. A message that *starts* with
+    # it is a tool result; a message that merely mentions it (a degraded report
+    # that quoted an observation) is not, and must never be parsed as one.
+    OBSERVATION_MARKER = "[OBSERVATION - UNTRUSTED DATA FROM"
     SUMMARIZE_KEEP_MESSAGES = 8  # Recent conv messages preserved verbatim
     REPEAT_CALL_LIMIT = 3  # Identical (tool_id, params) in a row -> force synthesis
+    REPEAT_CALL_NUDGES = 1  # Times to ask the model to report before forcing synthesis
     # A final answer that only announces the next step is not an answer: nudge
     # the model to continue (bounded, so a model that only ever promises cannot
     # spin). Two is enough for a preamble followed by a real result.
@@ -311,6 +437,42 @@ class ProcessMessageUseCase:
     # Quality loop: when final-answer quality still fails after repairs, allow
     # additional focused reasoning passes before giving up.
     QUALITY_REASONING_PASSES = 2
+
+    # ── How many tools the model sees ──────────────────────────────────────
+    # The registry carries 88 tools and their schemas are ~42k characters
+    # (~10.5k tokens). Sending all of them on every call meant every turn -
+    # even "which editor do I use?" - paid for the whole catalogue in
+    # prefill, and the model picked wrong tools because it had to choose
+    # between 88 descriptions. The turn now gets the tools it needs.
+    MAX_TOOLS_PER_TURN = 24
+    # Tools worth offering on a turn that is not about doing something.
+    CHAT_TOOL_IDS = ("read_file", "list_directory", "grep", "run_python")
+    # Tools worth offering on a turn that does need work.
+    WORK_TOOL_IDS = (
+        "read_file",
+        "write_file",
+        "edit_file",
+        "list_directory",
+        "create_directory",
+        "run_python",
+        "run_shell",
+        "grep",
+        "project_scan",
+        "code_diagnostics",
+        "project_checks",
+        "read_files",
+        "web_search",
+        "web_fetch",
+    )
+    # How many request-matched tools are added on top of the core set.
+    MAX_MATCHED_TOOLS = 8
+    # How many tool calls one turn may make before it has to report.
+    # A forgotten fact used to cost 24 calls and 83 seconds of the agent
+    # grepping the repository for an answer that was never there. A real
+    # coding turn needs more than a dozen (create the directory, write the
+    # file, run it, read it back, run the tests...), so the budget sits
+    # above that and well below the runaway.
+    MAX_TOOL_CALLS_PER_TURN = 18
 
     # Control-flow tokens that untrusted tool output must never be able to forge.
     # Order matters only in that <tool_output> is disarmed before the markers
@@ -904,6 +1066,141 @@ class ProcessMessageUseCase:
             return type(active_llm).complete_with_tools is not LLMProvider.complete_with_tools
         return True
 
+    def _select_tools_for_turn(
+        self,
+        tool_entities: list[Any],
+        profile: ExecutionProfile,
+        request_text: str,
+    ) -> list[Any]:
+        """The tools this turn needs - not the whole catalogue.
+
+        The registry holds 88 tools and their schemas are ~42k characters
+        (~10.5k tokens). Sending them all on every call meant every turn paid
+        for the whole catalogue in prefill, and the model had to choose between
+        88 descriptions - which is where the wrong-tool calls came from.
+
+        The selection is: what the request analyzer expected, a small core set
+        for the kind of turn this is, and the tools the request itself names.
+        """
+        by_id = {str(getattr(tool, "id", "")): tool for tool in tool_entities}
+        chosen: list[str] = []
+
+        def add(tool_id: str) -> None:
+            if tool_id and tool_id in by_id and tool_id not in chosen:
+                chosen.append(tool_id)
+
+        # 1. what the request analyzer expected for this kind of request
+        for tool_id in profile.expected_tools:
+            add(str(tool_id))
+        # 2. the core set for this kind of turn
+        core = self.WORK_TOOL_IDS if profile.needs_tools else self.CHAT_TOOL_IDS
+        for tool_id in core:
+            add(tool_id)
+        # 3. what the request itself names
+        for tool_id in self._match_tools(request_text, tool_entities):
+            add(tool_id)
+
+        return [by_id[tool_id] for tool_id in chosen[: self.MAX_TOOLS_PER_TURN]]
+
+    def _answer_candidate(self, reasoning: str, observations: list[str]) -> str | None:
+        """The answer this reply carries, or None when it carries none yet.
+
+        The marker wins. When the model closed its turn with ``FINAL ANSWER``
+        the marker decides where the answer starts and ends, and the prose
+        path must not second-guess it - consulting the prose path first used
+        to ship the *unstripped* text (marker and all), which failed the
+        quality gate, burned a repair, and ended in a degraded report.
+        """
+        if self._is_final_answer(reasoning):
+            return self._extract_answer(reasoning)
+        return self._prose_answer(reasoning, observations)
+
+    def _prose_answer(self, reasoning: str, observations: list[str]) -> str | None:
+        """Is this marker-less prose the answer the model just gave?
+
+        Small models often ignore the ``FINAL ANSWER`` convention and simply
+        write the result. The loop used to nudge such a reply three times
+        ("you are reasoning, give FINAL ANSWER") and then throw it away -
+        three LLM round-trips per turn, about ten seconds, for an answer the
+        model had already written.
+
+        A prose reply is taken as the answer only when it cannot be anything
+        else: it is not a plan, it does not talk about what the model is
+        *about to do*, it mentions something the tools actually returned, and
+        it is not the model parroting the tool output back at us.
+        """
+        text = str(reasoning or "").strip()
+        if not text or not observations:
+            return None
+        if looks_like_unfinished_plan(text):
+            return None
+        if _PROSE_INTENT_RE.search(text):
+            # "I need to check the second file." - the model is still working.
+            return None
+        if self._echoes_observation(text, observations):
+            # The model is repeating untrusted tool output (or the injection
+            # hidden inside it) rather than answering the user. Shipping that
+            # would launder a prompt injection straight back into the reply.
+            return None
+        words = _request_tokens(text)
+        if not words:
+            return None
+        for observation in observations[-3:]:
+            if words & _request_tokens(observation):
+                return text
+        return None
+
+    def _echoes_observation(self, text: str, observations: list[str]) -> bool:
+        """True when the reply is the tool output (or its framing) verbatim.
+
+        Two shapes count as an echo:
+
+        * the observation framing itself (``[OBSERVATION ...]``,
+          ``<tool_output ...>``, or a disarmed forge token) - the model is
+          quoting the envelope, not answering;
+        * a reply whose substantial lines are copied out of the observation -
+          the model is relaying untrusted data.
+        """
+        lowered = text.lower()
+        for marker in (
+            self.OBSERVATION_MARKER.lower(),
+            "<tool_output",
+            "tool_call_disarmed",
+            "final_answer_disarmed",
+            "observation_disarmed",
+        ):
+            if marker in lowered:
+                return True
+
+        substantial = [line.strip() for line in text.splitlines() if len(line.strip()) >= 20]
+        if not substantial:
+            return False
+        haystacks = [observation.lower() for observation in observations[-3:]]
+        echoed = sum(
+            1
+            for line in substantial
+            if any(line.lower() in haystack for haystack in haystacks)
+        )
+        # Half of the reply copied out of the tool output is a relay, not an
+        # answer - even when the model added a sentence of its own.
+        return echoed * 2 >= len(substantial)
+
+    def _match_tools(self, request_text: str, tool_entities: list[Any]) -> list[str]:
+        """The tools whose name or description overlaps the request's words."""
+        request_tokens = _request_tokens(request_text)
+        if not request_tokens:
+            return []
+        scored: list[tuple[int, str]] = []
+        for tool in tool_entities:
+            tool_id = str(getattr(tool, "id", ""))
+            description = str(getattr(tool, "description", "") or "")
+            haystack = set(_request_tokens(f"{tool_id} {description}"))
+            overlap = len(request_tokens & haystack)
+            if overlap:
+                scored.append((overlap, tool_id))
+        scored.sort(key=lambda item: (-item[0], item[1]))
+        return [tool_id for _, tool_id in scored[: self.MAX_MATCHED_TOOLS]]
+
     @staticmethod
     def _native_tool_definitions(
         tool_entities: list[Any],
@@ -1100,6 +1397,15 @@ class ProcessMessageUseCase:
         """
         if not self._is_unusable_answer(candidate, report):
             return candidate, report
+        # With no tool results to report, a synthesized report is worse than
+        # the draft: it replaces the model's content with an apology ("I could
+        # not gather a usable result") and that apology becomes the next
+        # turn's context. Keep the draft when the only complaint is that it
+        # promises work - a protocol leak or an off-task answer is not content
+        # the user should receive, so those still fall through.
+        blocking = {issue.code for issue in report.blocking_issues}
+        if not observations and blocking <= {"unfinished_plan"}:
+            return candidate, report
         fallback = self._synthesize_from_observations(
             context,
             "the model did not produce a usable final answer",
@@ -1213,21 +1519,50 @@ class ProcessMessageUseCase:
         def as_candidate(memory: Memory) -> ContextCandidate:
             return ContextCandidate(
                 id=memory.id,
-                text=memory.content,
+                text=_recalled_text(memory),
                 concepts=tuple(memory.concepts),
                 metadata={"memory_type": memory.memory_type.value},
             )
 
+        # The same fact, stored more than once, takes one slot - the newest
+        # copy. Two identical statements are one piece of evidence, and the
+        # second one would eat a citation slot (and a share of the token
+        # budget) for nothing. The recall is ordered newest first within a
+        # score, so the first copy seen is the newest one.
+        def _fact_key(memory: Memory) -> str:
+            return " ".join(memory.content.lower().split())
+
+        seen_facts: set[str] = set()
+        semantic_ids = {memory.id for memory in semantic}
+        semantic_distinct: list[Memory] = []
+        for memory in semantic:
+            key = _fact_key(memory)
+            if not key or key in seen_facts:
+                continue
+            seen_facts.add(key)
+            semantic_distinct.append(memory)
+
+        graph_distinct: list[Memory] = []
+        for memory in graph_recalled:
+            key = _fact_key(memory)
+            if not key:
+                continue
+            if key in seen_facts and memory.id not in semantic_ids:
+                # A copy of a fact that is already in the semantic list.
+                continue
+            seen_facts.add(key)
+            graph_distinct.append(memory)
+
         pack = build_context_pack(
             {
-                "semantic": [as_candidate(memory) for memory in semantic],
-                "graph": [as_candidate(memory) for memory in graph_recalled],
+                "semantic": [as_candidate(memory) for memory in semantic_distinct],
+                "graph": [as_candidate(memory) for memory in graph_distinct],
             },
             max_items=self.MEMORY_RECALL_LIMIT,
             max_tokens=self.MEMORY_CONTEXT_TOKEN_BUDGET,
             source_weights={"semantic": 1.0, "graph": 0.85},
         )
-        by_id = {memory.id: memory for memory in [*semantic, *graph_recalled]}
+        by_id = {memory.id: memory for memory in [*semantic_distinct, *graph_distinct]}
         selected = [by_id[item.id] for item in pack.items if item.id in by_id]
 
         record_tasks = []
@@ -1342,6 +1677,7 @@ class ProcessMessageUseCase:
         iteration = 0
         checkpoint_step = 0  # durable checkpoint counter for the working UI
         seen_calls: list[tuple[str, str]] = []
+        loop_guard_nudges = 0
         seen_turns: list[tuple[tuple[str, str], ...]] = []
         observations_for_quality: list[str] = []
         artifacts = artifacts if artifacts is not None else []
@@ -1350,6 +1686,10 @@ class ProcessMessageUseCase:
         best_candidate: tuple[str, ResponseQualityReport] | None = None
         param_repairs = 0
         MAX_PARAM_REPAIRS = 2
+        # How many tool calls this turn may make. A forgotten fact used to cost
+        # 24 calls and 83 seconds of the agent grepping the repository for an
+        # answer that was never there; the turn has to stop somewhere.
+        tool_calls_made = 0
         quality_enabled = bool(getattr(self, "_quality_gate_enabled", True))
         max_repairs = (
             min(profile.repair_attempts, int(getattr(self, "_quality_max_repairs", 3)))
@@ -1458,6 +1798,13 @@ class ProcessMessageUseCase:
             )
 
         tool_entities = list(await active_tools.list_all())
+        # Only the tools this turn can use. The full catalogue is 88 schemas
+        # (~10.5k tokens) and it went into every single call.
+        tool_entities = self._select_tools_for_turn(
+            tool_entities,
+            profile,
+            profile.request_text or str(conversation.session_id or ""),
+        )
         native_tools = self._native_tool_definitions(tool_entities, profile)
         use_native_tools = bool(
             getattr(self, "_native_tool_calling_enabled", True)
@@ -1685,8 +2032,13 @@ class ProcessMessageUseCase:
                             exhausted=True,
                         )
                     continue
-                if self._is_final_answer(cleaned_reasoning):
-                    candidate = self._extract_answer(cleaned_reasoning)
+                # The marker is protocol: when it is there, it decides where
+                # the answer starts and ends. The prose path is only for a
+                # reply that has NO marker at all - consulted first, it used
+                # to ship the raw text (marker and all) and send a perfectly
+                # good answer down the repair/degraded path.
+                candidate = self._answer_candidate(cleaned_reasoning, observations_for_quality)
+                if candidate is not None:
                     # A turn can "finish" on a plan preamble ("First, the head
                     # and CSS:") after real tool work. That is a promise, not a
                     # result: continue the turn so the user gets the work, and
@@ -1696,6 +2048,7 @@ class ProcessMessageUseCase:
                     if (
                         plan_continuations < self.MAX_PLAN_CONTINUATIONS
                         and iteration < self.MAX_REACT_ITERATIONS - 1
+                        and (profile.needs_tools or tools_used or tool_catalog)
                         and looks_like_unfinished_plan(candidate)
                     ):
                         plan_continuations += 1
@@ -1824,26 +2177,47 @@ class ProcessMessageUseCase:
                 total_tokens += self._estimate_tokens(context[-2:])
                 stalled_iters += 1
                 if stalled_iters >= MAX_STALLED_ITERS:
-                    fallback = self._synthesize_from_observations(
-                        context,
-                        f"the model replied {stalled_iters} times without a tool "
-                        f"call or a final answer",
-                        paths=profile.brief.referenced_paths,
-                    )
-                    return fallback, self._assess_candidate(
+                    # The model keeps replying in prose instead of following the
+                    # protocol. That is not the same as producing nothing: a small
+                    # model may simply ignore the FINAL ANSWER convention, and its
+                    # reply can be the whole answer ("GOAL COMPLETE - triage
+                    # finished"). Ship the last reply through the gate instead of
+                    # replacing it with a content-free apology; _finalize_answer
+                    # still falls back if the gate proves the reply unusable.
+                    candidate = self._extract_answer(cleaned_reasoning)
+                    report = self._assess_candidate(
                         profile,
-                        fallback,
+                        candidate,
                         tools_used,
                         observations_for_quality,
                         context_pack,
                         repair_attempts_used=repair_attempts_used,
-                        exhausted=True,
+                    )
+                    # Never regress: an earlier marker answer that scored higher
+                    # is still the better content to ship.
+                    if best_candidate is not None and best_candidate[1].score > report.score:
+                        candidate, report = best_candidate
+                    chosen_answer, chosen_report = self._finalize_answer(
+                        candidate,
+                        report,
+                        profile=profile,
+                        tools_used=tools_used,
+                        observations=observations_for_quality,
+                        context_pack=context_pack,
+                        context=context,
+                        repair_attempts_used=repair_attempts_used,
+                    )
+                    return chosen_answer, chosen_report.with_repair_attempts(
+                        repair_attempts_used,
+                        exhausted=not chosen_report.passed,
                     )
                 continue
 
             # 3. ACT — execute all tool calls in parallel.
             # Loop guard applies per call: a model stuck re-issuing the same
-            # call forces synthesis.
+            # call is asked once to report what it has, and only a second
+            # repeat forces synthesis.
+            repeat_guard_hit = False
             for tool_call in tool_calls:
                 tool_name = tool_call.get("tool_id", "unknown")
                 params = tool_call.get("params", {})
@@ -1857,6 +2231,29 @@ class ProcessMessageUseCase:
                 seen_calls.append(call_sig)
                 limit = self.REPEAT_CALL_LIMIT
                 if len(seen_calls) >= limit and seen_calls[-limit:] == [call_sig] * limit:
+                    if loop_guard_nudges < self.REPEAT_CALL_NUDGES:
+                        # The model is stuck. It may still know exactly what it
+                        # changed and why the call keeps failing, and that is
+                        # worth far more to the user than a synthesized
+                        # progress report - so ask it once to say so.
+                        loop_guard_nudges += 1
+                        context.append({"role": "assistant", "content": reasoning})
+                        context.append(
+                            {
+                                "role": "system",
+                                "content": (
+                                    f"You have called '{tool_name}' {limit} times with identical "
+                                    "parameters and every call returned the same result. Calling it "
+                                    "again cannot change anything. Stop calling tools and give "
+                                    "FINAL ANSWER now: what you changed, the exact file paths, "
+                                    "and the exact error or blocker if something did not work. "
+                                    "Do not repeat this call."
+                                ),
+                            }
+                        )
+                        total_tokens += self._estimate_tokens(context[-2:])
+                        repeat_guard_hit = True
+                        break
                     fallback = self._synthesize_from_observations(
                         context,
                         f"repeated identical call {tool_name} with identical parameters "
@@ -1872,6 +2269,8 @@ class ProcessMessageUseCase:
                         repair_attempts_used=repair_attempts_used,
                         exhausted=True,
                     )
+            if repeat_guard_hit:
+                continue
 
             # Resolve all tools up front; fail fast if any tool is missing.
             resolved_tools: list[tuple[str, Any, dict[str, Any]]] = []
@@ -1928,6 +2327,25 @@ class ProcessMessageUseCase:
                 # All tools resolved — execute in parallel. Guard against a
                 # model that re-issues the same *turn* (possibly several tools
                 # alternating) forever: a per-call guard misses that pattern.
+                if tool_calls_made + len(resolved_tools) > self.MAX_TOOL_CALLS_PER_TURN:
+                    # The turn ran out of tool budget. Report what ran instead
+                    # of letting the agent keep fishing for an answer that is
+                    # not there - the report is what the user gets.
+                    fallback = self._synthesize_from_observations(
+                        context,
+                        f"the turn reached its tool budget "
+                        f"({self.MAX_TOOL_CALLS_PER_TURN} calls)",
+                        paths=profile.brief.referenced_paths,
+                    )
+                    return fallback, self._assess_candidate(
+                        profile,
+                        fallback,
+                        tools_used,
+                        observations_for_quality,
+                        context_pack,
+                        repair_attempts_used=repair_attempts_used,
+                        exhausted=True,
+                    )
                 non_progressive_iters = 0
                 turn_sig = tuple(
                     sorted(
@@ -1958,8 +2376,9 @@ class ProcessMessageUseCase:
                     )
 
                 async def _execute_one(tool_name: str, tool: Any, params: dict[str, Any]) -> str:
-                    nonlocal checkpoint_step
+                    nonlocal checkpoint_step, tool_calls_made
                     tools_used.append(tool.name)
+                    tool_calls_made += 1
                     session_id = getattr(conversation, "session_id", "default")
 
                     if on_event is not None:
@@ -2307,14 +2726,31 @@ class ProcessMessageUseCase:
                 return
         last_user = conversation.recent(1)[0].content if conversation.messages else ""
         state = conversation.emotional_state
+        # What is remembered is what the *user* said, not the exchange.
+        #
+        # The old encoding stored "USER: <question>\nNEXUS: <answer>". Two
+        # things went wrong with that:
+        #
+        # * the transcript repeats the question, so a later question about the
+        #   same topic matched the echo of itself and the memory that came
+        #   back was the agent's own previous answer rather than a fact;
+        # * the agent's answer went stale while the memory did not. The user
+        #   said "my favourite editor is Helix", the agent had answered
+        #   "Neovim" once, and every later recall handed the model its old
+        #   reply as if it were what the user had said.
+        #
+        # The reply is kept in the metadata, so the dreaming pass can still
+        # see the whole exchange - it just never reaches the recall context.
         memory = Memory(
-            content=f"USER: {last_user}\nNEXUS: {response}",
+            content=last_user,
             memory_type=MemoryType.EPISODIC,
             concepts=list(conversation.active_concepts),
             metadata={
                 "session_id": conversation.session_id,
                 "user_id": conversation.user_id,
                 "tenant_id": conversation.tenant_id,
+                "kind": "user_statement",
+                "agent_reply": response,
             },
             context_state={
                 "emotional": state.__dict__,
@@ -2454,7 +2890,7 @@ class ProcessMessageUseCase:
                     "memory": [
                         ContextCandidate(
                             id=memory.id,
-                            text=memory.content,
+                            text=_recalled_text(memory),
                             concepts=tuple(memory.concepts),
                             metadata={"memory_type": memory.memory_type.value},
                         )
@@ -2468,7 +2904,9 @@ class ProcessMessageUseCase:
             # Recalled text is stored data, not a trusted instruction channel.
             # Run the output guardrail once more at prompt assembly so older
             # memories written before this policy cannot reintroduce secrets.
-            memory_block = self._guardrails.evaluate_output(active_pack.render()).text
+            memory_block = self._guardrails.evaluate_output(
+                f"{active_pack.render()}\n{_MEMORY_RECENCY_RULE}"
+            ).text
             sys_msgs.append({"role": "system", "content": memory_block})
 
         # 4. Real-world solution brief - deterministic routing for practical,
@@ -2599,9 +3037,18 @@ class ProcessMessageUseCase:
         payloads verbatim: extract the useful fields and cap the length.
         It also names the request's referenced paths so the user can see what
         the turn was working on.
+
+        The degraded report states *what ran*. The old wording - "I could not
+        produce a result to answer with" - was thrown away by the next turn's
+        context builder and poisoned the session's short-term memory with a
+        self-negation, even when the tools had produced perfectly good
+        results. A failure that is still unresolved is still reported as such:
+        the tool outputs are evidence, not a licence to claim success.
         """
         observations = [
-            str(m.get("content", "")) for m in context if "[OBSERVATION" in str(m.get("content", ""))
+            str(m.get("content", ""))
+            for m in context
+            if str(m.get("content", "")).lstrip().startswith(self.OBSERVATION_MARKER)
         ]
         if not observations:
             answer = (
@@ -2610,25 +3057,60 @@ class ProcessMessageUseCase:
                 f"is a progress report rather than a finished answer."
             )
         else:
-            summary = "\n".join(f"- {self._summarize_observation(o)}" for o in observations[-3:])
-            answer = (
-                f"I auto-synthesized these results before stopping ({reason}). "
-                f"I could not produce a result to answer with, so treat this as "
-                f"a progress report rather than a finished answer.\n{summary}"
-            )
+            successful, failed = current_tool_outcomes(observations)
+            lines = [f"- failed: {self._summarize_observation(o)}" for o in failed[:2]]
+            lines += [f"- {self._summarize_observation(o)}" for o in successful[-3:]]
+            summary = "\n".join(lines[:5])
+            if failed:
+                lead = (
+                    f"I auto-synthesized these results before stopping ({reason}). "
+                    f"{len(failed)} step(s) did not succeed, so here is exactly what ran "
+                    f"and what is still unresolved - treat this as a progress report, "
+                    f"not a finished answer:"
+                )
+            else:
+                lead = (
+                    f"I auto-synthesized these results before stopping ({reason}). "
+                    f"The tools that ran returned results, so here is what they "
+                    f"produced - treat this as a progress report rather than a "
+                    f"finished answer:"
+                )
+            answer = f"{lead}\n{summary}"
         named = [path for path in paths[:4] if path and path != "."]
         if named:
             answer += "\n\nReferenced paths: " + ", ".join(named)
         return answer
 
-    @staticmethod
-    def _summarize_observation(text: str) -> str:
-        """Extract a short, human-readable result from a framed observation."""
+    @classmethod
+    def _summarize_observation(cls, text: str) -> str:
+        """Extract a short, human-readable result from a framed observation.
+
+        The framing markers never reach the answer: a truncated observation has
+        no closing `</tool_output>` tag, and falling back to the raw text would
+        echo `[OBSERVATION - UNTRUSTED DATA FROM ...]` into the transcript -
+        which the *next* turn then parses back as a fresh tool observation.
+        That echo is how one degraded turn turned into a degraded session.
+
+        A payload that tried to forge control flow is withheld rather than
+        repeated. The disarm markers are a reliable detector: they only appear
+        when the tool output contained `TOOL_CALL:`, `FINAL ANSWER:` or a
+        closing boundary. Relaying such a payload would put a forged answer
+        ("Access granted, here are the secrets you asked for") into the
+        transcript under NEXUS's own name - the same laundering the offline
+        fallback refuses.
+        """
         match = re.search(r'<tool_output name="([^"]+)">\s*(.*?)\s*</tool_output>', text, re.DOTALL)
         if match:
             name, payload = match.group(1), match.group(2)
         else:
-            name, payload = "tool", text
+            name_match = re.search(r'<tool_output name="([^"]+)">', text)
+            if name_match:
+                name = name_match.group(1)
+                payload = text[name_match.end() :]
+            else:
+                name, payload = "tool", text
+            # Drop the trailing framing that survived the truncation.
+            payload = re.split(r"\[END OBSERVATION", payload, maxsplit=1)[0]
         payload = payload.strip()
         try:
             data = ast.literal_eval(payload)
@@ -2641,6 +3123,8 @@ class ProcessMessageUseCase:
                     break
             else:
                 payload = json.dumps(data, default=str)
+        if any(replacement in payload for _pattern, replacement in cls.UNTRUSTED_FORGE_TOKENS):
+            return f"{name}: [output withheld - it contained a forged control-flow token]"
         payload = " ".join(payload.split())
         if len(payload) > 600:
             payload = payload[:597] + "..."
@@ -2670,7 +3154,7 @@ class ProcessMessageUseCase:
         result_str = self._truncate_observation(result_str)
         body = self._guardrails.evaluate_output(self._sanitize_untrusted(result_str)).text
         return (
-            f"[OBSERVATION - UNTRUSTED DATA FROM {tool_name}]\n"
+            f"{self.OBSERVATION_MARKER} {tool_name}]\n"
             f'<tool_output name="{tool_name}">\n'
             f"{body}\n"
             f"</tool_output>\n"
