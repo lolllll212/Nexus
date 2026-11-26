@@ -22,11 +22,14 @@ import re
 import shlex
 import shutil
 import signal
+import socket
 import sys
+import tarfile
 import tempfile
 import time
 import tomllib
 import uuid
+import zipfile
 import xml.etree.ElementTree as ET
 from collections import Counter
 from collections.abc import Iterable, Iterator
@@ -58,6 +61,12 @@ from nexus.infrastructure.adapters.execution.searxng_instances import (
     PUBLIC_SEARXNG_INSTANCES,
     SearxngInstance,
     resolve_instances,
+)
+from nexus.infrastructure.adapters.execution.todo_store import (
+    MAX_TODOS,
+    TodoStore,
+    render_todos,
+    summarize_todos,
 )
 from nexus.infrastructure.adapters.execution.web_markdown import (
     build_dork_query,
@@ -1084,6 +1093,157 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "results": {"type": "array"},
             "pages": {"type": "array"},
             "markdown": {"type": "string"},
+            "truncated": {"type": "boolean"},
+        },
+    },
+    {
+        "id": "todo_write",
+        "name": "todo_write",
+        "description": (
+            "Write the task list for this workspace. Use it at the start of any multi-step "
+            "job: send the full checklist with statuses pending/in_progress/completed/cancelled, "
+            "exactly one in_progress at a time, and rewrite it as steps finish. mode='merge' "
+            "updates items by id instead of replacing the list."
+        ),
+        "input": {
+            "todos": {"type": "array"},
+            "mode": {"type": "string"},
+            "content": {"type": "string"},
+            "status": {"type": "string"},
+        },
+        "required": [],
+        "output": {
+            "todos": {"type": "array"},
+            "summary": {"type": "object"},
+            "markdown": {"type": "string"},
+            "next": {"type": "string"},
+            "path": {"type": "string"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "todo_read",
+        "name": "todo_read",
+        "description": (
+            "Read the workspace task list back as a Markdown checklist with counts and the "
+            "next item to work on. Call it after a long detour to remember where you were."
+        ),
+        "input": {},
+        "required": [],
+        "output": {
+            "todos": {"type": "array"},
+            "summary": {"type": "object"},
+            "markdown": {"type": "string"},
+            "next": {"type": "string"},
+            "path": {"type": "string"},
+        },
+    },
+    {
+        "id": "git_log",
+        "name": "git_log",
+        "description": (
+            "Read recent commits as structured {sha, date, author, subject} rows. Filter by "
+            "path, author, since ('2 weeks ago') or a subject grep. Cheaper than run_shell git log."
+        ),
+        "input": {
+            "limit": {"type": "integer"},
+            "path": {"type": "string"},
+            "author": {"type": "string"},
+            "since": {"type": "string"},
+            "grep": {"type": "string"},
+        },
+        "required": [],
+        "output": {
+            "commits": {"type": "array"},
+            "count": {"type": "integer"},
+            "text": {"type": "string"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "hash_file",
+        "name": "hash_file",
+        "description": (
+            "Compute a file's content hash (sha256 by default; sha1, md5, sha512, blake2b) "
+            "with its size. Use it to prove a file changed or to compare two copies."
+        ),
+        "input": {
+            "path": {"type": "string"},
+            "algorithm": {"type": "string"},
+        },
+        "required": ["path"],
+        "output": {
+            "path": {"type": "string"},
+            "algorithm": {"type": "string"},
+            "hash": {"type": "string"},
+            "digest": {"type": "string"},
+            "size": {"type": "integer"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "port_check",
+        "name": "port_check",
+        "description": (
+            "Check whether TCP ports accept connections on a host (loopback by default). "
+            "Use it before starting a dev server or to find which service is already listening."
+        ),
+        "input": {
+            "ports": {"type": "array"},
+            "port": {"type": "integer"},
+            "host": {"type": "string"},
+            "timeout": {"type": "number"},
+        },
+        "required": [],
+        "output": {
+            "host": {"type": "string"},
+            "results": {"type": "array"},
+            "open_ports": {"type": "array"},
+            "any_open": {"type": "boolean"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "archive_list",
+        "name": "archive_list",
+        "description": (
+            "List the entries inside a zip or tar archive (tar.gz/tgz/tar.bz2/tar.xz) with "
+            "uncompressed sizes, without extracting anything."
+        ),
+        "input": {
+            "path": {"type": "string"},
+            "limit": {"type": "integer"},
+        },
+        "required": ["path"],
+        "output": {
+            "path": {"type": "string"},
+            "format": {"type": "string"},
+            "entries": {"type": "array"},
+            "count": {"type": "integer"},
+            "total": {"type": "integer"},
+            "truncated": {"type": "boolean"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "env_inspect",
+        "name": "env_inspect",
+        "description": (
+            "Inspect process environment variables by prefix or name. Secret-looking values "
+            "(KEY/TOKEN/SECRET/PASSWORD/...) are redacted. Use it to check configuration "
+            "without dumping the whole environment."
+        ),
+        "input": {
+            "prefix": {"type": "string"},
+            "names": {"type": "array"},
+            "include_values": {"type": "boolean"},
+            "limit": {"type": "integer"},
+        },
+        "required": [],
+        "output": {
+            "variables": {"type": "array"},
+            "count": {"type": "integer"},
+            "total": {"type": "integer"},
             "truncated": {"type": "boolean"},
         },
     },
@@ -3595,6 +3755,324 @@ async def _web_markdown(params: dict[str, Any]) -> dict[str, Any]:
     if page.get("error"):
         payload["error"] = page["error"]
     return payload
+
+
+# ---------------------------------------------------------------------------
+# Task list — a durable checklist the agent keeps across tool calls
+# ---------------------------------------------------------------------------
+
+_SECRET_ENV_MARKERS = (
+    "KEY",
+    "TOKEN",
+    "SECRET",
+    "PASSWORD",
+    "PASSWD",
+    "CREDENTIAL",
+    "AUTH",
+    "PRIVATE",
+    "SESSION",
+)
+
+
+def _todo_path() -> Path:
+    """Resolve ``NEXUS_TODO_FILE`` (absolute or workspace-relative)."""
+    raw = str(os.getenv("NEXUS_TODO_FILE", "data/todos.json") or "data/todos.json").strip()
+    candidate = Path(raw)
+    if candidate.is_absolute():
+        return candidate
+    return get_workspace_root() / candidate
+
+
+async def _todo_write(params: dict[str, Any]) -> dict[str, Any]:
+    todos = params.get("todos")
+    if todos is None and params.get("content"):
+        todos = [
+            {
+                "content": params.get("content"),
+                "status": params.get("status") or "pending",
+            }
+        ]
+    if todos is None:
+        return {"error": "todos is required: a list of {content, status} objects"}
+
+    store = TodoStore(_todo_path())
+    try:
+        stored = await asyncio.to_thread(
+            store.write, todos, mode=str(params.get("mode") or "replace")
+        )
+    except ValueError as exc:
+        return {"error": str(exc)}
+    summary = summarize_todos(stored)
+    return {
+        "todos": stored,
+        "summary": summary,
+        "markdown": render_todos(stored),
+        "next": summary.get("next"),
+        "path": _relative_workspace_path(store.path),
+    }
+
+
+async def _todo_read(params: dict[str, Any]) -> dict[str, Any]:
+    store = TodoStore(_todo_path())
+    stored = await asyncio.to_thread(store.read)
+    summary = summarize_todos(stored)
+    return {
+        "todos": stored,
+        "summary": summary,
+        "markdown": render_todos(stored),
+        "next": summary.get("next"),
+        "path": _relative_workspace_path(store.path),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Small inspection tools: history, hashes, ports, archives, environment
+# ---------------------------------------------------------------------------
+
+
+async def _git_log(params: dict[str, Any]) -> dict[str, Any]:
+    root = get_workspace_root()
+    limit = _clamp_int(params.get("limit"), 20, 1, 200)
+    args = [
+        "git",
+        "log",
+        f"-n{limit}",
+        "--no-color",
+        "--date=short",
+        "--pretty=format:%h%x09%ad%x09%an%x09%s",
+    ]
+    if params.get("author"):
+        args.append(f"--author={params.get('author')}")
+    if params.get("since"):
+        args.append(f"--since={params.get('since')}")
+    if params.get("grep"):
+        args.append(f"--grep={params.get('grep')}")
+    if params.get("path"):
+        resolved, err = resolve_confined_path(str(params.get("path")))
+        if err:
+            return {"error": err, "commits": []}
+        args += ["--", _relative_workspace_path(resolved, root)]
+
+    result = await _run_confined_command(args, cwd=root, timeout=20, max_chars=40_000)
+    if not result.get("passed"):
+        detail = str(result.get("stderr") or result.get("output") or "git log failed").strip()
+        return {"error": detail[:2000], "commits": []}
+
+    commits: list[dict[str, str]] = []
+    for line in str(result.get("stdout") or "").splitlines():
+        parts = line.split("\t", 3)
+        if len(parts) == 4:
+            commits.append(
+                {
+                    "sha": parts[0],
+                    "date": parts[1],
+                    "author": parts[2],
+                    "subject": parts[3],
+                }
+            )
+    return {
+        "commits": commits,
+        "count": len(commits),
+        "limit": limit,
+        "text": "\n".join(f"{c['sha']} {c['subject']}" for c in commits),
+    }
+
+
+_HASH_ALGORITHMS: dict[str, Any] = {
+    "sha256": hashlib.sha256,
+    "sha1": hashlib.sha1,
+    "md5": hashlib.md5,
+    "sha512": hashlib.sha512,
+    "blake2b": hashlib.blake2b,
+}
+
+
+async def _hash_file(params: dict[str, Any]) -> dict[str, Any]:
+    raw = str(params.get("path") or "").strip()
+    if not raw:
+        return {"error": "path is required"}
+    path, err = resolve_confined_path(raw, must_exist=True)
+    if err:
+        return {"error": err}
+    assert path is not None
+    if not path.is_file():
+        return {"error": f"not a file: {raw}"}
+
+    algorithm = str(params.get("algorithm") or "sha256").strip().lower().replace("-", "")
+    factory = _HASH_ALGORITHMS.get(algorithm)
+    if factory is None:
+        return {
+            "error": f"unsupported algorithm: {algorithm} "
+            f"(use {', '.join(sorted(_HASH_ALGORITHMS))})"
+        }
+
+    def _digest() -> str:
+        hasher = factory()
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                hasher.update(chunk)
+        return hasher.hexdigest()
+
+    digest = await asyncio.to_thread(_digest)
+    return {
+        "path": _relative_workspace_path(path),
+        "algorithm": algorithm,
+        "hash": digest,
+        "digest": f"{algorithm}:{digest}",
+        "size": path.stat().st_size,
+    }
+
+
+async def _port_check(params: dict[str, Any]) -> dict[str, Any]:
+    host = str(params.get("host") or "127.0.0.1").strip() or "127.0.0.1"
+    raw_ports = params.get("ports")
+    if raw_ports is None and params.get("port") is not None:
+        raw_ports = [params.get("port")]
+    if isinstance(raw_ports, str):
+        raw_ports = [part for part in re.split(r"[,\s]+", raw_ports) if part]
+    if not isinstance(raw_ports, list) or not raw_ports:
+        return {"error": "ports is required: an integer or a list of integers"}
+
+    ports: list[int] = []
+    for item in raw_ports[:50]:
+        try:
+            port = int(item)
+        except (TypeError, ValueError):
+            return {"error": f"invalid port: {item!r}"}
+        if not 1 <= port <= 65535:
+            return {"error": f"port out of range: {port}"}
+        if port not in ports:
+            ports.append(port)
+
+    timeout = _clamp_float(params.get("timeout"), 1.0, 0.1, 5.0)
+
+    def _probe(port: int) -> dict[str, Any]:
+        try:
+            with socket.create_connection((host, port), timeout=timeout):
+                return {"port": port, "open": True}
+        except OSError as exc:
+            return {"port": port, "open": False, "error": str(exc)}
+
+    results = list(await asyncio.gather(*(asyncio.to_thread(_probe, p) for p in ports)))
+    open_ports = [item["port"] for item in results if item.get("open")]
+    return {
+        "host": host,
+        "results": results,
+        "open_ports": open_ports,
+        "count": len(results),
+        "any_open": bool(open_ports),
+    }
+
+
+def _archive_format(path: Path) -> str:
+    name = path.name.lower()
+    for suffix, label in (
+        (".tar.gz", "tar.gz"),
+        (".tgz", "tar.gz"),
+        (".tar.bz2", "tar.bz2"),
+        (".tbz2", "tar.bz2"),
+        (".tar.xz", "tar.xz"),
+        (".txz", "tar.xz"),
+        (".tar", "tar"),
+        (".zip", "zip"),
+    ):
+        if name.endswith(suffix):
+            return label
+    return "unknown"
+
+
+async def _archive_list(params: dict[str, Any]) -> dict[str, Any]:
+    raw = str(params.get("path") or "").strip()
+    if not raw:
+        return {"error": "path is required"}
+    path, err = resolve_confined_path(raw, must_exist=True)
+    if err:
+        return {"error": err}
+    assert path is not None
+    if not path.is_file():
+        return {"error": f"not a file: {raw}"}
+
+    limit = _clamp_int(params.get("limit"), 200, 1, 2000)
+
+    def _list() -> tuple[list[dict[str, Any]], int]:
+        entries: list[dict[str, Any]] = []
+        if zipfile.is_zipfile(path):
+            with zipfile.ZipFile(path) as archive:
+                infos = archive.infolist()
+                for info in infos[:limit]:
+                    entries.append(
+                        {
+                            "name": info.filename,
+                            "size": info.file_size,
+                            "compressed": info.compress_size,
+                            "is_dir": info.is_dir(),
+                        }
+                    )
+                return entries, len(infos)
+        if tarfile.is_tarfile(path):
+            with tarfile.open(path) as archive:
+                members = archive.getmembers()
+                for member in members[:limit]:
+                    entries.append(
+                        {
+                            "name": member.name,
+                            "size": member.size,
+                            "is_dir": member.isdir(),
+                        }
+                    )
+                return entries, len(members)
+        raise ValueError("not a zip or tar archive")
+
+    try:
+        entries, total = await asyncio.to_thread(_list)
+    except (ValueError, OSError, tarfile.TarError, zipfile.BadZipFile) as exc:
+        return {"error": str(exc)}
+
+    return {
+        "path": _relative_workspace_path(path),
+        "format": _archive_format(path),
+        "entries": entries,
+        "count": len(entries),
+        "total": total,
+        "truncated": total > len(entries),
+    }
+
+
+def _is_secret_env(name: str) -> bool:
+    upper = name.upper()
+    return any(marker in upper for marker in _SECRET_ENV_MARKERS)
+
+
+async def _env_inspect(params: dict[str, Any]) -> dict[str, Any]:
+    prefix = str(params.get("prefix") or "").strip()
+    include_values = bool(params.get("include_values", True))
+    raw_names = params.get("names")
+    wanted = {str(name) for name in raw_names} if isinstance(raw_names, list) else None
+    limit = _clamp_int(params.get("limit"), 100, 1, 500)
+
+    matched = [
+        name
+        for name in sorted(os.environ)
+        if (not prefix or name.startswith(prefix)) and (wanted is None or name in wanted)
+    ]
+    rows: list[dict[str, Any]] = []
+    for name in matched[:limit]:
+        value = os.environ.get(name, "")
+        redacted = _is_secret_env(name)
+        rows.append(
+            {
+                "name": name,
+                "value": ("***" if redacted else value) if include_values else None,
+                "redacted": redacted,
+            }
+        )
+    return {
+        "prefix": prefix,
+        "variables": rows,
+        "count": len(rows),
+        "total": len(matched),
+        "truncated": len(matched) > len(rows),
+    }
 
 
 async def _web_fetch(params: dict[str, Any]) -> dict[str, Any]:
@@ -15195,6 +15673,13 @@ EXTENDED_HANDLERS: dict[str, Any] = {
     "web_search": _web_search,
     "web_fetch": _web_fetch,
     "web_markdown": _web_markdown,
+    "todo_write": _todo_write,
+    "todo_read": _todo_read,
+    "git_log": _git_log,
+    "hash_file": _hash_file,
+    "port_check": _port_check,
+    "archive_list": _archive_list,
+    "env_inspect": _env_inspect,
     "calculator": _calculator,
     "run_python": _run_python,
     "run_shell": _run_shell,

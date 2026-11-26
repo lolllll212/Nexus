@@ -182,20 +182,21 @@ through the output guardrail, and computes personal/admin-tenant quality
 summaries from `domain/value_objects/ai_feedback.py`. See
 [Modern AI Platform](ai-platform.md) for the API and operator contract.
 
-## Built-in tools (84)
+## Built-in tools (91)
 
 Registered by `BuiltinToolRegistry(default_builtin_tools())`; handlers live in
 `infrastructure/adapters/execution/extended_tools.py`.
 
-`web_search`, `web_fetch`, `web_markdown`, `calculator`, `run_python`, `run_shell`, `read_file`,
+`todo_write`, `todo_read`, `web_search`, `web_fetch`, `web_markdown`, `calculator`, `run_python`, `run_shell`, `read_file`,
 `write_file`, `list_directory`, `edit_file`, `delete_file`, `create_directory`,
 `create_repository`, `project_scan`, `find_files`, `directory_tree`,
 `read_files`, `file_outline`, `find_symbol`, `code_diagnostics`, `git_diff`,
 `project_checks`, `secret_scan`, `release_readiness`, `changelog_draft`,
 `write_files`, `batch_edit_files`, `move_path`, `copy_path`,
 `delete_directory`, `json_query`, `json_transform`,
-`current_datetime`, `diff_text`, `hash_text`, `base64_encode`, `git_info`,
-`git_commit`, `git_push`, `git_pull`, `http_request`, `grep`, `system_info`,
+`current_datetime`, `diff_text`, `hash_text`, `hash_file`, `base64_encode`, `git_info`,
+`git_log`, `git_commit`, `git_push`, `git_pull`, `http_request`, `grep`, `system_info`,
+`port_check`, `archive_list`, `env_inspect`,
 `find_databases`, `query_database`, `process_multimodal_media`, `pytest_runner`,
 `csv_query`, `memory_graph_query`, `code_search_semantic`, `dependency_audit`,
 `regex_extract`, `screenshot`, `mouse_click`, `keyboard_type`,
@@ -415,6 +416,7 @@ mentions a variable the code never reads.
 | `NEXUS_MAX_TOOLS_PER_TURN` | How many tool schemas the model sees in one turn (`48`). The ceiling, not a quota - a conversation still gets the four tools it needs, a work turn gets the core set plus the tools the request named. |
 | `NEXUS_MAX_MATCHED_TOOLS` | How many tools may be added because the request named their capability (`16`), on top of the core set. |
 | `NEXUS_MAX_TOOL_CALLS_PER_TURN` | How many tool calls one turn may make before it has to report what ran (`32`). A non-numeric or empty value falls back to the default; the effective values are published in `GET /v1/models`. |
+| `NEXUS_TODO_FILE` | Durable todo list for multi-step turns (`data/todos.json`, relative to `NEXUS_WORKSPACE_ROOT`). One file per workspace; written atomically. |
 
 ### Durable knowledge seed
 
