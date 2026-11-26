@@ -127,6 +127,11 @@ class AIExecutionConfig(TypedDict):
     native_tool_calling_enabled: bool
     quality_max_repairs: int
     default_effort: str
+    # Tool budget for one turn
+    max_tools_per_turn: int
+    max_matched_tools: int
+    max_tool_calls_per_turn: int
+    max_react_iterations: int
     # Extended Thinking
     thinking_enabled: bool
     thinking_effort_levels: list[str]
