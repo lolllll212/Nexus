@@ -121,9 +121,5 @@ async def test_env_inspect_redacts_secrets(monkeypatch):
 
 async def test_env_inspect_can_hide_values(monkeypatch):
     monkeypatch.setenv("NEXUS_DOCTOR_VISIBLE", "yes")
-    result = await et._env_inspect(
-        {"names": ["NEXUS_DOCTOR_VISIBLE"], "include_values": False}
-    )
-    assert result["variables"] == [
-        {"name": "NEXUS_DOCTOR_VISIBLE", "value": None, "redacted": False}
-    ]
+    result = await et._env_inspect({"names": ["NEXUS_DOCTOR_VISIBLE"], "include_values": False})
+    assert result["variables"] == [{"name": "NEXUS_DOCTOR_VISIBLE", "value": None, "redacted": False}]

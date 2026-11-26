@@ -205,9 +205,8 @@ def test_tool_count_matches_the_handler_registry():
     missing = set(EXTENDED_HANDLERS) - documented
     assert not missing, f"handlers missing from docs/architecture-map.md: {sorted(missing)}"
     assert heading is not None, "the built-in tools heading lost its count"
-    assert int(heading.group(1)) == len(documented), (
-        f"heading says {heading.group(1)} tools but the list names {len(documented)}"
-    )
+    heading_count = int(heading.group(1))
+    assert heading_count == len(documented), f"map says {heading_count}, list names {len(documented)}"
     assert len(EXTENDED_HANDLERS) >= 91
 
 

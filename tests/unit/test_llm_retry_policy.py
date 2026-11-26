@@ -24,9 +24,7 @@ class _RateLimited(Exception):
 
 def _provider_with(completions) -> nim.NvidiaNimProvider:
     provider = nim.NvidiaNimProvider(api_key="test-key")
-    provider._client_instance = SimpleNamespace(
-        chat=SimpleNamespace(completions=completions)
-    )
+    provider._client_instance = SimpleNamespace(chat=SimpleNamespace(completions=completions))
     return provider
 
 

@@ -30,9 +30,7 @@ def test_normalize_keeps_order_and_allows_one_in_progress():
 
 
 def test_normalize_maps_sloppy_statuses():
-    todos = normalize_todos(
-        [{"content": "a", "status": "doing"}, {"content": "b", "status": "DONE"}]
-    )
+    todos = normalize_todos([{"content": "a", "status": "doing"}, {"content": "b", "status": "DONE"}])
     assert [todo["status"] for todo in todos] == ["in_progress", "completed"]
 
 

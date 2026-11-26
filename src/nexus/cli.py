@@ -301,11 +301,7 @@ def _cmd_doctor(args: argparse.Namespace) -> None:
     base_url = os.getenv("NEXUS_LLM_BASE_URL", "")
     is_local = any(host in base_url for host in ("localhost", "127.0.0.1"))
     if provider in ("nvidia", "nim"):
-        key = (
-            os.getenv("NVIDIA_API_KEY")
-            or os.getenv("NIM_API_KEY")
-            or os.getenv("NEXUS_NVIDIA_API_KEY")
-        )
+        key = os.getenv("NVIDIA_API_KEY") or os.getenv("NIM_API_KEY") or os.getenv("NEXUS_NVIDIA_API_KEY")
         model = os.getenv("NEXUS_NIM_MODEL") or os.getenv("NEXUS_LLM_MODEL") or "meta/llama-3.3-70b-instruct"
         add(
             "llm",
@@ -372,7 +368,9 @@ def _cmd_doctor(args: argparse.Namespace) -> None:
 
     # ---- Content and tools ----
     seed_dir = Path(
-        os.getenv("NEXUS_KNOWLEDGE_SEED_DIR", str(Path(__file__).resolve().parents[2] / "config" / "knowledge"))
+        os.getenv(
+            "NEXUS_KNOWLEDGE_SEED_DIR", str(Path(__file__).resolve().parents[2] / "config" / "knowledge")
+        )
     )
     if seed_dir.is_dir():
         add("knowledge", "ok", f"{seed_dir} ({len(list(seed_dir.glob('*.json')))} file(s))")

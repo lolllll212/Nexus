@@ -48,9 +48,7 @@ class OpenAIEmbedder(EmbeddingProvider):
                     max_retries=0,
                 )
             else:
-                self._client_instance = AsyncOpenAI(
-                    api_key=self._api_key, timeout=10.0, max_retries=0
-                )
+                self._client_instance = AsyncOpenAI(api_key=self._api_key, timeout=10.0, max_retries=0)
         return self._client_instance
 
     async def embed(self, text: str) -> list[float]:

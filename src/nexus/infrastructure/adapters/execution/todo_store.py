@@ -154,10 +154,7 @@ def render_todos(todos: list[dict[str, Any]]) -> str:
             lines.append(f"- [ ] {content}")
     summary = summarize_todos(todos)
     lines.append("")
-    lines.append(
-        f"_{summary['completed']}/{summary['total']} done, "
-        f"{summary['remaining']} remaining._"
-    )
+    lines.append(f"_{summary['completed']}/{summary['total']} done, " f"{summary['remaining']} remaining._")
     return "\n".join(lines)
 
 
@@ -194,7 +191,13 @@ class TodoStore:
             for todo in todos:
                 key = str(todo["id"])
                 if key in merged:
-                    merged[key].update({"content": todo["content"], "status": todo["status"], "updated_at": todo["updated_at"]})
+                    merged[key].update(
+                        {
+                            "content": todo["content"],
+                            "status": todo["status"],
+                            "updated_at": todo["updated_at"],
+                        }
+                    )
                 else:
                     merged[key] = todo
             todos = list(merged.values())

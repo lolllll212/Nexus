@@ -548,9 +548,7 @@ class ProcessMessageUseCase:
         self._max_tool_calls_per_turn = self._tool_limit(
             max_tool_calls_per_turn, self.MAX_TOOL_CALLS_PER_TURN
         )
-        self._max_react_iterations = self._tool_limit(
-            max_react_iterations, self._max_react_iterations
-        )
+        self._max_react_iterations = self._tool_limit(max_react_iterations, self._max_react_iterations)
         self._workspace_repo = workspace_repo
         self._project_repository = project_repository
         self._cost_tracker = cost_tracker
