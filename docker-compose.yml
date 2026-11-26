@@ -37,6 +37,10 @@ services:
       context: .
       dockerfile: Dockerfile
     stop_grace_period: 30s
+    # The docker-sandbox profile talks to the host daemon through the mounted
+    # socket; the unprivileged image user cannot open it, so this dev profile
+    # opts back into root. The single-container profile below stays non-root.
+    user: root
     command: uvicorn nexus.infrastructure.api.main:app --host 0.0.0.0 --port 8000
     ports: ["8000:8000"]
     volumes:
@@ -92,6 +96,26 @@ services:
       neo4j: { condition: service_healthy }
       qdrant: { condition: service_started }
 
+  # ---------- NEXUS - single container (deployment / Render) ----------
+  # No Redis, Qdrant, Neo4j or Docker socket: the in-process adapters hold
+  # state and the named volume keeps it across restarts. Start just this one:
+  #   docker compose --profile single up --build nexus-single
+  nexus-single:
+    profiles: ["single"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    stop_grace_period: 30s
+    ports: ["8000:8000"]
+    environment:
+      <<: *nexus_env
+      NEXUS_INFRA_BACKEND: memory
+      NEXUS_SANDBOX_BACKEND: subprocess
+      NEXUS_DEPLOY_PLATFORM: ${NEXUS_DEPLOY_PLATFORM:-render}
+      NEXUS_TODO_FILE: /app/data/todos.json
+    volumes:
+      - nexus_data:/app/data
+
   # ---------- NEXUS - Subconscious Engine (Subcortex workers) ----------
   nexus-worker:
     profiles: ["docker-sandbox"]
@@ -122,3 +146,4 @@ volumes:
   redis_data:
   neo4j_data:
   qdrant_data:
+  nexus_data:

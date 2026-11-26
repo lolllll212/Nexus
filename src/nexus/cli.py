@@ -7,6 +7,7 @@ Entry points:
     nexus eval                      Run the golden-set eval against the live LLM
     nexus chat                      Chat with NEXUS in the terminal
     nexus backup                    Snapshot Qdrant + dump Neo4j (DR)
+    nexus doctor                    Preflight config, state and infrastructure
     nexus version                   Show version info
 
 Installed as the `nexus` console script (see pyproject.toml [project.scripts])
@@ -232,6 +233,177 @@ def _cmd_backup(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
+def _cmd_doctor(args: argparse.Namespace) -> None:
+    """Preflight configuration, state and infrastructure before `nexus serve`."""
+    import os
+    import shutil
+    import socket
+    from pathlib import Path
+    from urllib.parse import urlparse
+
+    checks: list[dict[str, str]] = []
+
+    def add(name: str, status: str, detail: str) -> None:
+        checks.append({"check": name, "status": status, "detail": detail})
+
+    # The server loads the checkout's .env at import time; doctor must see the
+    # same configuration or it reports failures the running service does not have.
+    env_file = Path(__file__).resolve().parents[2] / ".env"
+    if env_file.exists():
+        try:
+            from dotenv import load_dotenv
+
+            load_dotenv(env_file, override=False)
+            add("dotenv", "ok", str(env_file))
+        except Exception as exc:  # pragma: no cover - broken dotenv install
+            add("dotenv", "warn", f"{env_file}: {exc}")
+    else:
+        add("dotenv", "warn", f"{env_file} is missing - relying on the process environment")
+
+    # ---- Runtime ----
+    if sys.version_info >= (3, 11):
+        add("python", "ok", sys.version.split()[0])
+    else:
+        add("python", "fail", f"{sys.version.split()[0]} (need >= 3.11)")
+
+    root = Path(os.getenv("NEXUS_WORKSPACE_ROOT", ".")).resolve()
+    add("workspace", "ok" if root.is_dir() else "fail", str(root))
+
+    todo_path = Path(os.getenv("NEXUS_TODO_FILE", "data/todos.json"))
+    if not todo_path.is_absolute():
+        todo_path = root / todo_path
+    try:
+        todo_path.parent.mkdir(parents=True, exist_ok=True)
+        probe = todo_path.parent / f".doctor-{os.getpid()}.tmp"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        add("state_dir", "ok", f"{todo_path.parent} (todos: {todo_path.name})")
+    except OSError as exc:
+        add("state_dir", "fail", f"{todo_path.parent}: {exc}")
+
+    # ---- Auth (fail-closed by design) ----
+    raw_keys = os.getenv("NEXUS_API_KEYS", "").strip()
+    if not raw_keys:
+        add("auth", "warn", "NEXUS_API_KEYS is unset - auth is fail-closed (every request gets 401)")
+    else:
+        try:
+            keys = json.loads(raw_keys.strip("'\""))
+        except json.JSONDecodeError:
+            add("auth", "fail", "NEXUS_API_KEYS is not valid JSON")
+        else:
+            if isinstance(keys, dict) and keys:
+                add("auth", "ok", f"{len(keys)} API key(s) configured")
+            else:
+                add("auth", "warn", "NEXUS_API_KEYS is empty - every request gets 401")
+
+    # ---- LLM ----
+    provider = os.getenv("NEXUS_LLM_PROVIDER", "openai").lower()
+    base_url = os.getenv("NEXUS_LLM_BASE_URL", "")
+    is_local = any(host in base_url for host in ("localhost", "127.0.0.1"))
+    if provider in ("nvidia", "nim"):
+        key = (
+            os.getenv("NVIDIA_API_KEY")
+            or os.getenv("NIM_API_KEY")
+            or os.getenv("NEXUS_NVIDIA_API_KEY")
+        )
+        model = os.getenv("NEXUS_NIM_MODEL") or os.getenv("NEXUS_LLM_MODEL") or "meta/llama-3.3-70b-instruct"
+        add(
+            "llm",
+            "ok" if key else "fail",
+            f"{provider} / {model}" + ("" if key else " - NVIDIA_API_KEY is missing"),
+        )
+    elif provider == "openai":
+        key = os.getenv("OPENAI_API_KEY")
+        model = os.getenv("NEXUS_LLM_MODEL", "gpt-4o")
+        status = "ok" if key or is_local else "fail"
+        detail = f"{provider} / {model}"
+        if not key:
+            detail += " - OPENAI_API_KEY is missing" + (" (local base URL, key optional)" if is_local else "")
+        add("llm", status, detail)
+    else:
+        add(
+            "llm",
+            "ok" if base_url else "warn",
+            f"{provider} / {os.getenv('NEXUS_LLM_MODEL', 'default')}"
+            + ("" if base_url else " - NEXUS_LLM_BASE_URL is unset"),
+        )
+
+    # ---- Embeddings ----
+    embed_model = os.getenv("NEXUS_EMBEDDING_MODEL", "text-embedding-3-large")
+    embed_url = os.getenv("NEXUS_EMBEDDING_BASE_URL", "")
+    embed_local = any(host in embed_url for host in ("localhost", "127.0.0.1"))
+    if embed_local or os.getenv("OPENAI_API_KEY") or provider in ("nvidia", "nim"):
+        add("embeddings", "ok", f"{embed_model} @ {embed_url or 'OpenAI'}")
+    else:
+        add("embeddings", "warn", f"{embed_model} - no embedding base URL or OpenAI key")
+
+    # ---- Infrastructure ----
+    backend = os.getenv("NEXUS_INFRA_BACKEND", "external").lower()
+    if backend == "memory":
+        add("infra", "ok", "in-memory adapters (single container)")
+    else:
+        neo4j = urlparse(os.getenv("NEO4J_URI", "bolt://localhost:7687"))
+        try:
+            neo4j_port = neo4j.port
+        except ValueError:
+            neo4j_port = None
+
+        def port_of(name: str, default: int) -> int:
+            try:
+                return int(os.getenv(name, str(default)))
+            except ValueError:
+                return default
+
+        targets = [
+            ("redis", os.getenv("REDIS_HOST", "localhost"), port_of("REDIS_PORT", 6379)),
+            ("qdrant", os.getenv("QDRANT_HOST", "localhost"), port_of("QDRANT_PORT", 6333)),
+            ("neo4j", neo4j.hostname or "localhost", neo4j_port or 7687),
+        ]
+        for name, host, port in targets:
+            try:
+                with socket.create_connection((host, port), timeout=0.4):
+                    add(f"infra:{name}", "ok", f"{host}:{port}")
+            except OSError:
+                add(
+                    f"infra:{name}",
+                    "warn",
+                    f"{host}:{port} unreachable - start it or set NEXUS_INFRA_BACKEND=memory",
+                )
+
+    # ---- Content and tools ----
+    seed_dir = Path(
+        os.getenv("NEXUS_KNOWLEDGE_SEED_DIR", str(Path(__file__).resolve().parents[2] / "config" / "knowledge"))
+    )
+    if seed_dir.is_dir():
+        add("knowledge", "ok", f"{seed_dir} ({len(list(seed_dir.glob('*.json')))} file(s))")
+    else:
+        add("knowledge", "warn", f"{seed_dir} is missing - seeded facts will not load")
+
+    git = shutil.which("git")
+    add("git", "ok" if git else "warn", git or "git not on PATH - git tools will fail")
+
+    try:
+        from nexus.infrastructure.adapters.execution.extended_tools import EXTENDED_HANDLERS
+
+        add("tools", "ok" if EXTENDED_HANDLERS else "fail", f"{len(EXTENDED_HANDLERS)} extended tools")
+    except Exception as exc:  # pragma: no cover - import-time environment failure
+        add("tools", "fail", f"tool registry failed to load: {exc}")
+
+    failures = [check for check in checks if check["status"] == "fail"]
+    if getattr(args, "json", False):
+        print(json.dumps({"ok": not failures, "checks": checks}, indent=2))
+    else:
+        for check in checks:
+            print(f"[{check['status']:4}] {check['check']}: {check['detail']}")
+        print()
+        if failures:
+            print(f"doctor: {len(failures)} blocking problem(s)")
+        else:
+            print("doctor: ready")
+    if failures:
+        raise SystemExit(1)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="nexus", description="NEXUS - a new kind of brain.")
     sub = parser.add_subparsers(dest="verb")
@@ -286,6 +458,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_version = sub.add_parser("version", help="Show NEXUS version")
     p_version.set_defaults(func=_cmd_version)
+
+    p_doctor = sub.add_parser("doctor", help="Preflight config, state and infrastructure")
+    p_doctor.add_argument("--json", action="store_true", help="Machine-readable output")
+    p_doctor.set_defaults(func=_cmd_doctor)
 
     return parser
 
