@@ -415,7 +415,8 @@ mentions a variable the code never reads.
 | `NEXUS_AI_DEFAULT_EFFORT` | Operator chat effort default (`auto`), normalized to Auto/Fast/Balanced/Deep/Max for requests that do not select a non-Auto effort. |
 | `NEXUS_MAX_TOOLS_PER_TURN` | How many tool schemas the model sees in one turn (`48`). The ceiling, not a quota - a conversation still gets the four tools it needs, a work turn gets the core set plus the tools the request named. |
 | `NEXUS_MAX_MATCHED_TOOLS` | How many tools may be added because the request named their capability (`16`), on top of the core set. |
-| `NEXUS_MAX_TOOL_CALLS_PER_TURN` | How many tool calls one turn may make before it has to report what ran (`32`). A non-numeric or empty value falls back to the default; the effective values are published in `GET /v1/models`. |
+| `NEXUS_MAX_TOOL_CALLS_PER_TURN` | How many tool calls one turn may make before it has to report what ran (`600`). A non-numeric or empty value falls back to the default; the effective values are published in `GET /v1/models`. |
+| `NEXUS_MAX_REACT_ITERATIONS` | Ceiling on reasoning iterations in one turn (`200`). The tool-call budget is unreachable with a lower cap; a repeated tool still forces synthesis. |
 | `NEXUS_TODO_FILE` | Durable todo list for multi-step turns (`data/todos.json`, relative to `NEXUS_WORKSPACE_ROOT`). One file per workspace; written atomically. |
 
 ### Durable knowledge seed

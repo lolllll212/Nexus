@@ -95,6 +95,7 @@ async def list_models(container: Container = Depends(get_container)) -> dict[str
             "quality_max_repairs": int(execution_config.get("quality_max_repairs", 3)),
             "max_tools_per_turn": int(execution_config.get("max_tools_per_turn", 48)),
             "max_matched_tools": int(execution_config.get("max_matched_tools", 16)),
-            "max_tool_calls_per_turn": int(execution_config.get("max_tool_calls_per_turn", 32)),
+            "max_tool_calls_per_turn": int(execution_config.get("max_tool_calls_per_turn", 600)),
+            "max_react_iterations": int(execution_config.get("max_react_iterations", 200)),
         },
     }

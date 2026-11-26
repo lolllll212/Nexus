@@ -413,7 +413,7 @@ class ProcessMessageUseCase:
     All dependencies are injected ports - swap any adapter freely.
     """
 
-    MAX_REACT_ITERATIONS = 30  # longer reasoning budget for complex multi-tool tasks
+    MAX_REACT_ITERATIONS = 200  # long-horizon budget for complex multi-tool tasks
     MEMORY_RECALL_LIMIT = 8
     MEMORY_CONTEXT_TOKEN_BUDGET = 1200  # Retrieved evidence gets its own bounded slice
     # Past messages replayed into the prompt. The old value was effectively 10
@@ -475,21 +475,20 @@ class ProcessMessageUseCase:
     # of them to the cap, and the model then reached for the wrong tool.
     MAX_MATCHED_TOOLS = 16
     # How many tool calls one turn may make before it has to report.
-    # A forgotten fact used to cost 24 calls and 83 seconds of the agent
-    # grepping the repository for an answer that was never there. A real
-    # coding turn needs more than a dozen (create the directory, write the
-    # file, run it, read it back, run the tests...), and a research turn now
-    # needs more than that too (search, fetch three pages, read the local
-    # file, write the summary). The budget sits above that and well below
-    # the runaway.
-    MAX_TOOL_CALLS_PER_TURN = 32
+    # The budget was 32: enough for a small edit, too small for a job that
+    # scans a project, patches several files, runs the suite and repairs
+    # what broke. 600 is the ceiling that makes the 200-iteration loop
+    # reachable; the repeat-call guard still forces synthesis when a tool
+    # is called the same way over and over.
+    MAX_TOOL_CALLS_PER_TURN = 600
 
-    # Instance overrides for the three limits above. They are class attributes
-    # so a use case built without __init__ (the tests do that) still has the
-    # defaults; the container sets the instance values from the environment.
+    # Instance overrides for the limits above. They are class attributes
+    # so a use case built without __init__ (the tests do that) still has
+    # the defaults; the container sets the instance values from the environment.
     _max_tools_per_turn: int = MAX_TOOLS_PER_TURN
     _max_matched_tools: int = MAX_MATCHED_TOOLS
     _max_tool_calls_per_turn: int = MAX_TOOL_CALLS_PER_TURN
+    _max_react_iterations: int = MAX_REACT_ITERATIONS
 
     # Control-flow tokens that untrusted tool output must never be able to forge.
     # Order matters only in that <tool_output> is disarmed before the markers
@@ -521,6 +520,7 @@ class ProcessMessageUseCase:
         max_tools_per_turn: int | None = None,
         max_matched_tools: int | None = None,
         max_tool_calls_per_turn: int | None = None,
+        max_react_iterations: int | None = None,
         workspace_repo: WorkspaceRepository | None = None,
         project_repository: ProjectRepository | None = None,
         cost_tracker: CostTracker | None = None,
@@ -548,6 +548,9 @@ class ProcessMessageUseCase:
         self._max_tool_calls_per_turn = self._tool_limit(
             max_tool_calls_per_turn, self.MAX_TOOL_CALLS_PER_TURN
         )
+        self._max_react_iterations = self._tool_limit(
+            max_react_iterations, self._max_react_iterations
+        )
         self._workspace_repo = workspace_repo
         self._project_repository = project_repository
         self._cost_tracker = cost_tracker
@@ -561,6 +564,21 @@ class ProcessMessageUseCase:
         self._undo_history: dict[str, list[dict[str, Any]]] = {}
         # Per-session system prompt overrides (edit-prompt feature).
         self._prompt_overrides: dict[str, str] = {}
+
+    def _iteration_budget(self) -> int:
+        """The loop ceiling, honoring an explicit ``MAX_REACT_ITERATIONS``.
+
+        Tests (and older callers) pin ``MAX_REACT_ITERATIONS`` on the instance
+        to prove the loop guard stops a rut before the iteration cap. That
+        override wins; otherwise the container-set knob is authoritative.
+        """
+        override = self.__dict__.get("MAX_REACT_ITERATIONS")
+        if override is not None:
+            try:
+                return max(1, int(override))
+            except (TypeError, ValueError):
+                pass
+        return max(1, int(self._max_react_iterations))
 
     @staticmethod
     def _tool_limit(value: int | None, default: int) -> int:
@@ -685,11 +703,13 @@ class ProcessMessageUseCase:
                     word_count=len(response.split()),
                 )
             else:
-                # --- 1. Dispatch to subconscious. Fire and forget. ---
-                await self._dispatch_to_subconscious(conversation, safe_message)
-
-                # --- 2. Recall + pack relevant memories (vector + graph). ---
-                memories, context_pack = await self._recall_with_context_pack(safe_message, conversation)
+                # --- 1+2. Dispatch to the subconscious while recalling memories.
+                # They share no state, so awaiting them in sequence only adds
+                # the publish round-trip to the turn's critical path.
+                _, (memories, context_pack) = await asyncio.gather(
+                    self._dispatch_to_subconscious(conversation, safe_message),
+                    self._recall_with_context_pack(safe_message, conversation),
+                )
 
                 # --- 3. Run the ReAct loop (optionally multimodal / persona'd). ---
                 active_tools = tools if tools is not None else self._tools
@@ -1868,7 +1888,7 @@ class ProcessMessageUseCase:
             total_tokens += self._estimate_tokens([catalog_msg])
             text_catalog_inserted = True
 
-        while iteration < self.MAX_REACT_ITERATIONS:
+        while iteration < self._iteration_budget():
             iteration += 1
 
             # Token budget: compact old observations if over trigger.
@@ -2087,7 +2107,7 @@ class ProcessMessageUseCase:
                     # continuations run out.
                     if (
                         plan_continuations < self.MAX_PLAN_CONTINUATIONS
-                        and iteration < self.MAX_REACT_ITERATIONS - 1
+                        and iteration < self._iteration_budget() - 1
                         and (profile.needs_tools or tools_used or tool_catalog)
                         and looks_like_unfinished_plan(candidate)
                     ):
@@ -2130,7 +2150,7 @@ class ProcessMessageUseCase:
                         report.passed
                         or not quality_enabled
                         or repair_attempts_used >= max_repairs
-                        or iteration >= self.MAX_REACT_ITERATIONS
+                        or iteration >= self._iteration_budget()
                     ):
                         chosen_answer, chosen_report = candidate, report
                         # A repair can make the answer worse (local/NIM models

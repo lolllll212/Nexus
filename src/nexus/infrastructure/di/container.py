@@ -331,7 +331,10 @@ class Config:
         default_factory=lambda: max(1, _env_int("NEXUS_MAX_MATCHED_TOOLS", 16))
     )
     max_tool_calls_per_turn: int = field(
-        default_factory=lambda: max(1, _env_int("NEXUS_MAX_TOOL_CALLS_PER_TURN", 32))
+        default_factory=lambda: max(1, _env_int("NEXUS_MAX_TOOL_CALLS_PER_TURN", 600))
+    )
+    max_react_iterations: int = field(
+        default_factory=lambda: max(1, _env_int("NEXUS_MAX_REACT_ITERATIONS", 200))
     )
     ai_default_effort: str = field(default_factory=lambda: os.getenv("NEXUS_AI_DEFAULT_EFFORT", "auto"))
     # ---- Extended Thinking (P2+) ----
@@ -461,6 +464,7 @@ class Container:
             max_tools_per_turn=self.ai_execution_config["max_tools_per_turn"],
             max_matched_tools=self.ai_execution_config["max_matched_tools"],
             max_tool_calls_per_turn=self.ai_execution_config["max_tool_calls_per_turn"],
+            max_react_iterations=self.ai_execution_config["max_react_iterations"],
             workspace_repo=self.workspace_repo,
             project_repository=self.project_repository,
             cost_tracker=self.cost_tracker,
@@ -490,6 +494,7 @@ class Container:
             max_tools_per_turn=self.ai_execution_config["max_tools_per_turn"],
             max_matched_tools=self.ai_execution_config["max_matched_tools"],
             max_tool_calls_per_turn=self.ai_execution_config["max_tool_calls_per_turn"],
+            max_react_iterations=self.ai_execution_config["max_react_iterations"],
             cost_tracker=self.cost_tracker,
             policy_store=self.policy_store,
         )
@@ -1149,6 +1154,7 @@ class Container:
             "max_tools_per_turn": max(1, int(self.config.max_tools_per_turn)),
             "max_matched_tools": max(1, int(self.config.max_matched_tools)),
             "max_tool_calls_per_turn": max(1, int(self.config.max_tool_calls_per_turn)),
+            "max_react_iterations": max(1, int(self.config.max_react_iterations)),
             # Extended Thinking
             "thinking_enabled": bool(self.config.ai_thinking_enabled),
             "thinking_effort_levels": list(self.config.ai_thinking_effort_levels),

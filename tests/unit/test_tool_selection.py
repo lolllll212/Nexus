@@ -77,7 +77,8 @@ def test_the_tool_budget_is_wide_enough_for_a_turn_that_names_many_capabilities(
     """
     assert ProcessMessageUseCase.MAX_TOOLS_PER_TURN >= 48
     assert ProcessMessageUseCase.MAX_MATCHED_TOOLS >= 16
-    assert ProcessMessageUseCase.MAX_TOOL_CALLS_PER_TURN >= 32
+    assert ProcessMessageUseCase.MAX_TOOL_CALLS_PER_TURN >= 600
+    assert ProcessMessageUseCase.MAX_REACT_ITERATIONS >= 200
 
 
 def test_the_limits_can_be_set_per_instance():
@@ -96,11 +97,14 @@ def test_the_limits_can_be_set_per_instance():
         max_tools_per_turn=64,
         max_matched_tools=24,
         max_tool_calls_per_turn=40,
+        max_react_iterations=50,
     )
 
     assert use_case._max_tools_per_turn == 64
     assert use_case._max_matched_tools == 24
     assert use_case._max_tool_calls_per_turn == 40
+    assert use_case._max_react_iterations == 50
+    assert use_case._iteration_budget() == 50
 
 
 def test_a_nonsense_limit_falls_back_to_the_default():
