@@ -1459,3 +1459,74 @@ python -m pytest tests/ -q
 **Next:** nothing blocking.
 **Needs:** none
 **Verify:** `python -m pytest tests/ -q` in a clean worktree at `230b2a6`.
+
+### 2026-11-26 16:30 UTC - xenom
+**Task:** the task-handling upgrade: durable todos, 600 tool calls per turn, seven new tools, a fast turn, and a deployable NEXUS.
+
+**Durable todos.** `todo_write` / `todo_read` keep one checklist per workspace in `data/todos.json` (atomic writes, at most 50 items, at most one `in_progress`). The ReAct prompt now opens a multi-step job with a plan and updates it as steps finish, so the 600-call budget is spent on a plan instead of a loop.
+
+**Seven new tools** (84 -> 91 handlers in the committed tree; the shared working tree shows 96 because another agent's five uncommitted tools are in it):
+
+| tool | what it does |
+|---|---|
+| `todo_write` / `todo_read` | the durable checklist (above) |
+| `git_log` | recent commits as `{sha, date, author, subject}` rows, filtered by path/author/since/grep |
+| `hash_file` | sha256 (default), sha1, md5, sha512, blake2b plus size - proves a file changed |
+| `port_check` | TCP connect probe, loopback by default - check before starting a server |
+| `archive_list` | zip/tar members and sizes without extracting |
+| `env_inspect` | environment by prefix or name, secret-looking values redacted |
+
+**Budget.** `MAX_TOOL_CALLS_PER_TURN` 32 -> 600 and `MAX_REACT_ITERATIONS` 30 -> 200, both per-instance and env-overridable (`NEXUS_MAX_TOOL_CALLS_PER_TURN`, `NEXUS_MAX_REACT_ITERATIONS`); the effective values are published in `GET /api/models`. The repeat-call guard still forces synthesis before either cap.
+
+**Speed.** The slow turns were a retry amplification, not the model: the OpenAI SDK retried twice on top of the adapter's six attempts, so one throttled call could become 18 HTTP requests and ~23 s of sleeping. The SDK retries are off (`max_retries=0`), the NIM adapter owns four attempts with 1/2/4 s backoff and honors `Retry-After`, the OpenAI and embedding clients are reused, the subconscious dispatch and the memory recall run concurrently, and a chat completion reports `duration_ms`.
+
+Live probe (the same four questions, the same machine):
+
+| question | before | after |
+|---|---|---|
+| 17 x 23 | 30.05 s | 4.51 s |
+| favourite editor | 17.61 s | 9.52 s |
+| search the web for the asyncio docs | 247.17 s | 8.42 s |
+| write and run a python file | 32.61 s | 7.95 s |
+
+**Deployment.** The image runs as uid 10001, copies `config/`, keeps state in `/app/data`, honors `$PORT` (Render/Railway) and pins one worker because the in-memory bus is per process. `docker compose --profile single up --build nexus-single` runs it with no Redis, Qdrant, Neo4j or Docker socket. `nexus doctor` is the preflight: it loads the checkout `.env`, then checks the state directory, the provider key, embeddings, the infrastructure backend, the knowledge seed and the tool registry, and exits 1 on a blocking problem (`--json` for machines). `docs/deploy.md` gained the single-container, Render and doctor sections.
+
+**Live proof (the API restarted on the new commits):**
+- `GET /api/models` -> `max_tool_calls_per_turn: 600`, `max_react_iterations: 200`.
+- `GET /v1/tools` -> 96 tools, all seven new ones present.
+- `nexus doctor` -> `doctor: ready` (NVIDIA provider, memory backend, 96 tools, 1 API key).
+- `docker compose --profile single config` resolves the one-container profile: `NEXUS_INFRA_BACKEND=memory`, `NEXUS_SANDBOX_BACKEND=subprocess`, `NEXUS_TODO_FILE=/app/data/todos.json` on the `nexus_data` volume.
+
+**Commits** (one logical unit each):
+- `e4c3b70` tools: a durable todo list and five inspection tools
+- `25f39c2` cortex: 600 tool calls and 200 iterations per turn
+- `8546068` llm: one 429 retry ladder and cached provider clients
+- `bbc1a84` deploy: non-root image, single-container profile, nexus doctor
+- `aaa92c6` style: black-clean the new code (the repo's pinned black is 26.5.1 at line-length 110; the files this unit touched are clean under it, the drift that was already in the tree is left alone)
+- `dbd55a9` fix: declare the tool-budget keys in `AIExecutionConfig` (mypy had been calling every read of `max_tool_calls_per_turn` an unknown key)
+- `d2a3552` tests: align the retry/client assertions with the one-ladder policy
+- `handoff` this entry
+
+**Verification.** The clean-checkout full suite - a fresh worktree at the unit's commits, not the shared working tree, so another agent's uncommitted tools cannot mask a hole - is the last check. The first run at `bbc1a84` found 8 failures, every one of them a test that still pinned the old contract: `tests/unit/test_offline_llm.py` asserted the OpenAI client's SDK retries (1 local, 2 remote) and an embedder client with no timeout, and `tests/unit/test_rate_limit_backoff.py` asserted 6 NIM attempts. Those assertions now describe the one ladder (`d2a3552`), and the rerun in the clean worktree at `d2a3552` is green:
+```
+python -m pytest tests/ -q
+1706 passed, 9 skipped, 1 xfailed, 78 warnings in 1891.39s (0:31:31)
+```
+(The shared working tree additionally carries another agent's uncommitted work, so its count is higher - it is not the number to trust.)
+
+The same clean worktree also proves the tools themselves (91 handlers there, against the 96 in the shared tree):
+```
+hash_file     -> sha256 2cf24dba...b9824, size 5
+archive_list  -> [{'name': 'a.txt', 'size': 5}, {'name': 'dir/b.txt', 'size': 5}]
+port_check    -> port 9 closed ('timed out')
+env_inspect   -> {'name': 'NEXUS_PROBE_TOKEN', 'value': '***', 'redacted': True}
+git_log       -> [{'sha': 'd2a3552', 'date': '2026-11-26', 'author': ..., 'subject': ...}, ...]
+todo_write    -> data/todos.json version 1; merge by id moved the item to completed and the
+                 next step became 'write the answer'
+```
+
+**Files:** src/nexus/infrastructure/adapters/execution/todo_store.py, src/nexus/infrastructure/adapters/execution/extended_tools.py, src/nexus/application/cortex/react_prompt.py, src/nexus/application/cortex/process_message.py, src/nexus/infrastructure/di/container.py, src/nexus/infrastructure/api/routes/models.py, src/nexus/infrastructure/api/routes/openai_compat.py, src/nexus/infrastructure/adapters/llm/nvidia_nim_provider.py, src/nexus/infrastructure/adapters/llm/openai_provider.py, src/nexus/infrastructure/adapters/embedding/openai_embedder.py, src/nexus/cli.py, Dockerfile, docker-compose.yml, docs/architecture-map.md, docs/deploy.md, .env.example, tests/unit/test_todo_tools.py, tests/unit/test_new_tools.py, tests/unit/test_llm_retry_policy.py, tests/unit/test_cli_doctor.py, tests/unit/test_tool_selection.py, tests/unit/test_offline_llm.py, tests/unit/test_rate_limit_backoff.py, tests/eval/test_architecture_map.py, docs/HANDOFF.md
+**Status:** done
+**Next:** nothing blocking.
+**Needs:** none
+**Verify:** `python -m pytest tests/ -q` in a clean worktree at `d2a3552`; `python -m nexus doctor`; live: `python C:\Users\ashut\AppData\Local\Temp\opencode\probe_perf.py`.
