@@ -257,6 +257,7 @@ async def chat_completions(
         )
 
     _bind_caller(identity)
+    started = time.perf_counter()
     try:
         if req.stream:
             return await _stream_completion(
@@ -281,6 +282,8 @@ async def chat_completions(
     finally:
         set_execution_context(None)
 
+    extra = _extra_meta(container) or {}
+    extra["duration_ms"] = int((time.perf_counter() - started) * 1000)
     return _completion(
         model=req.model,
         answer=result.response,
@@ -289,7 +292,7 @@ async def chat_completions(
         memories_recalled=result.memories_recalled,
         thought_count=len(result.thoughts),
         usage=result.usage,
-        extra=_extra_meta(container),
+        extra=extra,
     )
 
 

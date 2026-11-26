@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from nexus.domain.ports.llm_provider import EmbeddingProvider
 
 
@@ -26,6 +28,9 @@ class OpenAIEmbedder(EmbeddingProvider):
         self._model = model
         self._dim = dimension
         self._base_url = base_url
+        # One client per embedder: the embedding endpoint is called on every
+        # recall, and a fresh TLS handshake each time dominated short turns.
+        self._client_instance: Any | None = None
 
     @property
     def dimension(self) -> int:
@@ -34,9 +39,19 @@ class OpenAIEmbedder(EmbeddingProvider):
     def _client(self):
         from openai import AsyncOpenAI
 
-        if self._base_url:
-            return AsyncOpenAI(api_key=self._api_key, base_url=self._base_url)
-        return AsyncOpenAI(api_key=self._api_key)
+        if self._client_instance is None:
+            if self._base_url:
+                self._client_instance = AsyncOpenAI(
+                    api_key=self._api_key,
+                    base_url=self._base_url,
+                    timeout=10.0,
+                    max_retries=0,
+                )
+            else:
+                self._client_instance = AsyncOpenAI(
+                    api_key=self._api_key, timeout=10.0, max_retries=0
+                )
+        return self._client_instance
 
     async def embed(self, text: str) -> list[float]:
         client = self._client()

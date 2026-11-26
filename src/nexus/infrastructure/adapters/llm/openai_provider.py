@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncGenerator
+from typing import Any
 
 from nexus.domain.exceptions import LLMRateLimitError, LLMUnavailableError
 from nexus.domain.ports.llm_provider import StreamingLLMProvider
@@ -92,6 +93,9 @@ class OpenAIProvider(StreamingLLMProvider):
         # heuristic below. Local LLM inference needs far more than a socket
         # check - pass e.g. timeout=120 for quantized-model generation.
         self._timeout_override = timeout
+        # Reuse one client: a fresh AsyncOpenAI per call re-opens the TLS
+        # connection and re-reads the key on every turn.
+        self._client_instance: Any | None = None
 
     def _client(self):
         from openai import AsyncOpenAI
@@ -105,13 +109,21 @@ class OpenAIProvider(StreamingLLMProvider):
         timeout = (
             self._timeout_override if self._timeout_override is not None else (120.0 if is_local else 20.0)
         )
-        max_retries = 1 if is_local else 2
+        max_retries = 0
 
-        if self._base_url:
-            return AsyncOpenAI(
-                api_key=self._api_key, base_url=self._base_url, timeout=timeout, max_retries=max_retries
-            )
-        return AsyncOpenAI(api_key=self._api_key, timeout=timeout, max_retries=max_retries)
+        if self._client_instance is None:
+            if self._base_url:
+                self._client_instance = AsyncOpenAI(
+                    api_key=self._api_key,
+                    base_url=self._base_url,
+                    timeout=timeout,
+                    max_retries=max_retries,
+                )
+            else:
+                self._client_instance = AsyncOpenAI(
+                    api_key=self._api_key, timeout=timeout, max_retries=max_retries
+                )
+        return self._client_instance
 
     async def _create_with_retry(self, **kwargs):
         """Chat completion with bounded exponential backoff on HTTP 429."""

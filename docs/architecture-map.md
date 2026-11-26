@@ -441,10 +441,10 @@ ids so a restart updates the facts instead of duplicating them.
 |---|---|
 | `NEXUS_LLM_MAX_TOKENS` | Max tokens per completion (`8192`). |
 | `NEXUS_NVIDIA_API_KEY` | Key for the `nvidia`/`nim` provider; falls back to `NVIDIA_API_KEY` then `NIM_API_KEY`. |
-| `NEXUS_NIM_MAX_RETRIES` | Max retry attempts for HTTP 429 rate limits (`6`). |
+| `NEXUS_NIM_MAX_RETRIES` | Total attempts for HTTP 429 rate limits (`4`); SDK retries are disabled so this is the only ladder. |
 | `NEXUS_JWT_SECRET` | Secret key for JWT token signing (`HS256`) or path to PEM file for `RS256`. Required for production. |
 | `NEXUS_NIM_MAX_RETRY_DELAY` | Max delay per retry in seconds (`120`). |
-| `NEXUS_NIM_FALLBACK_ON_RATE_LIMIT` | Fall back to simulated response after retries exhausted (`true`). |
+| `NEXUS_NIM_FALLBACK_ON_RATE_LIMIT` | Fall back to a simulated response after retries are exhausted (`false`). |
 | `NEXUS_EMBEDDING_MODEL` | Embedding model name (`text-embedding-3-large`). |
 | `NEXUS_EMBEDDING_BASE_URL` | Base URL for the embedding provider, for a local server. |
 | `NEXUS_EMBEDDING_DIMENSION` | Embedding vector width (`1536`); must match what the model actually returns. |

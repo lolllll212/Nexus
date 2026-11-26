@@ -68,7 +68,7 @@ DEFAULT_NIM_BASE_URL = "https://integrate.api.nvidia.com/v1"
 DEFAULT_NIM_MODEL = "meta/llama-3.3-70b-instruct"
 
 # Rate-limit retry configuration (can be overridden via env vars)
-# NEXUS_NIM_MAX_RETRIES: max retry attempts for HTTP 429 (default: 6)
+# NEXUS_NIM_MAX_RETRIES: total attempts for HTTP 429 (default: 4)
 # NEXUS_NIM_MAX_RETRY_DELAY: max delay per retry in seconds (default: 120)
 # NEXUS_NIM_FALLBACK_ON_RATE_LIMIT: fall back to simulated response after retries exhausted
 #   (default: false). A *simulated* reply is a generic plan that answers a
@@ -76,10 +76,14 @@ DEFAULT_NIM_MODEL = "meta/llama-3.3-70b-instruct"
 #   stored in the session transcript as if it were the model's answer - and the
 #   session silently forgets what it was doing. The no-key offline simulation
 #   mode is unaffected: that is a deliberate mode, not a failure path.
+#
+# The OpenAI SDK's own retries are disabled in ``_client`` (max_retries=0):
+# SDK retries multiplied by these attempts used to turn one throttled call
+# into up to 18 HTTP requests and ~23s of sleeping. One retry policy, here.
 
 
 def _nim_max_retries() -> int:
-    return int(os.getenv("NEXUS_NIM_MAX_RETRIES", "6"))
+    return max(1, int(os.getenv("NEXUS_NIM_MAX_RETRIES", "4")))
 
 
 def _nim_max_retry_delay() -> float:
@@ -256,7 +260,13 @@ class NvidiaNimProvider(StreamingLLMProvider):
         # Connection pooling: reuse a single client instance instead of
         # creating a new one per request (saves TLS handshake + auth overhead).
         if self._client_instance is None:
-            self._client_instance = AsyncOpenAI(api_key=key, base_url=self._base_url, timeout=120.0)
+            self._client_instance = AsyncOpenAI(
+                api_key=key,
+                base_url=self._base_url,
+                timeout=120.0,
+                # One retry policy only: _create_with_retry below owns backoff.
+                max_retries=0,
+            )
         return self._client_instance
 
     async def _create_with_retry(self, **kwargs):
