@@ -165,7 +165,9 @@ async def test_nim_exhausted_429_raises_typed_error_with_retry_after():
         await provider.complete([{"role": "user", "content": "hi"}])
 
     assert exc_info.value.retry_after == 0.0
-    assert completions.attempts == 6  # bounded, not infinite (default NEXUS_NIM_MAX_RETRIES=6)
+    # Bounded, not infinite: four attempts in total (NEXUS_NIM_MAX_RETRIES=4).
+    # The SDK's own retries are off, so this ladder is the only one.
+    assert completions.attempts == 4
     # Never falls back to a simulated completion on throttling when fallback disabled.
     assert "simulated" not in str(exc_info.value).lower()
 
@@ -193,7 +195,7 @@ async def test_nim_extract_structured_reraises_throttling():
     with pytest.raises(LLMRateLimitError):
         await provider.extract_structured("some text", schema=None)  # type: ignore[arg-type]
 
-    assert completions.attempts == 6
+    assert completions.attempts == 4
 
 
 async def test_nim_throttling_does_not_simulate_by_default(monkeypatch):
@@ -212,7 +214,7 @@ async def test_nim_throttling_does_not_simulate_by_default(monkeypatch):
     with pytest.raises(LLMRateLimitError):
         await provider.complete([{"role": "user", "content": "hi"}])
 
-    assert completions.attempts == 6
+    assert completions.attempts == 4
 
 
 async def test_nim_throttling_can_be_configured_to_simulate(monkeypatch):
@@ -225,7 +227,7 @@ async def test_nim_throttling_can_be_configured_to_simulate(monkeypatch):
     answer = await provider.complete([{"role": "user", "content": "hi"}])
 
     assert answer
-    assert completions.attempts == 6
+    assert completions.attempts == 4
 
 
 async def test_openai_retries_429_then_succeeds():
