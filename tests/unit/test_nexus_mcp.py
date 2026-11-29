@@ -114,6 +114,10 @@ def test_mcp_subprocess_tools_list_and_schemas(mcp_server_process):
         "consensus_review",
         "consensus_vote",
         "git_status",
+        "nexus_chat",
+        "nexus_web_search",
+        "nexus_memory_search",
+        "nexus_status",
     }
     assert expected_tools.issubset(tool_names)
 
@@ -419,3 +423,187 @@ def test_resolve_task_failure_does_not_save_blueprint(monkeypatch, tmp_path):
     assert "not found" in result
     assert "Auto-blueprint" not in result
     assert store.latest(kind="blueprint", n=5) == []
+
+
+# ---------------------------------------------------------------------------
+# The NEXUS backend tools - what Claude Desktop / Claude Code call.
+# ---------------------------------------------------------------------------
+
+
+def test_nexus_status_reports_the_backend(monkeypatch):
+    """nexus_status surfaces the backend's health without touching stdout."""
+    calls = []
+
+    def fake_api(method, path, payload=None, timeout=180.0):
+        calls.append((method, path))
+        return 200, {
+            "status": "healthy",
+            "tools_loaded": 86,
+            "components": {"llm": "configured"},
+        }
+
+    monkeypatch.setattr(nexus_mcp, "_nexus_api", fake_api)
+
+    result = nexus_mcp.handle_tool_call("nexus_status", {})
+
+    assert "NEXUS backend: healthy" in result
+    assert "tools loaded: 86" in result
+    assert "llm=configured" in result
+    assert calls == [("GET", "/v1/system/health")]
+
+
+def test_nexus_status_explains_an_unreachable_backend(monkeypatch):
+    """A dead backend must say how to start it, not fail silently."""
+    monkeypatch.setattr(
+        nexus_mcp,
+        "_nexus_api",
+        lambda *a, **k: (0, {"error": "Connection refused"}),
+    )
+
+    result = nexus_mcp.handle_tool_call("nexus_status", {})
+
+    assert "not reachable" in result
+    assert "uvicorn" in result
+
+
+def test_nexus_web_search_formats_the_results(monkeypatch):
+    """nexus_web_search returns readable results from the private instance."""
+    captured = {}
+
+    def fake_api(method, path, payload=None, timeout=180.0):
+        captured["method"] = method
+        captured["path"] = path
+        captured["payload"] = payload
+        return 200, {
+            "result": {
+                "source": "searxng",
+                "results": [
+                    {
+                        "title": "DAV School Jaddupur (Bhabua).",
+                        "url": "https://davbhabua.org/",
+                        "snippet": "School website.",
+                    }
+                ],
+            }
+        }
+
+    monkeypatch.setattr(nexus_mcp, "_nexus_api", fake_api)
+
+    result = nexus_mcp.handle_tool_call(
+        "nexus_web_search", {"query": "dav school bhabua", "max_results": 3}
+    )
+
+    assert "source: searxng" in result
+    assert "DAV School Jaddupur (Bhabua)." in result
+    assert "https://davbhabua.org/" in result
+    assert captured["method"] == "POST"
+    assert captured["path"] == "/v1/tools/execute"
+    assert captured["payload"]["tool_id"] == "web_search"
+    assert captured["payload"]["params"]["query"] == "dav school bhabua"
+
+
+def test_nexus_web_search_needs_a_query(monkeypatch):
+    monkeypatch.setattr(
+        nexus_mcp,
+        "_nexus_api",
+        lambda *a, **k: pytest.fail("the backend must not be called without a query"),
+    )
+    assert "needs a non-empty 'query'" in nexus_mcp.handle_tool_call("nexus_web_search", {})
+
+
+def test_nexus_chat_returns_the_answer_and_its_provenance(monkeypatch):
+    """nexus_chat returns NEXUS's answer plus the model that produced it."""
+    captured = {}
+
+    def fake_api(method, path, payload=None, timeout=180.0):
+        captured["method"] = method
+        captured["path"] = path
+        captured["payload"] = payload
+        return 200, {
+            "response": "The principal is Rajesh Kumar Singh.",
+            "session_id": "session-1",
+            "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+            "provider_status": "live",
+            "tools_used": ["web_search"],
+            "memories_recalled": 6,
+        }
+
+    monkeypatch.setattr(nexus_mcp, "_nexus_api", fake_api)
+
+    result = nexus_mcp.handle_tool_call(
+        "nexus_chat", {"message": "Who is the principal?", "session_id": "session-1"}
+    )
+
+    assert "The principal is Rajesh Kumar Singh." in result
+    assert "session_id: session-1" in result
+    assert "nvidia/nemotron-3.5-lightning-30b-a3b (live)" in result
+    assert "tools used: ['web_search']" in result
+    assert captured["method"] == "POST"
+    assert captured["path"] == "/v1/chat"
+    assert captured["payload"]["message"] == "Who is the principal?"
+    assert captured["payload"]["session_id"] == "session-1"
+
+
+def test_nexus_chat_needs_a_message(monkeypatch):
+    monkeypatch.setattr(
+        nexus_mcp,
+        "_nexus_api",
+        lambda *a, **k: pytest.fail("the backend must not be called without a message"),
+    )
+    assert "needs a non-empty 'message'" in nexus_mcp.handle_tool_call("nexus_chat", {})
+
+
+def test_nexus_memory_search_lists_recalled_memories(monkeypatch):
+    captured = {}
+
+    def fake_api(method, path, payload=None, timeout=180.0):
+        captured["method"] = method
+        captured["path"] = path
+        return 200, [
+            {"id": "m1", "content": "DAV School principal is Rajesh Kumar Singh.", "memory_type": "episodic"}
+        ]
+
+    monkeypatch.setattr(nexus_mcp, "_nexus_api", fake_api)
+
+    result = nexus_mcp.handle_tool_call("nexus_memory_search", {"query": "dav school", "limit": 5})
+
+    assert "Rajesh Kumar Singh" in result
+    assert captured["method"] == "GET"
+    assert captured["path"].startswith("/v1/memory/search?")
+    assert "query=dav+school" in captured["path"]
+    assert "limit=5" in captured["path"]
+
+
+def test_nexus_memory_search_says_when_it_knows_nothing(monkeypatch):
+    monkeypatch.setattr(nexus_mcp, "_nexus_api", lambda *a, **k: (200, []))
+    result = nexus_mcp.handle_tool_call("nexus_memory_search", {"query": "nothing here"})
+    assert "remembers nothing" in result
+
+
+def test_nexus_api_reads_its_url_and_key_from_the_environment(monkeypatch):
+    """The client must be configurable without editing code."""
+    monkeypatch.setenv("NEXUS_API_URL", "http://nexus.internal:9000/")
+    monkeypatch.setenv("NEXUS_API_KEY", "sk-other")
+
+    assert nexus_mcp._nexus_api_url() == "http://nexus.internal:9000"
+    assert nexus_mcp._nexus_api_key() == "sk-other"
+
+
+def test_the_claude_desktop_installer_passes_the_windows_essentials():
+    """The installed config must carry the env the server needs to start.
+
+    Python on Windows loads the Winsock extension ``_overlapped`` through
+    ``%SystemRoot%\\System32`` when ``asyncio`` is imported. Without
+    ``SystemRoot`` the MCP server dies at import time with WinError 10106 and
+    Claude Desktop only reports a dead server. The installer therefore copies
+    these variables into the config's env block.
+    """
+    installer = REPO_ROOT / "scripts" / "install_claude_desktop_mcp.ps1"
+    text = installer.read_text(encoding="utf-8")
+
+    assert "SystemRoot" in text, "the installer must pass SystemRoot to the MCP server"
+    for name in ("windir", "SystemDrive", "COMSPEC", "TEMP", "TMP", "USERPROFILE", "APPDATA"):
+        assert f'"{name}"' in text, f"{name} must be inherited by the MCP server"
+    assert "NEXUS_API_URL" in text
+    assert "NEXUS_API_KEY" in text
+    assert "claude_desktop_config.json" in text

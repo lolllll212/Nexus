@@ -41,23 +41,70 @@ export SEARXNG_URL=http://localhost:8080
 The provider chain in
 `src/nexus/infrastructure/adapters/execution/extended_tools.py` is:
 
-1. **Configured SearXNG** (`SEARXNG_URL`) - tried first when set. A private
-   instance is operator-controlled, has its own IP reputation, and is the only
-   provider that reliably answers general queries.
+1. **Operator-private SearXNG instances** - tried first. These are the URLs an
+   operator declared that are *not* known public mirrors: the ambient
+   `SEARXNG_URL` / `NEXUS_SEARXNG_URL` and the one declared in the project's
+   `.env`. A private instance is operator-controlled, has its own IP
+   reputation, and is the only provider that reliably answers general queries.
 2. **DuckDuckGo HTML** -> **DuckDuckGo Lite** -> **DuckDuckGo instant-answer
    API** - free and unauthenticated. The HTML and Lite endpoints usually serve
    a CAPTCHA when fetched through the IP-pinned SSRF opener, and the
    instant-answer API only knows definitional queries ("python programming")
    and answers HTTP 200 with an empty payload for everything else.
-3. **Public SearXNG instances** - last resort when no private instance is
-   configured. Most of them are rate-limited or serve challenges.
+3. **Public SearXNG instances** - last resort. Most of them are rate-limited
+   or serve challenges.
 
 The empty instant-answer answer is detected explicitly (`_ddg_api_has_results`)
 so that it does not short-circuit the chain and hide the private instance.
 
+### The environment precedence trap
+
+`di/container.py` loads `.env` with `load_dotenv(..., override=False)` **on
+purpose** - a deployment must be able to win over the file. The side effect is
+that a stale `SEARXNG_URL` left behind in a long-lived shell silently
+out-ranks the project's `.env`.
+
+That is how search dies: the stale value points at a public mirror, the mirror
+answers HTTP 429, and search returns nothing while the private instance sits
+right there answering perfectly well.
+
+Two things guard against it:
+
+- **The chain reads both sources.** `searxng_instances.resolve_instances()`
+  collects the ambient value *and* the `.env` value, ranks the operator's
+  private instances first (ambient before file, so a deployment still wins),
+  and keeps the public mirrors as the last resort. A stale ambient URL can no
+  longer take search down - at worst it costs one fallback attempt.
+- **Every candidate gets a turn.** A private instance that answers HTTP 429,
+  serves a CAPTCHA page, or returns an empty result set is a failure of *that*
+  instance only; the chain moves on to the next candidate instead of ending.
+
+To see what the running process would use:
+
+```powershell
+python -c "from nexus.infrastructure.adapters.execution.searxng_instances import resolve_instances; [print(i.kind, i.url) for i in resolve_instances()]"
+```
+
+If the private instance is not listed first, a stale ambient value is winning.
+Fix it in the shell that launched the server:
+
+```powershell
+$env:SEARXNG_URL = "http://localhost:8080"
+```
+
+or permanently for the account:
+
+```powershell
+[Environment]::SetEnvironmentVariable("SEARXNG_URL", "http://localhost:8080", "User")
+```
+
+Remember that a shell keeps the value it inherited at start-up, so a terminal
+opened *before* the change still carries the old URL. Open a new one, or set
+the variable explicitly in the shell that starts the server.
+
 ### SSRF handling
 
-A configured instance is allowed to be local. `safe_http_fetch_detailed` is
+A private instance is allowed to be local. `safe_http_fetch_detailed` is
 called with `allow_local=True` for the operator-configured URL only; public
 fallback instances keep the normal SSRF checks. A request to
 `http://localhost:8080` is therefore reachable, while `http://169.254.169.254`
@@ -103,6 +150,16 @@ docker exec nexus-searxng /usr/local/searxng/.venv/bin/python -c "from searx imp
 **Docker daemon not running** - `start.ps1` fails loudly in that case instead
 of claiming the instance started.
 
+**`SearXNG rate-limited or overloaded (HTTP 429)` and no results** - the
+server is talking to a public mirror instead of the private instance. Look at
+the `endpoint` in the error payload: if it is not `http://localhost:8080`, a
+stale ambient `SEARXNG_URL` is winning. See
+[the environment precedence trap](#the-environment-precedence-trap).
+
+**Search works in one shell and not in another** - same cause. The shell that
+started the server inherited a different `SEARXNG_URL` than the one you are
+testing in.
+
 ## Security notes
 
 1. `server.secret_key` in `settings.yml` is a placeholder - change it before
@@ -124,3 +181,4 @@ of claiming the instance started.
 | `searxng/start.ps1` | Start/stop/restart helper with real exit-code checks. |
 | `searxng/test_searxng.py` | Integration check against the running instance. |
 | `searxng/README.md` | Short operator quick reference. |
+| `src/nexus/infrastructure/adapters/execution/searxng_instances.py` | Resolves and ranks the SearXNG candidates (private first, public last). |

@@ -1,244 +1,510 @@
-// Bluetooth Controlled Robotic Car - Arduino Code
-// Works with: "Bluetooth Terminal HC-05 (by mightyIT)" or any Bluetooth Serial Terminal app
-// Components: L293D Motor Driver, HC-05 Bluetooth, Arduino Uno R3, Gear Motors
+include <WiFi.h>
 
-// Motor Driver Pins (L293D)
-const int ENA = 5;   // Enable Motor A (PWM) - Left motor speed
-const int ENB = 6;   // Enable Motor B (PWM) - Right motor speed
-const int IN1 = 7;   // Motor A Input 1
-const int IN2 = 8;   // Motor A Input 2
-const int IN3 = 9;   // Motor B Input 3
-const int IN4 = 11;  // Motor B Input 4
+#include <HTTPClient.h>
 
-// Bluetooth Serial (HC-05 uses pins 0/1 on Uno - Hardware Serial)
-// We'll use SoftwareSerial on pins 2/3 to avoid conflict with USB Serial
-#include <SoftwareSerial.h>
-SoftwareSerial BTSerial(2, 3); // RX=2, TX=3 (connect HC-05 TX->2, RX->3 via voltage divider)
+#include <WiFiClientSecure.h>
 
-char command;
-int motorSpeed = 200; // 0-255 (PWM speed)
-String inputBuffer = ""; // For multi-character commands
+#include <ArduinoJson.h>
+
+#include <driver/i2s.h>
+
+#include "AudioFileSourceHTTPStream.h"
+
+#include "AudioGeneratorMP3.h"
+
+#include "AudioOutputI2S.h"
+
+ 
+
+// ================= APNI DETAILS YAHAN BHAREIN =================
+
+const char* ssid = "AAPKA_WIFI_NAME";
+
+const char* password = "AAPKA_WIFI_PASSWORD";
+
+   const char* geminiApiKey = "AAPKI_GEMINI_API_KEY";
+
+const char* witAiToken = "AAPKA_WIT_AI_SERVER_TOKEN";
+
+// ==============================================================
+
+ 
+
+// Pin Definitions
+
+#define RELAY_1 18
+
+#define RELAY_2 19
+
+#define STATUS_LED 2   // ESP32 ki built-in blue LED (sunne par jalegi)
+
+ 
+
+// INMP441 Mic Pins
+
+#define I2S_WS 25
+
+#define I2S_SD 32
+
+#define I2S_SCK 33
+
+#define I2S_PORT I2S_NUM_0
+
+ 
+
+// Voice & Recording Settings
+
+#define SAMPLE_RATE 16000
+
+#define RECORD_SECONDS 5      // 5 second tak aapka sawal sunega
+
+#define SOUND_THRESHOLD 1500  // Awaz ki sensitivity (shor ho toh 2500 karein)
+
+ 
+
+AudioGeneratorMP3 *mp3;
+
+AudioFileSourceHTTPStream *file;
+
+AudioOutputI2S *out;
+
+ 
 
 void setup() {
-  // Motor pins as outputs
-  pinMode(ENA, OUTPUT);
-  pinMode(ENB, OUTPUT);
-  pinMode(IN1, OUTPUT);
-  pinMode(IN2, OUTPUT);
-  pinMode(IN3, OUTPUT);
-  pinMode(IN4, OUTPUT);
-  
-  // Initialize Serial for debugging
-  Serial.begin(9600);
-  
-  // Initialize Bluetooth Serial
-  BTSerial.begin(9600); // HC-05 default baud rate
-  
-  // Stop motors initially
-  stopMotors();
-  
-  Serial.println("=====================================");
-  Serial.println("  Bluetooth Car Ready!");
-  Serial.println("  Compatible with: Bluetooth Terminal");
-  Serial.println("  HC-05 (by mightyIT) or similar apps");
-  Serial.println("=====================================");
-  Serial.println("Commands:");
-  Serial.println("  F/f = Forward");
-  Serial.println("  B/b = Backward");
-  Serial.println("  L/l = Left");
-  Serial.println("  R/r = Right");
-  Serial.println("  S/s = Stop");
-  Serial.println("  0-9 = Speed (0=min, 9=max)");
-  Serial.println("=====================================");
+
+  Serial.begin(115200);
+
+ 
+
+  pinMode(RELAY_1, OUTPUT);
+
+  pinMode(RELAY_2, OUTPUT);
+
+  pinMode(STATUS_LED, OUTPUT);
+
+ 
+
+  // Shuru mein dono Relay band (OFF) aur LED band
+
+  digitalWrite(RELAY_1, HIGH);
+
+  digitalWrite(RELAY_2, HIGH);
+
+  digitalWrite(STATUS_LED, LOW);
+
+ 
+
+  // Wi-Fi Connect
+
+  WiFi.begin(ssid, password);
+
+  Serial.print("Wi-Fi se jud raha hai");
+
+  while (WiFi.status() != WL_CONNECTED) {
+
+    delay(500);
+
+    Serial.print(".");
+
+  }
+
+  Serial.println("\nConnected!");
+
+ 
+
+  // Speaker Setup (GPIO 26)
+
+  out = new AudioOutputI2S(0, 1);
+
+  out->SetPinout(0, 0, 26);      
+
+  out->SetGain(0.85); // Volume (0.1 se 1.0)
+
+ 
+
+  setupMic();
+
+ 
+
+  // Shuru hote hi bot welcome bolega
+
+  speakText("Hello, main taiyar hu. Boliye kya madad karu?");
+
 }
+
+ 
 
 void loop() {
-  // Check for Bluetooth commands
-  while (BTSerial.available()) {
-    char c = BTSerial.read();
-    processBluetoothChar(c);
-  }
-  
-  // Also check USB Serial for debugging
-  while (Serial.available()) {
-    char c = Serial.read();
-    processBluetoothChar(c);
-  }
-}
 
-void processBluetoothChar(char c) {
-  // Handle line endings from terminal apps
-  if (c == '\n' || c == '\r') {
-    if (inputBuffer.length() > 0) {
-      processCommand(inputBuffer);
-      inputBuffer = "";
+  // Jab speaker bol raha ho, tab mic ko sunne se rokein
+
+  if (mp3 && mp3->isRunning()) {
+
+    if (!mp3->loop()) {
+
+      mp3->stop();
+
+      delay(400);
+
+      Serial.println("Sunne ke liye taiyar...");
+
     }
-    return;
-  }
-  
-  // Build command buffer
-  inputBuffer += c;
-  
-  // Also process single-character commands immediately
-  // (for apps that send single chars without newline)
-  if (isSingleCharCommand(c)) {
-    executeCommand(c);
-    inputBuffer = ""; // Clear buffer
-  }
-}
 
-bool isSingleCharCommand(char c) {
-  c = toupper(c);
-  return (c == 'F' || c == 'B' || c == 'L' || c == 'R' || c == 'S' || 
-          (c >= '0' && c <= '9'));
-}
-
-void processCommand(String cmd) {
-  cmd.trim();
-  cmd.toUpperCase();
-  
-  Serial.print("Received: ");
-  Serial.println(cmd);
-  
-  // Handle single character commands
-  if (cmd.length() == 1) {
-    executeCommand(cmd.charAt(0));
     return;
+
   }
-  
-  // Handle word commands (from terminal apps)
-  if (cmd == "FORWARD" || cmd == "FWD" || cmd == "UP") {
-    moveForward();
-  }
-  else if (cmd == "BACKWARD" || cmd == "BACK" || cmd == "BWD" || cmd == "DOWN") {
-    moveBackward();
-  }
-  else if (cmd == "LEFT") {
-    turnLeft();
-  }
-  else if (cmd == "RIGHT") {
-    turnRight();
-  }
-  else if (cmd == "STOP" || cmd == "STANDBY") {
-    stopMotors();
-  }
-  else if (cmd.startsWith("SPEED") || cmd.startsWith("SPD")) {
-    // Extract number: "SPEED 5" or "SPD 7"
-    int spaceIdx = cmd.indexOf(' ');
-    if (spaceIdx > 0) {
-      int speed = cmd.substring(spaceIdx + 1).toInt();
-      if (speed >= 0 && speed <= 9) {
-        motorSpeed = map(speed, 0, 9, 0, 255);
-        Serial.print("Speed set to: ");
-        Serial.println(motorSpeed);
-      }
+
+ 
+
+  // Bina button ke awaz detect karein
+
+  if (detectVoice()) {
+
+    digitalWrite(STATUS_LED, HIGH); // Blue LED ON (Bot sun raha hai)
+
+    Serial.println("Sun raha hu (5 sec)... Boliye!");
+
+   
+
+    String spokenText = recordAndSendToWit();
+
+    digitalWrite(STATUS_LED, LOW);  // Blue LED OFF (Sunna band)
+
+   
+
+    if (spokenText.length() > 0) {
+
+      processCommand(spokenText);
+
+    } else {
+
+      Serial.println("Awaz saaf nahi thi, dobara bolein.");
+
     }
+
   }
+
+}
+
+ 
+
+// Awaz detect karne ka function
+
+bool detectVoice() {
+
+  int16_t sampleBuffer;
+
+  size_t bytesRead = 0;
+
+  i2s_read(I2S_PORT, &sampleBuffer, sizeof(sampleBuffer), &bytesRead, 10);
+
+ 
+
+  if (bytesRead > 0) {
+
+    long sum = 0;
+
+    int samples = bytesRead / 2;
+
+    for (int i = 0; i < samples; i++) {
+
+      sum += abs(sampleBuffer[i]);
+
+    }
+
+    if ((sum / samples) > SOUND_THRESHOLD) {
+
+      return true;
+
+    }
+
+  }
+
+  return false;
+
+}
+
+ 
+
+// Seedha Wit.ai par audio bhejna
+
+String recordAndSendToWit() {
+
+  WiFiClientSecure client;
+
+  client.setInsecure();
+
+ 
+
+  if (!client.connect("api.wit.ai", 443)) {
+
+    Serial.println("Server connection fail!");
+
+    return "";
+
+  }
+
+ 
+
+  int totalAudioBytes = SAMPLE_RATE * 2 * RECORD_SECONDS;
+
+ 
+
+  client.println("POST /speech?v=20230215 HTTP/1.1");
+
+  client.println("Host: api.wit.ai");
+
+  client.println("Authorization: Bearer " + String(witAiToken));
+
+  client.println("Content-Type: audio/raw;encoding=signed-integer;bits=16;rate=16000;endian=little");
+
+  client.println("Content-Length: " + String(totalAudioBytes));
+
+  client.println();
+
+ 
+
+  const int chunkSize = 1024;
+
+  int16_t sampleBuffer[chunkSize / 2];
+
+  size_t bytesRead = 0;
+
+  int bytesSent = 0;
+
+ 
+
+  while (bytesSent < totalAudioBytes) {
+
+    i2s_read(I2S_PORT, &sampleBuffer, chunkSize, &bytesRead, portMAX_DELAY);
+
+    if (bytesRead > 0) {
+
+      client.write((uint8_t*)sampleBuffer, bytesRead);
+
+      bytesSent += bytesRead;
+
+    }
+
+  }
+
+ 
+
+  String response = "";
+
+  while (client.connected()) {
+
+    String line = client.readStringUntil('\n');
+
+    if (line == "\r") break;
+
+  }
+
+  while (client.available()) {
+
+    response += client.readString();
+
+  }
+
+  client.stop();
+
+ 
+
+  DynamicJsonDocument doc(2048);
+
+  deserializeJson(doc, response);
+
+  String text = doc["text"].as<String>();
+
+ 
+
+  if (text == "null") return "";
+
+  return text;
+
+}
+
+ 
+
+// Dimag: Light Control + Gemini AI
+
+void processCommand(String command) {
+
+  command.toLowerCase();
+
+  Serial.println("Aapne kaha: " + command);
+
+ 
+
+  // Relay 1 (Light)
+
+  if (command.indexOf("light on") >= 0 || command.indexOf("turn on") >= 0 || command.indexOf("jalao") >= 0 || command.indexOf("chalu") >= 0) {
+
+    digitalWrite(RELAY_1, LOW);
+
+    speakText("Light on kar di gayi hai");
+
+  }
+
+  else if (command.indexOf("light off") >= 0 || command.indexOf("turn off") >= 0 || command.indexOf("band") >= 0) {
+
+    digitalWrite(RELAY_1, HIGH);
+
+    speakText("Light band kar di gayi hai");
+
+  }
+
+  // Relay 2 (Fan / Dusri Light)
+
+  else if (command.indexOf("fan on") >= 0 || command.indexOf("pankha") >= 0 && command.indexOf("on") >= 0) {
+
+    digitalWrite(RELAY_2, LOW);
+
+    speakText("Pankha chalu kar diya hai");
+
+  }
+
+  else if (command.indexOf("fan off") >= 0 || command.indexOf("pankha") >= 0 && command.indexOf("off") >= 0) {
+
+    digitalWrite(RELAY_2, HIGH);
+
+    speakText("Pankha band kar diya hai");
+
+  }
+
+  // Baaki sabhi sawal Gemini AI ke paas jayenge
+
   else {
-    Serial.print("Unknown command: ");
-    Serial.println(cmd);
-    Serial.println("Valid: F,B,L,R,S, 0-9, FORWARD, BACKWARD, LEFT, RIGHT, STOP, SPEED X");
+
+    String aiReply = askGemini(command);
+
+    Serial.println("Bot: " + aiReply);
+
+    speakText(aiReply);
+
   }
+
 }
 
-void executeCommand(char cmd) {
-  cmd = toupper(cmd);
-  switch (cmd) {
-    case 'F':
-      moveForward();
-      break;
-    case 'B':
-      moveBackward();
-      break;
-    case 'L':
-      turnLeft();
-      break;
-    case 'R':
-      turnRight();
-      break;
-    case 'S':
-      stopMotors();
-      break;
-    case '0': case '1': case '2': case '3': case '4':
-    case '5': case '6': case '7': case '8': case '9':
-      motorSpeed = map(cmd - '0', 0, 9, 0, 255);
-      Serial.print("Speed set to: ");
-      Serial.println(motorSpeed);
-      break;
-    default:
-      Serial.print("Unknown command: ");
-      Serial.println(cmd);
+ 
+
+// Gemini AI se jawab lana
+
+String askGemini(String question) {
+
+  HTTPClient http;
+
+  String url = "https://googleapis.com" + String(geminiApiKey);
+
+ 
+
+  http.begin(url);
+
+  http.addHeader("Content-Type", "application/json");
+
+ 
+
+  // Bot ko smart aur friendly banane ka instruction
+
+  String payload = "{\"contents\":[{\"parts\":[{\"text\":\"You are a helpful smart home AI assistant. Answer in 1 to 2 short, clear sentences in Hinglish: " + question + "\"}]}]}";
+
+ 
+
+  int httpResponseCode = http.POST(payload);
+
+  String answer = "Maaf kijiye, internet slow hai.";
+
+ 
+
+  if (httpResponseCode > 0) {
+
+    String response = http.getString();
+
+    DynamicJsonDocument doc(4096);
+
+    deserializeJson(doc, response);
+
+    answer = doc["candidates"]["content"]["parts"]["text"].as<String>();
+
+    answer.replace("\n", " ");
+
+    answer.replace("*", "");
+
+    answer.replace("\"", "");
+
   }
+
+  http.end();
+
+  return answer;
+
 }
 
-void moveForward() {
-  // Left motor forward
-  digitalWrite(IN1, HIGH);
-  digitalWrite(IN2, LOW);
-  analogWrite(ENA, motorSpeed);
-  
-  // Right motor forward
-  digitalWrite(IN3, HIGH);
-  digitalWrite(IN4, LOW);
-  analogWrite(ENB, motorSpeed);
-  
-  Serial.println(">> Moving FORWARD");
-  BTSerial.println("OK: FORWARD");
+ 
+
+// Google TTS se awaz nikalna
+
+void speakText(String text) {
+
+  text.replace(" ", "%20");
+
+  String ttsUrl = "http://google.com" + text;
+
+ 
+
+  file = new AudioFileSourceHTTPStream(ttsUrl.c_str());
+
+  mp3 = new AudioGeneratorMP3();
+
+  mp3->begin(file, out);
+
 }
 
-void moveBackward() {
-  // Left motor backward
-  digitalWrite(IN1, LOW);
-  digitalWrite(IN2, HIGH);
-  analogWrite(ENA, motorSpeed);
-  
-  // Right motor backward
-  digitalWrite(IN3, LOW);
-  digitalWrite(IN4, HIGH);
-  analogWrite(ENB, motorSpeed);
-  
-  Serial.println(">> Moving BACKWARD");
-  BTSerial.println("OK: BACKWARD");
+ 
+
+// INMP441 Mic Setup
+
+void setupMic() {
+
+  const i2s_config_t i2s_config = {
+
+    .mode = i2s_mode_t(I2S_MODE_MASTER | I2S_MODE_RX),
+
+    .sample_rate = SAMPLE_RATE,
+
+    .bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT,
+
+    .channel_format = I2S_CHANNEL_FMT_ONLY_LEFT,
+
+    .communication_format = i2s_comm_format_t(I2S_COMM_FORMAT_I2S | I2S_COMM_FORMAT_I2S_MSB),
+
+    .intr_alloc_flags = 0,
+
+    .dma_buf_count = 8,
+
+    .dma_buf_len = 64,
+
+    .use_apll = false
+
+  };
+
+  i2s_driver_install(I2S_PORT, &i2s_config, 0, NULL);
+
+ 
+
+  const i2s_pin_config_t pin_config = {
+
+    .bck_io_num = I2S_SCK,
+
+    .ws_io_num = I2S_WS,
+
+    .data_out_num = -1,
+
+    .data_in_num = I2S_SD
+
+  };
+
+  i2s_set_pin(I2S_PORT, &pin_config);
+
 }
 
-void turnLeft() {
-  // Left motor backward
-  digitalWrite(IN1, LOW);
-  digitalWrite(IN2, HIGH);
-  analogWrite(ENA, motorSpeed);
-  
-  // Right motor forward
-  digitalWrite(IN3, HIGH);
-  digitalWrite(IN4, LOW);
-  analogWrite(ENB, motorSpeed);
-  
-  Serial.println(">> Turning LEFT");
-  BTSerial.println("OK: LEFT");
-}
-
-void turnRight() {
-  // Left motor forward
-  digitalWrite(IN1, HIGH);
-  digitalWrite(IN2, LOW);
-  analogWrite(ENA, motorSpeed);
-  
-  // Right motor backward
-  digitalWrite(IN3, LOW);
-  digitalWrite(IN4, HIGH);
-  analogWrite(ENB, motorSpeed);
-  
-  Serial.println(">> Turning RIGHT");
-  BTSerial.println("OK: RIGHT");
-}
-
-void stopMotors() {
-  digitalWrite(IN1, LOW);
-  digitalWrite(IN2, LOW);
-  digitalWrite(IN3, LOW);
-  digitalWrite(IN4, LOW);
-  analogWrite(ENA, 0);
-  analogWrite(ENB, 0);
-  
-  Serial.println(">> STOPPED");
-  BTSerial.println("OK: STOP");
-}

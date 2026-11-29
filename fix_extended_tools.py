@@ -1,504 +1,169 @@
 import sys
 
-# Read the file
 with open('src/nexus/infrastructure/adapters/execution/extended_tools.py', 'r') as f:
-    lines = f.readlines()
+    content = f.read()
 
-# Find the EXTENDED_HANDLERS dict start
-dict_start = None
-for i, line in enumerate(lines):
-    if 'EXTENDED_HANDLERS: dict[str, Any] = {' in line:
-        dict_start = i
-        break
-
-if dict_start is None:
-    print("ERROR: Could not find EXTENDED_HANDLERS dict start")
+# Find EXTENDED_HANDLERS dict start
+ext_start = content.find('EXTENDED_HANDLERS: dict[str, Any] = {')
+if ext_start == -1:
+    print("ERROR: Could not find EXTENDED_HANDLERS start")
     sys.exit(1)
 
-# Find where the dict ends (first line that is just "}")
-dict_end = None
-for i in range(dict_start + 1, len(lines)):
-    if lines[i].strip() == '}':
-        dict_end = i
-        break
+# Find the end of EXTENDED_HANDLERS dict
+brace_count = 0
+ext_end = -1
+for i in range(ext_start, len(content)):
+    if content[i] == '{':
+        brace_count += 1
+    elif content[i] == '}':
+        brace_count -= 1
+        if brace_count == 0:
+            ext_end = i + 1
+            break
 
-if dict_end is None:
-    print("ERROR: Could not find dict closing brace")
+if ext_end == -1:
+    print("ERROR: Could not find end of EXTENDED_HANDLERS")
     sys.exit(1)
 
-print(f"Dict: lines {dict_start+1} to {dict_end+1}")
+print(f"EXTENDED_HANDLERS: start={ext_start}, end={ext_end}")
+
+# Find end of _blender_inspect_blend function
+blender_func_start = content.find('async def _blender_inspect_blend')
+if blender_func_start == -1:
+    print("ERROR: Could not find _blender_inspect_blend")
+    sys.exit(1)
+
+brace_count = 0
+in_function = False
+blender_end_pos = -1
+for i in range(blender_func_start, len(content)):
+    if content[i] == '{':
+        if not in_function:
+            in_function = True
+        brace_count += 1
+    elif content[i] == '}':
+        brace_count -= 1
+        if brace_count == 0 and in_function:
+            blender_end_pos = i + 1
+            break
+
+print(f"_blender_inspect_blend ends at position {blender_end_pos}")
+
+# Read new handlers content
+with open('handlers_content.py', 'r') as f:
+    new_handlers = f.read()
 
 # Build new content:
-# 1. Everything up to and including line 12427 (0-indexed: 12426) which is
-#    the first "memory_graph_query": _memory_graph_query, entry
-new_lines = lines[:12427]
+# 1. Everything before EXTENDED_HANDLERS dict
+# 2. New handler functions
+# 3. EXTENDED_HANDLERS dict with new entries
+# 4. Rest of file after EXTENDED_HANDLERS
 
-# Add security tool entries
-security_entries = [
-    '    "regex_extract": _regex_extract,\n',
-    '    "blender_create_object": _blender_create_object,\n',
-    '    "blender_set_transform": _blender_set_transform,\n',
-    '    "blender_set_material": _blender_set_material,\n',
-    '    "blender_physics_sim": _blender_physics_sim,\n',
-    '    "blender_render_scene": _blender_render_scene,\n',
-    '    "blender_inspect_blend": _blender_inspect_blend,\n',
-    '    # ── Security / cyber management tools ───────────────────────────────\n',
-    '    "web_security_scan": _web_security_scan,\n',
-    '    "web_security_headers": _web_security_headers,\n',
-    '    "ssl_cert_check": _ssl_cert_check,\n',
-    '    "port_scan": _port_scan,\n',
-    '    "website_clone": _website_clone,\n',
-    '    "website_analyzer": _website_analyzer,\n',
-    '}\n',
-]
+# Part 1: Everything up to EXTENDED_HANDLERS start
+part1 = content[:ext_start]
 
-new_lines.extend(security_entries)
+# Part 2: New handler functions (from handlers_content.py)
+with open('handlers_content.py', 'r') as f:
+    new_handlers = f.read()
 
-# Now add all function implementations after the dict
-new_lines.append('\n')
-new_lines.append('# ── Security tool implementations ──────────────────────────────────────\n')
-new_lines.append('\n')
+# Part 3: EXTENDED_HANDLERS dict with new entries
+# Find the original EXTENDED_HANDLERS dict content
+orig_dict = content[ext_start:ext_end]
 
-# _categorize_severity
-new_lines.append('def _categorize_severity(score: int) -> str:\n')
-new_lines.append('    """Categorize a quality score into a severity level."""\n')
-new_lines.append('    if score >= 8:\n')
-new_lines.append('        return "critical"\n')
-new_lines.append('    elif score >= 6:\n')
-new_lines.append('        return "high"\n')
-new_lines.append('    elif score >= 4:\n')
-new_lines.append('        return "medium"\n')
-new_lines.append('    elif score >= 2:\n')
-new_lines.append('        return "low"\n')
-new_lines.append('    return "info"\n')
-new_lines.append('\n')
+# Add new entries before the closing brace
+new_entries = '''    # Math Engine
+    "math_symbolic": _math_symbolic,
+    "math_numeric": _math_numeric,
+    "math_geometry": _math_geometry,
+    "math_theorem": _math_theorem,
+    "math_autodiff": _math_autodiff,
+    "math_optimize": _math_optimize,
+    # Physics Engine
+    "physics_classical": _physics_classical,
+    "physics_integrate": _physics_integrate,
+    "physics_rigid_body": _physics_rigid_body,
+    "physics_diff": _physics_diff,
+    # Reasoning Engine
+    "reasoning_logic": _reasoning_logic,
+    "reasoning_probabilistic": _reasoning_probabilistic,
+    "reasoning_causal": _reasoning_causal,
+    "reasoning_symbolic": _reasoning_symbolic,'''
 
-# _parse_ports
-new_lines.append('def _parse_ports(port_str: str) -> list[int]:\n')
-new_lines.append('    """Parse a port specification like \'80,443,8000-8010\' into a list of ports."""\n')
-new_lines.append('    ports: list[int] = []\n')
-new_lines.append('    for part in port_str.split(","):\n')
-new_lines.append('        part = part.strip()\n')
-new_lines.append('        if "-" in part:\n')
-new_lines.append('            start, end = part.split("-", 1)\n')
-new_lines.append('            ports.extend(range(int(start.strip()), int(end.strip()) + 1))\n')
-new_lines.append('        else:\n')
-new_lines.append('            ports.append(int(part))\n')
-new_lines.append('    return ports[:100]  # cap to 100 ports to avoid abuse\n')
-new_lines.append('\n')
+# Insert new entries before the closing brace of the dict
+# The original dict ends with '}\n' at ext_end
+# We need to insert before the last '}\n'
+dict_content = content[ext_start:ext_end]
+# Remove the last '}\n' and add new entries
+dict_content = dict_content[:-2] + ',\n' + new_entries + '\n}'
 
-# Add _fetch_url function
-new_lines.append('async def _fetch_url(url: str, timeout: float = 10.0) -> dict[str, Any]:\n')
-new_lines.append('    """Fetch a URL and return status, headers, and body."""\n')
-new_lines.append('    import aiohttp\n')
-new_lines.append('    try:\n')
-new_lines.append('        connector = aiohttp.TCPConnector(ssl=False)\n')
-new_lines.append('        async with aiohttp.ClientSession(connector=connector) as session:\n')
-new_lines.append('            async with session.get(url, timeout=timeout) as resp:\n')
-new_lines.append('                text = await resp.text()\n')
-new_lines.append('                return {\n')
-new_lines.append('                    "status": resp.status,\n')
-new_lines.append('                    "headers": dict(resp.headers),\n')
-new_lines.append('                    "url": str(resp.url),\n')
-new_lines.append('                    "body": text,\n')
-new_lines.append('                }\n')
-new_lines.append('        except Exception as exc:\n')
-new_lines.append('            return {"ok": False, "error": str(exc)}\n')
-new_lines.append('\n')
+# Build new content
+new_content = content[:ext_start] + 'EXTENDED_HANDLERS: dict[str, Any] = {\n' + dict_content
 
-# Add _web_security_scan function
-new_lines.append('async def _web_security_scan(params: dict[str, Any]) -> dict[str, Any]:\n')
-new_lines.append('    """Run a comprehensive security scan against a target URL.\n')
-new_lines.append('    \n')
-new_lines.append('    Checks HTTP security headers, SSL/TLS certificate, common open ports,\n')
-new_lines.append('    and looks for basic vulnerabilities.\n')
-new_lines.append('    """\n')
-new_lines.append('    target = str(params.get("url", "")).strip()\n')
-new_lines.append('    if not target:\n')
-new_lines.append('        return {"ok": False, "error": "url is required"}\n')
-new_lines.append('\n')
-new_lines.append('    if not target.startswith(("http://", "https://")):\n')
-new_lines.append('        target = "https://" + target\n')
-new_lines.append('\n')
-new_lines.append('    findings: list[dict[str, Any]] = []\n')
-new_lines.append('\n')
-new_lines.append('    # 1. Fetch the page and check headers\n')
-new_lines.append('    fetch_result = await _fetch_url(target)\n')
-new_lines.append('    if not fetch_result.get("ok"):\n')
-new_lines.append('        return {\n')
-new_lines.append('            "ok": False,\n')
-new_lines.append('            "error": f"Could not fetch {target}: {fetch_result.get(\'error\', \'unknown error\')}",\n')
-new_lines.append('        }\n')
-new_lines.append('\n')
-new_lines.append('    headers = fetch_result.get("headers", {})\n')
-new_lines.append('    status = fetch_result.get("status", 0)\n')
-new_lines.append('\n')
-new_lines.append('    # Security headers check\n')
-new_lines.append('    security_headers = {\n')
-new_lines.append('        "content-security-policy": "Content Security Policy",\n')
-new_lines.append('        "x-frame-options": "X-Frame-Options",\n')
-new_lines.append('        "x-content-type-options": "X-Content-Type-Options",\n')
-new_lines.append('        "strict-transport-security": "Strict-Transport-Security",\n')
-new_lines.append('        "referrer-policy": "Referrer-Policy",\n')
-new_lines.append('        "permissions-policy": "Permissions-Policy",\n')
-new_lines.append('        "x-xss-protection": "X-XSS-Protection",\n')
-new_lines.append('    }\n')
-new_lines.append('\n')
-new_lines.append('    header_findings: list[dict[str, Any]] = []\n')
-new_lines.append('    for header, label in security_headers.items():\n')
-new_lines.append('        present = header.lower() in {k.lower() for k in headers.keys()}\n')
-new_lines.append('        header_findings.append(\n')
-new_lines.append('            {\n')
-new_lines.append('                "header": header,\n')
-new_lines.append('                "label": label,\n')
-new_lines.append('                "present": present,\n')
-new_lines.append('                "value": headers.get(header, headers.get(header.title(), "")),\n')
-new_lines.append('                "risk": "low" if present else "medium",\n')
-new_lines.append('            }\n')
-new_lines.append('        )\n')
-new_lines.append('\n')
-new_lines.append('        missing_headers = [h for h in header_findings if not h["present"]]\n')
-new_lines.append('        header_score = len([h for h in header_findings if h["present"]]) / max(\n')
-new_lines.append('            len(header_findings), 1\n')
-new_lines.append('        )\n')
-new_lines.append('\n')
-new_lines.append('    # 2. SSL certificate check\n')
-new_lines.append('    ssl_info: dict[str, Any] = {"enabled": target.startswith("https://")}\n')
-new_lines.append('    if target.startswith("https://"):\n')
-new_lines.append('        parsed = urlparse(target)\n')
-new_lines.append('        host = parsed.hostname or ""\n')
-new_lines.append('        port = parsed.port or 443\n')
-new_lines.append('        ssl_info = await _check_ssl_cert(host, port)\n')
-new_lines.append('\n')
-new_lines.append('    # 3. Port scan common ports\n')
-new_lines.append('        common_ports = [21, 22, 23, 25, 53, 80, 110, 111, 135, 139, 143, 443, 445, 993, 995, 1723, 3306, 3389, 5432, 5900, 6379, 8080, 8443, 8888, 27017]\n')
-new_lines.append('        open_ports: list[dict[str, Any]] = []\n')
-new_lines.append('        for port in common_ports:\n')
-new_lines.append('            try:\n')
-new_lines.append('                _, writer = await asyncio.wait_for(\n')
-new_lines.append('                    asyncio.open_connection(parsed.hostname or "localhost", port),\n')
-new_lines.append('                    timeout=1.0,\n')
-new_lines.append('                )\n')
-new_lines.append('                writer.close()\n')
-new_lines.append('                try:\n')
-new_lines.append('                    await writer.wait_closed()\n')
-new_lines.append('                except Exception:\n')
-new_lines.append('                    pass\n')
-new_lines.append('                open_ports.append({"port": port, "status": "open"})\n')
-new_lines.append('            except Exception:\n')
-new_lines.append('                pass\n')
-new_lines.append('\n')
-new_lines.append('        # Calculate overall score\n')
-new_lines.append('        total_checks = len(header_findings) + len(open_ports) + (1 if ssl_info.get("enabled") else 0)\n')
-new_lines.append('        passed_checks = len([h for h in header_findings if h["present"]]) + (\n')
-new_lines.append('            1 if ssl_info.get("valid") else 0\n')
-new_lines.append('        )\n')
-new_lines.append('        score = int((passed_checks / max(total_checks, 1)) * 100) if total_checks > 0 else 0\n')
-new_lines.append('\n')
-new_lines.append('        return {\n')
-new_lines.append('            "ok": True,\n')
-new_lines.append('            "target": target,\n')
-new_lines.append('            "status": status,\n')
-new_lines.append('            "score": score,\n')
-new_lines.append('            "summary": f"Security scan complete: {passed_checks}/{total_checks} checks passed",\n')
-new_lines.append('            "headers": header_findings,\n')
-new_lines.append('            "ssl": ssl_info,\n')
-new_lines.append('            "open_ports": open_ports,\n')
-new_lines.append('            "recommendations": [\n')
-new_lines.append('                "Enable Content Security Policy to prevent XSS attacks",\n')
-new_lines.append('                "Enable Strict-Transport-Security to enforce HTTPS",\n')
-new_lines.append('                "Enable X-Frame-Options to prevent clickjacking",\n')
-new_lines.append('                "Close unnecessary open ports",\n')
-new_lines.append('            ],\n')
-new_lines.append('            "security": {\n')
-new_lines.append('                "scan_type": "web_security",\n')
-new_lines.append('                "target": target,\n')
-new_lines.append('                "checks_performed": total_checks,\n')
-new_lines.append('                "checks_passed": passed_checks,\n')
-new_lines.append('            },\n')
-new_lines.append('        }\n')
-new_lines.append('\n')
+# But we also need to insert the new handler functions before the EXTENDED_HANDLERS dict
+# The handlers should be inserted before the EXTENDED_HANDLERS dict starts
+# The EXTENDED_HANDLERS dict starts at ext_start
+# We need to insert the new handlers between the end of _blender_inspect_blend and EXTENDED_HANDLERS
 
-# Add _web_security_headers function
-new_lines.append('async def _web_security_headers(params: dict[str, Any]) -> dict[str, Any]:\n')
-new_lines.append('    """Check security headers on a target URL."""\n')
-new_lines.append('    target = str(params.get("url", "")).strip()\n')
-new_lines.append('    if not target:\n')
-new_lines.append('        return {"ok": False, "error": "url is required"}\n')
-new_lines.append('\n')
-new_lines.append('    if not target.startswith(("http://", "https://")):\n')
-new_lines.append('        target = "https://" + target\n')
-new_lines.append('\n')
-new_lines.append('    fetch_result = await _fetch_url(target)\n')
-new_lines.append('    if not fetch_result.get("ok"):\n')
-new_lines.append('        return {\n')
-new_lines.append('            "ok": False,\n')
-new_lines.append('            "error": f"Could not fetch {target}: {fetch_result.get(\'error\', \'unknown error\')}",\n')
-new_lines.append('        }\n')
-new_lines.append('\n')
-new_lines.append('    headers = fetch_result.get("headers", {})\n')
-new_lines.append('\n')
-new_lines.append('    security_headers = {\n')
-new_lines.append('        "content-security-policy": "Content Security Policy",\n')
-new_lines.append('        "x-frame-options": "X-Frame-Options",\n')
-new_lines.append('        "x-content-type-options": "X-Content-Type-Options",\n')
-new_lines.append('        "strict-transport-security": "Strict-Transport-Security",\n')
-new_lines.append('        "referrer-policy": "Referrer-Policy",\n')
-new_lines.append('        "permissions-policy": "Permissions-Policy",\n')
-new_lines.append('        "x-xss-protection": "X-XSS-Protection",\n')
-new_lines.append('        "access-control-allow-origin": "Access-Control-Allow-Origin",\n')
-new_lines.append('        "server": "Server",\n')
-new_lines.append('        "x-powered-by": "X-Powered-By",\n')
-new_lines.append('    }\n')
-new_lines.append('\n')
-new_lines.append('    headers_found: list[dict[str, Any]] = []\n')
-new_lines.append('    for header, label in security_headers.items():\n')
-new_lines.append('        present = header.lower() in {k.lower() for k in headers.keys()}\n')
-new_lines.append('        headers_found.append(\n')
-new_lines.append('            {\n')
-new_lines.append('                "header": header,\n')
-new_lines.append('                "label": label,\n')
-new_lines.append('                "present": present,\n')
-new_lines.append('                "value": headers.get(header, headers.get(header.title(), "")),\n')
-new_lines.append('            }\n')
-new_lines.append('        )\n')
-new_lines.append('\n')
-new_lines.append('        present_count = sum(1 for h in headers_found if h["present"])\n')
-new_lines.append('        score = int((present_count / len(security_headers)) * 100)\n')
-new_lines.append('\n')
-new_lines.append('        return {\n')
-new_lines.append('            "ok": True,\n')
-new_lines.append('            "target": target,\n')
-new_lines.append('            "status": fetch_result.get("status", 0),\n')
-new_lines.append('            "score": score,\n')
-new_lines.append('            "headers": headers_found,\n')
-new_lines.append('            "summary": f"{present_count}/{len(security_headers)} security headers present",\n')
-new_lines.append('        }\n')
-new_lines.append('\n')
+# Find the end of _blender_inspect_blend function
+blender_func_start = content.find('async def _blender_inspect_blend')
+brace_count = 0
+in_function = False
+blender_end = -1
+for i in range(blender_func_start, len(content)):
+    if content[i] == '{':
+        if not in_function:
+            in_function = True
+        brace_count += 1
+    elif content[i] == '}':
+        brace_count -= 1
+        if brace_count == 0 and in_function:
+            blender_end = i + 1
+            break
 
-# Add _ssl_cert_check function
-new_lines.append('async def _ssl_cert_check(params: dict[str, Any]) -> dict[str, Any]:\n')
-new_lines.append('    """Check SSL/TLS certificate for a target."""\n')
-new_lines.append('    target = str(params.get("url", "")).strip()\n')
-new_lines.append('    if not target:\n')
-new_lines.append('        return {"ok": False, "error": "url is required"}\n')
-new_lines.append('\n')
-new_lines.append('    if not target.startswith("https://"):\n')
-new_lines.append('        target = "https://" + target\n')
-new_lines.append('\n')
-new_lines.append('    parsed = urlparse(target)\n')
-new_lines.append('    host = parsed.hostname or ""\n')
-new_lines.append('    port = parsed.port or 443\n')
-new_lines.append('\n')
-new_lines.append('    result = await _check_ssl_cert(host, port)\n')
-new_lines.append('    return result\n')
-new_lines.append('\n')
+print(f"_blender_inspect_blend ends at position {blender_end}")
 
-# Add _port_scan function
-new_lines.append('async def _port_scan(params: dict[str, Any]) -> dict[str, Any]:\n')
-new_lines.append('    """Scan common ports on a target host."""\n')
-new_lines.append('    target = str(params.get("target", "")).strip()\n')
-new_lines.append('    if not target:\n')
-new_lines.append('        return {"ok": False, "error": "target is required"}\n')
-new_lines.append('\n')
-new_lines.append('    ports_str = str(params.get("ports", "21,22,23,25,53,80,110,443,445,3306,3389,5432,8080,8443,8000"))\n')
-new_lines.append('    ports = _parse_ports(ports_str)\n')
-new_lines.append('\n')
-new_lines.append('    open_ports: list[dict[str, Any]] = []\n')
-new_lines.append('    closed_ports: list[int] = []\n')
-new_lines.append('\n')
-new_lines.append('    for port in ports:\n')
-new_lines.append('        try:\n')
-new_lines.append('            _, writer = await asyncio.wait_for(\n')
-new_lines.append('                asyncio.open_connection(target, port), timeout=1.0\n')
-new_lines.append('                )\n')
-new_lines.append('                writer.close()\n')
-new_lines.append('                try:\n')
-new_lines.append('                    await writer.wait_closed()\n')
-new_lines.append('                except Exception:\n')
-new_lines.append('                    pass\n')
-new_lines.append('                open_ports.append({"port": port, "status": "open"})\n')
-new_lines.append('            except Exception:\n')
-new_lines.append('                closed_ports.append(port)\n')
-new_lines.append('\n')
-new_lines.append('        return {\n')
-new_lines.append('            "ok": True,\n')
-new_lines.append('            "target": target,\n')
-new_lines.append('            "ports_scanned": len(ports),\n')
-new_lines.append('            "open_ports": open_ports,\n')
-new_lines.append('            "closed_ports": closed_ports,\n')
-new_lines.append('            "summary": f"Scanned {len(ports)} ports, {len(open_ports)} open",\n')
-new_lines.append('        }\n')
-new_lines.append('\n')
+# Build final content:
+# 1. Content up to blender_end (end of _blender_inspect_blend)
+# 2. New handler functions
+# 3. EXTENDED_HANDLERS dict with new entries
+# 4. Rest of file after EXTENDED_HANDLERS
 
-# Add _website_clone function
-new_lines.append('async def _website_clone(params: dict[str, Any]) -> dict[str, Any]:\n')
-new_lines.append('    """Clone a website for offline analysis.\n')
-new_lines.append('    \n')
-new_lines.append('    Downloads the page HTML and associated assets (CSS, JS, images)\n')
-new_lines.append('    to a temporary directory for offline analysis.\n')
-new_lines.append('    """\n')
-new_lines.append('    target = str(params.get("url", "")).strip()\n')
-new_lines.append('    if not target:\n')
-new_lines.append('        return {"ok": False, "error": "url is required"}\n')
-new_lines.append('\n')
-new_lines.append('    if not target.startswith(("http://", "https://")):\n')
-new_lines.append('        target = "https://" + target\n')
-new_lines.append('\n')
-new_lines.append('    import aiohttp\n')
-new_lines.append('\n')
-new_lines.append('    try:\n')
-new_lines.append('        connector = aiohttp.TCPConnector(ssl=False)\n')
-new_lines.append('        async with aiohttp.ClientSession(connector=connector) as session:\n')
-new_lines.append('            async with session.get(target, timeout=aiohttp.ClientTimeout(total=30)) as resp:\n')
-new_lines.append('                html = await resp.text()\n')
-new_lines.append('                base_url = str(resp.url)\n')
-new_lines.append('        except Exception as exc:\n')
-new_lines.append('            return {"ok": False, "error": f"Failed to fetch {target}: {exc}"}\n')
-new_lines.append('\n')
-new_lines.append('        import re\n')
-new_lines.append('        from urllib.parse import urljoin\n')
-new_lines.append('\n')
-new_lines.append('        # Extract asset URLs\n')
-new_lines.append('        asset_patterns = [\n')
-new_lines.append('            r\'<link[^>]+href=["\']([^"\']+)["\']\',\n')
-new_lines.append('            r\'<script[^>]+src=["\']([^"\']+)["\']\',\n')
-new_lines.append('            r\'<img[^>]+src=["\']([^"\']+)["\']\',\n')
-new_lines.append('            r\'<link[^>]+href=["\']([^"\']+)["\']\',\n')
-new_lines.append('        ]\n')
-new_lines.append('\n')
-new_lines.append('        assets: list[str] = []\n')
-new_lines.append('        for pattern in asset_patterns:\n')
-new_lines.append('            for match in re.finditer(pattern, html, re.IGNORECASE):\n')
-new_lines.append('                url = match.group(1)\n')
-new_lines.append('                absolute_url = urljoin(target, url)\n')
-new_lines.append('                if absolute_url.startswith(("http://", "https://")):\n')
-new_lines.append('                    assets.append(absolute_url)\n')
-new_lines.append('\n')
-new_lines.append('        # Deduplicate\n')
-new_lines.append('        assets = list(dict.fromkeys(assets))\n')
-new_lines.append('\n')
-new_lines.append('        # Download assets\n')
-new_lines.append('        downloaded: list[dict[str, Any]] = []\n')
-new_lines.append('        async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=False)) as session:\n')
-new_lines.append('            for asset_url in assets[:20]:  # Limit to 20 assets\n')
-new_lines.append('                try:\n')
-new_lines.append('                    async with session.get(asset_url, timeout=aiohttp.ClientTimeout(total=10)) as r:\n')
-new_lines.append('                        content = await r.read()\n')
-new_lines.append('                        downloaded.append({\n')
-new_lines.append('                            "url": asset_url,\n')
-new_lines.append('                            "status": r.status,\n')
-new_lines.append('                            "size": len(content),\n')
-new_lines.append('                            "content_type": r.headers.get("content-type", ""),\n')
-new_lines.append('                        }\n')
-new_lines.append('                    )\n')
-new_lines.append('                except Exception:\n')
-new_lines.append('                    downloaded.append({"url": asset_url, "status": 0, "error": "failed"})\n')
-new_lines.append('\n')
-new_lines.append('        return {\n')
-new_lines.append('            "ok": True,\n')
-new_lines.append('            "target": target,\n')
-new_lines.append('            "html_size": len(html),\n')
-new_lines.append('            "assets_found": len(assets),\n')
-new_lines.append('            "assets_downloaded": len([a for a in downloaded if a.get("status", 0) == 200]),\n')
-new_lines.append('            "assets": downloaded[:10],\n')
-new_lines.append('            "summary": f"Cloned {target}: {len(assets)} assets found, {len([a for a in downloaded if a.get("status", 0) == 200])} downloaded",\n')
-new_lines.append('        }\n')
-new_lines.append('\n')
+part1 = content[:blender_end_pos]
+part2 = new_handlers  # from handlers_content.py
+part3 = content[ext_start:ext_end]  # original EXTENDED_HANDLERS dict
+part4 = content[ext_end:]  # rest of file
 
-# Add _website_analyzer function
-new_lines.append('async def _website_analyzer(params: dict[str, Any]) -> dict[str, Any]:\n')
-new_lines.append('    """Analyze a website\'s structure, technologies, and security posture."""\n')
-new_lines.append('    target = str(params.get("url", "")).strip()\n')
-new_lines.append('    if not target:\n')
-new_lines.append('        return {"ok": False, "error": "url is required"}\n')
-new_lines.append('\n')
-new_lines.append('    if not target.startswith(("http://", "https://")):\n')
-new_lines.append('        target = "https://" + target\n')
-new_lines.append('\n')
-new_lines.append('    fetch_result = await _fetch_url(target)\n')
-new_lines.append('    if not fetch_result.get("ok"):\n')
-new_lines.append('        return {\n')
-new_lines.append('            "ok": False,\n')
-new_lines.append('            "error": f"Could not fetch {target}: {fetch_result.get(\'error\', \'unknown error\')}",\n')
-new_lines.append('        }\n')
-new_lines.append('\n')
-new_lines.append('    headers = fetch_result.get("headers", {})\n')
-new_lines.append('    html = fetch_result.get("body", "")\n')
-new_lines.append('\n')
-new_lines.append('    # Detect technologies\n')
-new_lines.append('    technologies: list[str] = []\n')
-new_lines.append('    server = headers.get("server", "")\n')
-new_lines.append('    if server:\n')
-new_lines.append('        technologies.append(f"Server: {server}")\n')
-new_lines.append('\n')
-new_lines.append('    powered_by = headers.get("x-powered-by", "")\n')
-new_lines.append('    if powered_by:\n')
-new_lines.append('        technologies.append(f"Powered-By: {powered_by}")\n')
-new_lines.append('\n')
-new_lines.append('    # Detect CMS/framework patterns\n')
-new_lines.append('    if "wp-content" in html or "wordpress" in html.lower():\n')
-new_lines.append('        technologies.append("CMS: WordPress")\n')
-new_lines.append('    if "drupal" in html.lower():\n')
-new_lines.append('        technologies.append("CMS: Drupal")\n')
-new_lines.append('    if "joomla" in html.lower():\n')
-new_lines.append('        technologies.append("CMS: Joomla")\n')
-new_lines.append('    if "react" in html.lower() or "__next" in html.lower():\n')
-new_lines.append('        technologies.append("Framework: React/Next.js")\n')
-new_lines.append('    if "vue" in html.lower():\n')
-new_lines.append('        technologies.append("Framework: Vue.js")\n')
-new_lines.append('    if "angular" in html.lower():\n')
-new_lines.append('        technologies.append("Framework: Angular")\n')
-new_lines.append('    if "bootstrap" in html.lower():\n')
-new_lines.append('        technologies.append("Framework: Bootstrap")\n')
-new_lines.append('    if "jquery" in html.lower():\n')
-new_lines.append('        technologies.append("Library: jQuery")\n')
-new_lines.append('\n')
-new_lines.append('    # Count links, forms, images\n')
-new_lines.append('    import re\n')
-new_lines.append('    links = len(re.findall(r\'<a[^>]+href=\', html, re.IGNORECASE))\n')
-new_lines.append('    forms = len(re.findall(r\'<form[^>]+', html, re.IGNORECASE))\n')
-new_lines.append('    images = len(re.findall(r\'<img[^>]+', html, re.IGNORECASE))\n')
-new_lines.append('    scripts = len(re.findall(r\'<script[^>]+', html, re.IGNORECASE))\n')
-new_lines.append('    stylesheets = len(re.findall(r\'<link[^>]+rel=["\']stylesheet["\']', html, re.IGNORECASE))\n')
-new_lines.append('\n')
-new_lines.append('    # Check for forms without CSRF protection\n')
-new_lines.append('    csrf_protected = "csrf" in html.lower() or "csrfmiddlewaretoken" in html.lower()\n')
-new_lines.append('    forms_without_csrf = forms - (1 if csrf_protected else 0)\n')
-new_lines.append('\n')
-new_lines.append('        return {\n')
-new_lines.append('            "ok": True,\n')
-new_lines.append('            "target": target,\n')
-new_lines.append('            "status": fetch_result.get("status", 0),\n')
-new_lines.append('            "technologies": technologies,\n')
-new_lines.append('            "stats": {\n')
-new_lines.append('                "links": links,\n')
-new_lines.append('                "forms": forms,\n')
-new_lines.append('                "images": images,\n')
-new_lines.append('                "scripts": scripts,\n')
-new_lines.append('                "stylesheets": stylesheets,\n')
-new_lines.append('            },\n')
-new_lines.append('            "security": {\n')
-new_lines.append('                "has_csrf_protection": csrf_protected,\n')
-new_lines.append('                "forms_without_csrf": max(0, forms - (1 if csrf_protected else 0)),\n')
-new_lines.append('                "has_https": target.startswith("https://"),\n')
-new_lines.append('                "security_headers_present": sum(\n')
-new_lines.append('                    1\n')
-new_lines.append('                    for h in [\n')
-new_lines.append('                        "content-security-policy",\n')
-new_lines.append('                        "x-frame-options",\n')
-new_lines.append('                        "x-content-type-options",\n')
-new_lines.append('                        "strict-transport-security",\n')
-new_lines.append('                    ]\n')
-new_lines.append('                    if h.lower() in {k.lower() for k in headers.keys()}\n')
-new_lines.append('                ),\n')
-new_lines.append('            },\n')
-new_lines.append('            "summary": f"Analyzed {target}: {len(technologies)} technologies detected, {forms} forms, {links} links",\n')
-new_lines.append('        }\n')
-new_lines.append('\n')
+# Modify part3 to add new entries
+# Find the last entry before closing brace
+dict_lines = part3.split('\n')
+# Find the line with 'blender_inspect_blend'
+for i, line in enumerate(dict_lines):
+    if 'blender_inspect_blend' in line:
+        # Insert after this line
+        dict_lines.insert(i+1, '''    # Math Engine
+    "math_symbolic": _math_symbolic,
+    "math_numeric": _math_numeric,
+    "math_geometry": _math_geometry,
+    "math_theorem": _math_theorem,
+    "math_autodiff": _math_autodiff,
+    "math_optimize": _math_optimize,
+    # Physics Engine
+    "physics_classical": _physics_classical,
+    "physics_integrate": _physics_integrate,
+    "physics_rigid_body": _physics_rigid_body,
+    "physics_diff": _physics_diff,
+    # Reasoning Engine
+    "reasoning_logic": _reasoning_logic,
+    "reasoning_probabilistic": _reasoning_probabilistic,
+    "reasoning_causal": _reasoning_causal,
+    "reasoning_symbolic": _reasoning_symbolic,''')
+        break
 
-# Write the file
+new_dict = '\n'.join(dict_lines)
+
+final_content = content[:blender_end_pos] + '\n\n' + new_handlers + '\n\n' + new_dict + content[ext_end:]
+
 with open('src/nexus/infrastructure/adapters/execution/extended_tools.py', 'w') as f:
-    f.writelines(new_lines)
+    f.write(final_content)
 
-print(f'Wrote {len(new_lines)} lines')
+print('Done!')

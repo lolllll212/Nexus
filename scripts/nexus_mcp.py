@@ -14,8 +14,12 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -473,6 +477,68 @@ TOOLS_SPEC = [
             "properties": {},
         },
     },
+    # ── The NEXUS backend itself ──────────────────────────────────────────────
+    # The tools above drive the multi-agent coordination plane. These talk to
+    # the running NEXUS backend so an MCP client (Claude Desktop, Claude Code)
+    # can use the actual brain: its conscious loop, its private SearXNG search
+    # and its memory graph.
+    {
+        "name": "nexus_chat",
+        "description": (
+            "Send a message to the NEXUS conscious loop and get its answer. "
+            "Full ReAct turn: NEXUS can call its own tools (web search, memory, "
+            "sandbox) and reason over the results."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "message": {"type": "string", "description": "The message to send to NEXUS"},
+                "session_id": {
+                    "type": "string",
+                    "description": "Optional session id, to continue an existing conversation",
+                },
+            },
+            "required": ["message"],
+        },
+    },
+    {
+        "name": "nexus_web_search",
+        "description": (
+            "Search the web through NEXUS's private self-hosted SearXNG instance. "
+            "Returns titles, urls and snippets - no paid search API involved."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "What to search for"},
+                "max_results": {
+                    "type": "integer",
+                    "description": "How many results to return (1-10, default 5)",
+                },
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "nexus_memory_search",
+        "description": "Search NEXUS's memory graph for what it knows about a topic",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "What to recall"},
+                "limit": {"type": "integer", "description": "How many memories to return (default 10)"},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "nexus_status",
+        "description": "Check whether the NEXUS backend is reachable and what it has loaded",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+        },
+    },
 ]
 
 
@@ -495,9 +561,167 @@ def _exec_with_redirect(func: Any, *args: Any, **kwargs: Any) -> str:
     return buf.getvalue().strip()
 
 
+# ── The NEXUS backend over HTTP ───────────────────────────────────────────────
+# The MCP server is a thin client: the brain lives in the running backend. These
+# helpers talk to its API instead of loading a second copy of the whole
+# container (and a second LLM client) into the stdio process.
+
+
+def _nexus_api_url() -> str:
+    """Base URL of the NEXUS backend the MCP server talks to."""
+    return os.environ.get("NEXUS_API_URL", "http://127.0.0.1:8000").rstrip("/")
+
+
+def _nexus_api_key() -> str:
+    """API key for the NEXUS backend (matches NEXUS_API_KEYS in .env)."""
+    return os.environ.get("NEXUS_API_KEY", "sk-local-dev")
+
+
+def _nexus_api(
+    method: str,
+    path: str,
+    payload: dict[str, Any] | None = None,
+    timeout: float = 180.0,
+) -> tuple[int, Any]:
+    """Call the NEXUS backend API.
+
+    Returns ``(status, body)`` where ``status`` is 0 when the backend could not
+    be reached at all. Nothing is printed - stdout is the protocol channel.
+    """
+    url = f"{_nexus_api_url()}{path}"
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    request = urllib.request.Request(url, data=data, method=method)
+    request.add_header("X-API-Key", _nexus_api_key())
+    request.add_header("Accept", "application/json")
+    if data is not None:
+        request.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read().decode("utf-8", "replace")
+            status = int(response.status)
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", "replace")
+        status = int(exc.code)
+    except Exception as exc:
+        return 0, {"error": f"NEXUS backend unreachable at {url}: {exc}"}
+    try:
+        return status, json.loads(raw)
+    except (json.JSONDecodeError, ValueError):
+        return status, {"raw": raw[:2000]}
+
+
+def _backend_unreachable(body: Any) -> str:
+    detail = body.get("error") if isinstance(body, dict) else str(body)
+    return (
+        f"NEXUS backend is not reachable at {_nexus_api_url()} ({detail}).\n"
+        "Start it first:\n"
+        "  python -m uvicorn nexus.infrastructure.api.main:app --host 127.0.0.1 --port 8000"
+    )
+
+
 def handle_tool_call(name: str, arguments: dict[str, Any]) -> str:
     """Dispatch an MCP tool call to the corresponding Nexus implementation."""
     state = load_state()
+
+    # ── The NEXUS backend itself (what Claude Desktop / Claude Code use) ─────
+    if name == "nexus_status":
+        status, body = _nexus_api("GET", "/v1/system/health", timeout=15)
+        if status == 0:
+            return _backend_unreachable(body)
+        if status != 200:
+            return f"NEXUS health check failed (HTTP {status}): {json.dumps(body)[:400]}"
+        components = body.get("components") or {}
+        return "\n".join(
+            [
+                f"NEXUS backend: {body.get('status', 'unknown')}",
+                f"api url: {_nexus_api_url()}",
+                f"tools loaded: {body.get('tools_loaded', '?')}",
+                "components: " + ", ".join(f"{k}={v}" for k, v in components.items()),
+            ]
+        )
+
+    if name == "nexus_chat":
+        message = str(arguments.get("message") or "").strip()
+        if not message:
+            return "nexus_chat needs a non-empty 'message'."
+        payload: dict[str, Any] = {"message": message}
+        session_id = arguments.get("session_id")
+        if session_id:
+            payload["session_id"] = str(session_id)
+        status, body = _nexus_api("POST", "/v1/chat", payload, timeout=300)
+        if status == 0:
+            return _backend_unreachable(body)
+        if status != 200:
+            return f"NEXUS chat failed (HTTP {status}): {json.dumps(body)[:800]}"
+        answer = str(body.get("response") or "").strip()
+        if not answer:
+            answer = json.dumps(body)[:1500]
+        footer = []
+        if body.get("session_id"):
+            footer.append(f"session_id: {body['session_id']}")
+        if body.get("model"):
+            footer.append(f"model: {body['model']} ({body.get('provider_status') or 'unknown'})")
+        if body.get("tools_used"):
+            footer.append(f"tools used: {body['tools_used']}")
+        if body.get("memories_recalled"):
+            footer.append(f"memories recalled: {body['memories_recalled']}")
+        return answer + ("\n\n---\n" + "\n".join(footer) if footer else "")
+
+    if name == "nexus_web_search":
+        query = str(arguments.get("query") or "").strip()
+        if not query:
+            return "nexus_web_search needs a non-empty 'query'."
+        try:
+            max_results = max(1, min(10, int(arguments.get("max_results") or 5)))
+        except (TypeError, ValueError):
+            max_results = 5
+        status, body = _nexus_api(
+            "POST",
+            "/v1/tools/execute",
+            {"tool_id": "web_search", "params": {"query": query, "max_results": max_results}},
+            timeout=180,
+        )
+        if status == 0:
+            return _backend_unreachable(body)
+        if status != 200:
+            return f"NEXUS web search failed (HTTP {status}): {json.dumps(body)[:600]}"
+        result = body.get("result") if isinstance(body, dict) else {}
+        result = result or {}
+        results = result.get("results") or []
+        lines = [f"query: {query}", f"source: {result.get('source') or 'none'}"]
+        if result.get("error"):
+            lines.append(f"error: {result['error']}")
+        for index, item in enumerate(results, 1):
+            lines.append(f"{index}. {item.get('title', '')}")
+            lines.append(f"   {item.get('url', '')}")
+            snippet = str(item.get("snippet") or "").strip()
+            if snippet:
+                lines.append(f"   {snippet[:300]}")
+        if not results:
+            lines.append("(no results)")
+        return "\n".join(lines)
+
+    if name == "nexus_memory_search":
+        query = str(arguments.get("query") or "").strip()
+        if not query:
+            return "nexus_memory_search needs a non-empty 'query'."
+        try:
+            limit = max(1, min(50, int(arguments.get("limit") or 10)))
+        except (TypeError, ValueError):
+            limit = 10
+        encoded = urllib.parse.urlencode({"query": query, "limit": limit})
+        status, body = _nexus_api("GET", f"/v1/memory/search?{encoded}", timeout=30)
+        if status == 0:
+            return _backend_unreachable(body)
+        if status != 200:
+            return f"NEXUS memory search failed (HTTP {status}): {json.dumps(body)[:600]}"
+        memories = body if isinstance(body, list) else []
+        if not memories:
+            return f"NEXUS remembers nothing about '{query}' yet."
+        lines = [f"NEXUS memories for '{query}':"]
+        for item in memories:
+            lines.append(f"- [{item.get('memory_type', '?')}] {item.get('content', '')}")
+        return "\n".join(lines)
 
     if name == "next_task":
         agent = arguments.get("agent_id", "unassigned")

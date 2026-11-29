@@ -91,7 +91,10 @@ _TOOL_CATEGORIES: dict[str, str] = {
     "base64_encode": "utilities",
     "system_info": "system",
     "memory_graph_query": "memory",
+    "blueprint_save": "memory",
+    "blueprint_query": "memory",
     "process_multimodal_media": "multimodal",
+    "rea": "analysis",
 }
 
 

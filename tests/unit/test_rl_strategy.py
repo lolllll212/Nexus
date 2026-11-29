@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 from nexus.application.tools.rl_strategy import RLStrategySelector
 from nexus.domain.ports.cognition import ActionPolicyStore
-from nexus.infrastructure.adapters.execution import extended_tools
+from nexus.infrastructure.adapters.execution import extended_tools, searxng_instances
 from nexus.infrastructure.adapters.execution.extended_tools import (
     _categorize_duckduckgo_error,
     _categorize_searxng_error,
@@ -358,6 +358,9 @@ def test_configured_local_searxng_is_allowed_past_the_ssrf_guard(monkeypatch) ->
 def test_duckduckgo_is_used_when_no_searxng_is_configured(monkeypatch) -> None:
     monkeypatch.delenv("SEARXNG_URL", raising=False)
     monkeypatch.delenv("NEXUS_SEARXNG_URL", raising=False)
+    # The checkout's own .env may declare a private instance; ignore it so the
+    # test means what it says.
+    monkeypatch.setattr(searxng_instances, "file_env_values", lambda: {})
 
     def fake_fetch(url: str, **_kwargs: object) -> dict[str, object]:
         body = "<html><body>no results here</body></html>"
@@ -408,3 +411,157 @@ def test_searxng_json_mentioning_captcha_is_not_thrown_away(monkeypatch) -> None
 
     assert result["source"] == "searxng"
     assert result["results"] == [{"title": "Real Result", "url": "https://example.com/x", "snippet": "ok"}]
+
+
+# ---------------------------------------------------------------------------
+# Instance resolution: a stale ambient SEARXNG_URL must not be able to take
+# web search down.
+# ---------------------------------------------------------------------------
+
+
+def _http_result(body: str, status: int = 200, url: str = "http://x") -> dict[str, object]:
+    return {
+        "status": status,
+        "body": body,
+        "headers": {"Content-Type": "application/json"},
+        "final_url": url,
+        "truncated": False,
+        "bytes_read": len(body),
+    }
+
+
+def test_stale_public_ambient_url_does_not_shadow_the_private_instance(monkeypatch) -> None:
+    """A stale ambient public URL must not out-rank the private instance.
+
+    ``load_dotenv(override=False)`` lets the ambient environment win over the
+    project's ``.env``, so a leftover public mirror in a long-lived shell used
+    to take the whole search capability down with its HTTP 429.
+    """
+    monkeypatch.setenv("SEARXNG_URL", "https://searx.tiekoetter.com")
+    monkeypatch.setattr(
+        searxng_instances, "file_env_values", lambda: {"SEARXNG_URL": "http://localhost:8080"}
+    )
+
+    seen: list[str] = []
+
+    def fake_fetch(url: str, **_kwargs: object) -> dict[str, object]:
+        seen.append(url)
+        return _http_result(_SEARXNG_JSON, url=url)
+
+    monkeypatch.setattr(extended_tools, "safe_http_fetch_detailed", fake_fetch)
+    result = asyncio.run(_web_search({"query": "fastapi tutorial", "max_results": 5}))
+
+    assert result["source"] == "searxng"
+    assert len(result["results"]) == 2
+    # The private instance answered first; the stale public URL was never used.
+    assert seen[0].startswith("http://localhost:8080/search")
+    assert all("searx.tiekoetter.com" not in url for url in seen)
+
+
+def test_failing_private_instance_falls_through_to_the_next_one(monkeypatch) -> None:
+    """One broken instance must not end the search - the next one gets a turn."""
+    monkeypatch.setenv("SEARXNG_URL", "http://private-a:8080")
+    monkeypatch.setattr(
+        searxng_instances, "file_env_values", lambda: {"SEARXNG_URL": "http://private-b:8080"}
+    )
+
+    seen: list[str] = []
+
+    def fake_fetch(url: str, **_kwargs: object) -> dict[str, object]:
+        seen.append(url)
+        if url.startswith("http://private-a:8080"):
+            return _http_result("rate limited", status=429, url=url)
+        return _http_result(_SEARXNG_JSON, url=url)
+
+    monkeypatch.setattr(extended_tools, "safe_http_fetch_detailed", fake_fetch)
+    result = asyncio.run(_web_search({"query": "fastapi tutorial", "max_results": 5}))
+
+    assert result["source"] == "searxng"
+    assert len(result["results"]) == 2
+    assert any(url.startswith("http://private-a:8080") for url in seen)
+    assert any(url.startswith("http://private-b:8080") for url in seen)
+
+
+def test_a_challenge_page_from_one_instance_does_not_end_the_search(monkeypatch) -> None:
+    """A CAPTCHA page is a failure of that instance, not of the whole chain."""
+    monkeypatch.setenv("SEARXNG_URL", "http://private-a:8080")
+    monkeypatch.setattr(
+        searxng_instances, "file_env_values", lambda: {"SEARXNG_URL": "http://private-b:8080"}
+    )
+
+    seen: list[str] = []
+
+    def fake_fetch(url: str, **_kwargs: object) -> dict[str, object]:
+        seen.append(url)
+        if url.startswith("http://private-a:8080"):
+            return _http_result("<html>please complete the following challenge</html>", url=url)
+        return _http_result(_SEARXNG_JSON, url=url)
+
+    monkeypatch.setattr(extended_tools, "safe_http_fetch_detailed", fake_fetch)
+    result = asyncio.run(_web_search({"query": "fastapi tutorial", "max_results": 5}))
+
+    assert result["source"] == "searxng"
+    assert len(result["results"]) == 2
+    assert any(url.startswith("http://private-b:8080") for url in seen)
+
+
+def test_public_mirrors_are_still_tried_after_the_private_instance_fails(monkeypatch) -> None:
+    """A failing private instance must not stop the chain before the mirrors."""
+    monkeypatch.setenv("SEARXNG_URL", "http://private-a:8080")
+    monkeypatch.setattr(searxng_instances, "file_env_values", lambda: {})
+
+    seen: list[str] = []
+
+    def fake_fetch(url: str, **_kwargs: object) -> dict[str, object]:
+        seen.append(url)
+        if "duckduckgo.com" in url:
+            return _http_result("<html>unusual traffic</html>", url=url)
+        if url.startswith("http://private-a:8080"):
+            return _http_result("rate limited", status=429, url=url)
+        if url.startswith("https://searx.be"):
+            return _http_result(_SEARXNG_JSON, url=url)
+        return _http_result("rate limited", status=429, url=url)
+
+    monkeypatch.setattr(extended_tools, "safe_http_fetch_detailed", fake_fetch)
+    result = asyncio.run(_web_search({"query": "fastapi tutorial", "max_results": 5}))
+
+    assert result["source"] == "searxng"
+    assert len(result["results"]) == 2
+    assert any(url.startswith("https://searx.be") for url in seen)
+
+
+def test_resolver_ranks_private_instances_before_public_mirrors() -> None:
+    instances = searxng_instances.resolve_instances(
+        env={"SEARXNG_URL": "https://searx.tiekoetter.com"},
+        file_env={"SEARXNG_URL": "http://localhost:8080"},
+    )
+
+    kinds = [i.kind for i in instances]
+    assert kinds[0] == searxng_instances.PRIVATE
+    assert instances[0].url == "http://localhost:8080"
+    assert instances[0].allow_local is True
+    # The stale public URL is still known - as a last-resort mirror.
+    public_urls = [i.url for i in instances if i.kind == searxng_instances.PUBLIC]
+    assert "https://searx.tiekoetter.com" in public_urls
+    assert public_urls[-1] == "https://searx.space"
+
+
+def test_resolver_prefers_the_ambient_private_instance_over_the_file_one() -> None:
+    """A deployment's environment still wins over the file - both are private."""
+    instances = searxng_instances.resolve_instances(
+        env={"SEARXNG_URL": "http://deploy:8080"},
+        file_env={"SEARXNG_URL": "http://localhost:8080"},
+    )
+
+    private = [i.url for i in instances if i.kind == searxng_instances.PRIVATE]
+    assert private == ["http://deploy:8080", "http://localhost:8080"]
+
+
+def test_resolver_deduplicates_the_same_instance() -> None:
+    instances = searxng_instances.resolve_instances(
+        env={"SEARXNG_URL": "http://localhost:8080"},
+        file_env={"SEARXNG_URL": "http://localhost:8080/"},
+    )
+
+    private = [i.url for i in instances if i.kind == searxng_instances.PRIVATE]
+    assert private == ["http://localhost:8080"]

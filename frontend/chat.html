@@ -133,6 +133,8 @@
     border: 1px solid #33333d; color: var(--success-muted); background: #1a1a20;
   }
   .chip.tool { border-color: rgba(33,33,43,1); color: var(--accent); background: #1a1a20; }
+  .chip.tool.rea { border-color: rgba(0,240,255,.35); color: #7dffd9; background: #0b1a1c; }
+  .chip.tool.blueprint { border-color: rgba(168,85,247,.35); color: #c9a8ff; background: #17101f; }
   .chip.stat { border-color: #33333d; color: #d8d8dd; background: #161619; }
   .chip.stat .val { font-weight: 700; color: #f59e0b; }
 
@@ -1142,7 +1144,10 @@ function addMsg(role, text, extras, totalTokens, elapsedSeconds) {
   let chips = '';
   if (extras) {
     const bits = [];
-    (extras.tools_used || []).forEach(t => bits.push('<span class="chip tool">' + escapeHtml(t) + '</span>'));
+    (extras.tools_used || []).forEach(t => {
+      const cls = t === 'rea' ? ' rea' : t.indexOf('blueprint_') === 0 ? ' blueprint' : '';
+      bits.push('<span class="chip tool' + cls + '">' + escapeHtml(t) + '</span>');
+    });
     if (extras.memories_recalled) bits.push('<span class="chip">' + extras.memories_recalled + ' memories</span>');
     if (extras.nodes && extras.nodes.length) bits.push('<span class="chip">' + extras.nodes.length + ' nodes</span>');
     if (bits.length) chips = '<div class="chips">' + bits.join('') + '</div>';
@@ -1319,6 +1324,8 @@ async function ask(text) {
         else if (toolId.includes('write') || toolId.includes('edit') || toolId === 'create_file') toolClass = 'write';
         else if (toolId.includes('shell') || toolId === 'run_shell') toolClass = 'shell';
         else if (toolId.includes('search')) toolClass = 'search';
+        else if (toolId === 'rea') toolClass = 'search';
+        else if (toolId.indexOf('blueprint_') === 0) toolClass = 'read';
         else toolClass = 'edit';
         
         // Create tool call card

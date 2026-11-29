@@ -66,7 +66,7 @@ nexus train <add|search|...> # coding-training data CLI
   status, and how to enable each landed space
 - [NEXUS as an API](api.md) - the OpenAI-compatible surface: point any
   OpenAI client at `/v1/chat/completions` and get the conscious loop
-- [MCP Server](mcp.md) - standard JSON-RPC 2.0 over stdio; 18 tools + 5
+- [MCP Server](mcp.md) - standard JSON-RPC 2.0 over stdio; 28 tools + 5
   resources for any MCP client
 - [REA (Reverse Engineer Anything)](rea.md) - vendored reverse-engineering MCP
   server under `vendor/rea/`, built and registered alongside `nexus`

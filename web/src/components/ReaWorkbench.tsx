@@ -22,6 +22,12 @@ import {
   BlueprintSaveRequest,
 } from '../api';
 
+/** Blueprint text starts with `BLUEPRINT: <title>`; the API has no title field. */
+function readBlueprintTitle(bp: Blueprint): string {
+  const first = (bp.text || '').split('\n')[0] || '';
+  return first.replace(/^BLUEPRINT:\s*/i, '').trim() || 'Untitled';
+}
+
 interface ReaWorkbenchProps {
   isOpen: boolean;
   onClose: () => void;
@@ -46,6 +52,7 @@ export const ReaWorkbench: React.FC<ReaWorkbenchProps> = ({
   const [blueprintFiles, setBlueprintFiles] = useState<string>('');
   const [blueprintVerify, setBlueprintVerify] = useState<string>('');
   const [blueprintTags, setBlueprintTags] = useState<string>('rea');
+  const [blueprintQuery, setBlueprintQuery] = useState<string>('');
 
   // Load available REA tools on open
   useEffect(() => {
@@ -59,9 +66,9 @@ export const ReaWorkbench: React.FC<ReaWorkbenchProps> = ({
   }, [isOpen]);
 
   // Load blueprints
-  const loadBlueprints = useCallback(async () => {
+  const loadBlueprints = useCallback(async (query?: string) => {
     try {
-      const data = await fetchBlueprints(undefined, 10);
+      const data = await fetchBlueprints(query?.trim() || undefined, 10);
       setBlueprints(data.blueprints);
     } catch {
       setBlueprints([]);
@@ -71,6 +78,10 @@ export const ReaWorkbench: React.FC<ReaWorkbenchProps> = ({
   useEffect(() => {
     loadBlueprints();
   }, [loadBlueprints]);
+
+  const handleRecallBlueprints = async () => {
+    await loadBlueprints(blueprintQuery);
+  };
 
   const toolNames = Object.keys(tools);
 
@@ -365,6 +376,25 @@ export const ReaWorkbench: React.FC<ReaWorkbenchProps> = ({
             <Save className="w-3 h-3" /> <span>SAVE BLUEPRINT</span>
           </button>
 
+          <div className="flex gap-2">
+            <input
+              value={blueprintQuery}
+              onChange={(e) => setBlueprintQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleRecallBlueprints();
+              }}
+              placeholder="Recall blueprints by topic (e.g. native pe)"
+              className="flex-1 p-2 rounded-xl bg-slate-950 border border-slate-800 text-[10.5px] font-mono text-emerald-200 focus:outline-none focus:border-emerald-400"
+            />
+            <button
+              onClick={() => void handleRecallBlueprints()}
+              title="Recall matching blueprints"
+              className="px-3 rounded-xl bg-[#00ff88]/10 border border-[#00ff88]/30 text-emerald-400 cursor-pointer hover:bg-[#00ff88]/20"
+            >
+              <Search className="w-3 h-3" />
+            </button>
+          </div>
+
           <div className="mt-2">
             <div className="text-[9px] text-slate-400 uppercase tracking-widest font-semibold mb-1">SAVED BLUEPRINTS</div>
             {blueprints.length === 0 ? (
@@ -373,7 +403,7 @@ export const ReaWorkbench: React.FC<ReaWorkbenchProps> = ({
               blueprints.map((bp) => (
                 <div key={bp.id} className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-[10px] text-slate-300">
                   <div className="flex justify-between mb-1">
-                    <span className="text-emerald-400 font-bold">{bp.title || 'Untitled'}</span>
+                    <span className="text-emerald-400 font-bold">{readBlueprintTitle(bp)}</span>
                     <span className="text-[#ff4d4d]">{bp.agent}</span>
                   </div>
                   <div className="text-[9px] text-slate-500 truncate max-w-[200px]">{bp.text}</div>

@@ -148,15 +148,15 @@ class GarbageCollector:
     
     def gc(self, current_vv: VersionVector) -> List[str]:
         """Perform garbage collection. Returns list of keys GC'd."""
-        gc'd_keys = []
+        gc_d_keys = []
         keys_to_check = list(self.tombstones.keys())
         
         for key in keys_to_check:
             if self.can_gc_key(key, current_vv):
                 del self.tombstones[key]
-                gc'd_keys.append(key)
+                gc_d_keys.append(key)
         
-        return gc'd_keys
+        return gc_d_keys
     
     def to_json(self) -> dict[str, Any]:
         return {

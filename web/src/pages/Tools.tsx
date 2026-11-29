@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  Terminal,
   Wrench,
   X,
 } from 'lucide-react';
@@ -33,10 +34,18 @@ import {
   PageHeader,
   Spinner,
 } from '@components/ui';
+import { ReaWorkbench } from '@components/ReaWorkbench';
 import { formatNumber } from '@utils/format';
 import './Tools.css';
 
 type StatusFilter = 'all' | 'active' | 'pending';
+
+/** Starter params so the built-in runner is usable without reading JSON docs. */
+const TOOL_PARAM_PRESETS: Record<string, Record<string, unknown>> = {
+  rea: { command: 'capabilities' },
+  blueprint_query: { query: '', k: 3 },
+  blueprint_save: { title: '', goal: '' },
+};
 
 function statusLabel(tool: Tool): { text: string; tone: 'active' | 'pending' | 'off' } {
   if (tool.requires_approval) return { text: 'Needs approval', tone: 'pending' };
@@ -62,6 +71,7 @@ const Tools: React.FC = () => {
   const [executing, setExecuting] = useState(false);
   const [execError, setExecError] = useState<string | null>(null);
   const [execResult, setExecResult] = useState<string | null>(null);
+  const [workbenchOpen, setWorkbenchOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -113,7 +123,7 @@ const Tools: React.FC = () => {
     setRunning(tool);
     setExecError(null);
     setExecResult(null);
-    setParamsText('{}');
+    setParamsText(JSON.stringify(TOOL_PARAM_PRESETS[tool.id] ?? {}, null, 2));
   };
 
   const closeRunner = () => {
@@ -160,10 +170,16 @@ const Tools: React.FC = () => {
         title="Tools"
         subtitle={`${tools.length} tool${tools.length === 1 ? '' : 's'} registered on this instance. Tools are built in, not installed.`}
         actions={
-          <button type="button" className="nx-btn" onClick={() => void load()} disabled={loading}>
-            <RefreshCw size={15} className={loading ? 'nx-spin' : undefined} aria-hidden="true" />
-            Refresh
-          </button>
+          <>
+            <button type="button" className="nx-btn" onClick={() => setWorkbenchOpen(true)}>
+              <Terminal size={15} aria-hidden="true" />
+              REA Workbench
+            </button>
+            <button type="button" className="nx-btn" onClick={() => void load()} disabled={loading}>
+              <RefreshCw size={15} className={loading ? 'nx-spin' : undefined} aria-hidden="true" />
+              Refresh
+            </button>
+          </>
         }
       />
 
@@ -414,6 +430,8 @@ const Tools: React.FC = () => {
           )}
         </div>
       </Modal>
+
+      <ReaWorkbench isOpen={workbenchOpen} onClose={() => setWorkbenchOpen(false)} />
     </div>
   );
 };
