@@ -24,6 +24,28 @@ def _stub_rea_build(root) -> None:
     dist.write_text("// stub", encoding="utf-8")
 
 
+def _rea_built() -> bool:
+    """The vendored entrypoint AND its build output are present.
+
+    ``vendor/rea/dist`` is gitignored (build output), so a clean checkout has
+    the entrypoint but no build - the end-to-end cases must skip there.
+    """
+    root = rea_tools._repo_root()
+    return (
+        root is not None
+        and (root / rea_tools.REA_ENTRY_RELATIVE).is_file()
+        and (root / rea_tools.REA_DIST_RELATIVE).is_file()
+        and rea_tools._find_node() is not None
+    )
+
+
+REA_BUILT = _rea_built()
+REA_SKIP = pytest.mark.skipif(
+    not REA_BUILT,
+    reason="vendored REA build (vendor/rea/dist) is missing; run python scripts/setup_rea.py",
+)
+
+
 @pytest.fixture
 def blueprint_store(monkeypatch, tmp_path):
     store = AgentMemoryStore(tmp_path / "agent_memory.json")
@@ -96,10 +118,7 @@ async def test_rea_requires_the_target_to_exist(monkeypatch, tmp_path):
     assert "path does not exist" in result["error"]
 
 
-@pytest.mark.skipif(
-    rea_tools._repo_root() is None or rea_tools._find_node() is None,
-    reason="REA is not built or no Node runtime is available",
-)
+@REA_SKIP
 async def test_rea_capabilities_end_to_end():
     # The real capabilities payload is ~50 KB, above the tool's 24 KB default.
     result = await rea_tools.rea_tool(
@@ -185,10 +204,7 @@ async def test_executor_accepts_action_alias_for_rea():
     assert "not an allowed read-only REA command" in result["error"]
 
 
-@pytest.mark.skipif(
-    rea_tools._repo_root() is None or rea_tools._find_node() is None,
-    reason="REA is not built or no Node runtime is available",
-)
+@REA_SKIP
 async def test_executor_runs_rea_with_string_args():
     result = await _executor().execute(
         "rea", {"action": "capabilities", "args": "--json", "max_output_chars": 2000}
@@ -269,10 +285,7 @@ async def test_rea_mcp_rejects_malformed_arguments():
     assert "JSON object" in result["error"]
 
 
-@pytest.mark.skipif(
-    rea_tools._repo_root() is None or rea_tools._find_node() is None,
-    reason="REA is not built or no Node runtime is available",
-)
+@REA_SKIP
 async def test_rea_mcp_lists_the_real_catalog():
     result = await rea_tools.rea_mcp_tool({"timeout": 120})
     assert result["count"] >= 200, result

@@ -165,6 +165,15 @@ def _run_rea(params: dict[str, Any]) -> dict[str, Any]:
             "allowed_commands": _allowed_commands(),
         }
 
+    # The write-argument guard runs before every availability check: a
+    # forbidden argument must be rejected even when the vendored build or the
+    # Node runtime is missing, so the read-only guarantee never depends on the
+    # binary being present (vendor/rea/dist is gitignored, so a clean checkout
+    # has no build).
+    args, args_error = _as_args(params.get("args"))
+    if args_error:
+        return {"error": args_error}
+
     root = _repo_root()
     if root is None:
         return {"error": "vendored REA not found; expected vendor/rea/scripts/rea.mjs"}
@@ -192,9 +201,6 @@ def _run_rea(params: dict[str, Any]) -> dict[str, Any]:
             return {"error": f"path does not exist: {target_path}"}
         argv.append(str(target_path))
 
-    args, args_error = _as_args(params.get("args"))
-    if args_error:
-        return {"error": args_error}
     # REA prints TOON on a terminal and JSON only when asked; the agent always
     # wants the structured form (and --json also switches piped output to compact).
     if "--json" not in args:
