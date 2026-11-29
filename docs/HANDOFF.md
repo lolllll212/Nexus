@@ -1547,3 +1547,20 @@ HANDOFF
   verify: 365 targeted tests passed; test_coding_power_tools 9 passed; full suite 1763 passed / 3 skipped / 1 xfailed (450.96s)
   notes: extended_tools.py, registry_tool_executor.py, react_prompt.py and docs/architecture-map.md also carry the other agent's uncommitted rea/rea_mcp/blueprint_save/blueprint_query/inspect_local_web registrations — they ride along in the same commit because tests/eval/test_react_prompt.py requires every advertised tool to resolve. The running API server still serves the older commit (88 tools) until restarted.
 ```
+
+### 2026-11-29 13:50 — astra (opencode)
+**Task:** Commit the rest of the shared tree's repo work (user request "commit them also") and make it clean-checkout safe. `f502373` rides along the other agents' unstaged changes: routes/tools.py, web ReaWorkbench/Tools pages, frontend pages, docs (rea.md, mcp.md, index.md, SEARXNG_SETUP.md), scripts/nexus_mcp.py + install_claude_desktop_mcp.ps1, tests/unit/test_nexus_mcp.py + test_rl_strategy.py updates, fix_extended_tools.py, the crdt operations.py and robotic_car .ino edits, the new tests test_rea_agent_tool.py / test_local_web_tools.py / test_lru_cache.py (lint-fixed), lru_cache.py (the lru test imports the root module, so the pair is committed together), and the stale LFS gist deletion. Deliberately NOT committed: the ~265 MB of demo/personal dirs (projects/*, project/, nexus/, sajjan-game/, DAV-SCHOOL-..., the speech .md) and the remaining one-off root scratch scripts. `4ef17a6` fixes what a clean checkout exposed: vendor/rea/dist is a gitignored build output, so the REA end-to-end tests skipped on the wrong predicate and the write-argument guard only fired when the binary was built — the guard in `_run_rea` now runs before every availability check and the skipif checks the built dist.
+**Files:** the 23 files of `f502373` plus src/nexus/infrastructure/adapters/execution/rea_tools.py and tests/unit/test_rea_agent_tool.py in `4ef17a6`
+**Status:** done
+**Next:** nothing blocking.
+**Needs:** none
+**Verify:** working-tree full suite 1763 passed / 3 skipped / 1 xfailed; clean extraction of master tip `4ef17a6` full suite 1756 passed / 9 skipped / 1 xfailed (the single failure, test_holo_props_lists_glb, is an artifact of excluding LFS *.glb from the archive — it passes in the real tree); test_rea_agent_tool.py 38 passed; web tsc exit 0; ruff/black clean on the touched files.
+
+```
+HANDOFF
+  task: commit the remaining repo work and push to master
+  branch: work/opencode-claude-theme-toolcalling; master fast-forwarded 12c207b..4ef17a6 (no remote configured, local push only)
+  files: 23 files in f502373 + rea_tools.py and test_rea_agent_tool.py in 4ef17a6
+  verify: clean-checkout full suite on 4ef17a6 = 1756 passed / 9 skipped / 1 xfailed (1 failure is the LFS-excluded .glb test, green in the real tree)
+  notes: projects/blender-simple-project submodule shows only dirty content (gitlink unchanged) and was left alone; demo/personal dirs and root scratch scripts stay uncommitted by request.
+```
