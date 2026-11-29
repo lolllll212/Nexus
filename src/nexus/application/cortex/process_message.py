@@ -76,6 +76,7 @@ from nexus.domain.value_objects.execution_quality import (
     build_quality_repair_prompt,
     current_tool_outcomes,
     looks_like_unfinished_plan,
+    tool_result_failed,
 )
 from nexus.domain.value_objects.schema import JSONSchema
 from nexus.domain.value_objects.solution_brief import build_solution_brief
@@ -384,6 +385,78 @@ def _request_tokens(text: str) -> set[str]:
     }
 
 
+# ── Parallel tool-call failure handling ───────────────────────────────────
+# A turn runs its tool calls concurrently. One call that raised used to
+# propagate out of ``asyncio.gather`` and end the whole turn, so four good
+# results were lost because a fifth tool crashed. Failures are contained per
+# call, transient ones are retried once, and the turn carries a single digest
+# naming every failed call so the model cannot answer as if all of them worked.
+#
+# Only read-only tools are retried: replaying a write after a timeout could
+# apply the same edit twice, so a failed mutation is reported instead.
+_RETRYABLE_TOOL_IDS = frozenset(
+    {
+        "code_diagnostics",
+        "code_search_semantic",
+        "csv_query",
+        "current_datetime",
+        "deep_research",
+        "directory_tree",
+        "file_outline",
+        "find_databases",
+        "find_files",
+        "find_symbol",
+        "git_diff",
+        "git_info",
+        "git_log",
+        "grep",
+        "http_request",
+        "json_query",
+        "list_directory",
+        "memory_graph_query",
+        "port_check",
+        "project_checks",
+        "project_scan",
+        "pytest_runner",
+        "query_database",
+        "read_file",
+        "read_files",
+        "regex_extract",
+        "release_readiness",
+        "secret_scan",
+        "system_info",
+        "web_fetch",
+        "web_markdown",
+        "web_search",
+    }
+)
+# Transient signals only. A missing file, a bad argument or a denied approval
+# will fail again on retry, and retrying it just doubles the turn's latency.
+_RETRYABLE_FAILURE_RE = re.compile(
+    r"(?:timed? ?out|timeout|rate.?limit|too many requests|\b429\b|\b50[0234]\b|"
+    r"temporar|connection (?:reset|aborted|refused)|network is unreachable|"
+    r"try again|service unavailable|bad gateway|gateway timeout|"
+    r"remote end closed|eof occurred|ssl.*(?:eof|handshake))",
+    re.IGNORECASE,
+)
+_TOOL_RETRY_ATTEMPTS = 2
+_TOOL_RETRY_BACKOFF_SECONDS = 0.4
+
+
+def _is_retryable_tool_failure(tool_name: str, result: Any) -> bool:
+    """Whether re-issuing this call could plausibly succeed."""
+    if tool_name not in _RETRYABLE_TOOL_IDS or not tool_result_failed(result):
+        return False
+    detail = json.dumps(result, default=str) if isinstance(result, dict) else str(result or "")
+    return bool(_RETRYABLE_FAILURE_RE.search(detail))
+
+
+def _observation_tool_name(observation: str) -> str:
+    """The tool named in a framed observation, for the turn failure digest."""
+    match = re.search(r'<tool_output\s+name="([^"]+)"', str(observation or ""))
+    return match.group(1) if match else "a tool"
+
+
 def _recalled_text(memory: Memory) -> str:
     """A recalled memory as the model sees it, with the date it was written.
 
@@ -489,6 +562,7 @@ class ProcessMessageUseCase:
     _max_matched_tools: int = MAX_MATCHED_TOOLS
     _max_tool_calls_per_turn: int = MAX_TOOL_CALLS_PER_TURN
     _max_react_iterations: int = MAX_REACT_ITERATIONS
+    _tool_retry_attempts: int = _TOOL_RETRY_ATTEMPTS
 
     # Control-flow tokens that untrusted tool output must never be able to forge.
     # Order matters only in that <tool_output> is disarmed before the markers
@@ -2481,12 +2555,32 @@ class ProcessMessageUseCase:
                         except Exception:
                             previous_content = None
 
-                    try:
-                        result = await self._executor.execute(tool.id, params)
-                    except Exception as exc:
-                        result = {"error": f"{tool.name} failed: {exc}. Try a different approach."}
+                    result: Any = None
+                    attempts = max(1, int(getattr(self, "_tool_retry_attempts", _TOOL_RETRY_ATTEMPTS)))
+                    for attempt in range(attempts):
+                        try:
+                            result = await self._executor.execute(tool.id, params)
+                        except Exception as exc:  # noqa: BLE001 - the observation carries it
+                            result = {"error": f"{tool.name} failed: {exc}. Try a different approach."}
+                        if attempt + 1 >= attempts or not _is_retryable_tool_failure(tool_name, result):
+                            break
+                        if on_event is not None:
+                            await on_event(
+                                {
+                                    "type": "tool_retry",
+                                    "tool_id": tool.id,
+                                    "tool_name": tool.name,
+                                    "attempt": attempt + 1,
+                                    "reason": str(result)[:200],
+                                    "ts": time.time(),
+                                }
+                            )
+                        await asyncio.sleep(_TOOL_RETRY_BACKOFF_SECONDS * (attempt + 1))
                     result_str = str(result)
-                    ok = not isinstance(result, dict) or "error" not in result
+                    # The gate's definition of failure, not "no error key":
+                    # {"ok": false}, {"success": false} and a non-zero exit
+                    # code are failures, and the model must be told so.
+                    ok = not tool_result_failed(result)
 
                     # Build an observation with an embedded hint when the tool
                     # errored, so the model can self-correct on the next turn.
@@ -2644,8 +2738,57 @@ class ProcessMessageUseCase:
 
                     return observation
 
-                observations = await asyncio.gather(*[_execute_one(tn, t, p) for tn, t, p in resolved_tools])
+                async def _contained(tool_name: str, tool: Any, params: dict[str, Any]) -> str:
+                    """Run one call so a crash cannot sink its siblings.
+
+                    ``asyncio.gather`` propagates the first exception and
+                    cancels the rest. A tool that raises before it can report -
+                    a broken event subscriber, an artifact builder, a provider
+                    that throws instead of returning an error payload - used to
+                    discard every successful sibling result with it.
+                    """
+                    before = len(observations_for_quality)
+                    try:
+                        return await _execute_one(tool_name, tool, params)
+                    except Exception as exc:  # noqa: BLE001 - reported as an observation
+                        observation = self._frame_observation(
+                            tool_name,
+                            json.dumps({"error": f"{tool_name} failed before it could report: {exc}"}),
+                        )
+                        if len(observations_for_quality) == before:
+                            observations_for_quality.append(observation)
+                        if on_event is not None:
+                            try:
+                                await on_event({"type": "observation", "content": observation})
+                            except Exception:
+                                pass
+                        return observation
+
+                observations = await asyncio.gather(*[_contained(tn, t, p) for tn, t, p in resolved_tools])
                 stalled_iters = 0
+
+                # One digest for the whole turn: with five parallel calls, a
+                # failure text is buried among successes and the model answers
+                # as if everything worked. The digest names every failed call
+                # once and forbids a success claim for it.
+                _successful, failed_observations = current_tool_outcomes(observations)
+                if failed_observations:
+                    failed_names = list(
+                        dict.fromkeys(_observation_tool_name(item) for item in failed_observations)
+                    )
+                    context.append(
+                        {
+                            "role": "system",
+                            "content": (
+                                "[TURN FAILURE DIGEST] These tool calls failed in this turn: "
+                                + ", ".join(failed_names)
+                                + ". Do not claim they succeeded and do not present their "
+                                "missing output as fact. Retry with corrected arguments, use "
+                                "an alternative tool, or tell the user exactly what could not "
+                                "be done."
+                            ),
+                        }
+                    )
 
                 # Append reasoning + all observations to context.
                 context.append({"role": "assistant", "content": reasoning})

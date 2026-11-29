@@ -37,7 +37,7 @@ from datetime import UTC, datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, quote_plus, unquote, urljoin, urlparse
+from urllib.parse import parse_qs, quote_plus, unquote, urlencode, urljoin, urlparse, urlunparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import numpy as np
@@ -45,6 +45,7 @@ import numpy.linalg as la
 
 from nexus.domain.entities.tool import Tool, ToolStatus
 from nexus.domain.value_objects.schema import JSONSchema
+from nexus.infrastructure.adapters.execution.local_web_tools import inspect_local_web
 from nexus.infrastructure.adapters.execution.patch_engine import (
     STRATEGY_EXACT,
     apply_text_edit,
@@ -54,6 +55,12 @@ from nexus.infrastructure.adapters.execution.patch_engine import (
     locate_snippet,
     read_text_exact,
     validate_syntax,
+)
+from nexus.infrastructure.adapters.execution.rea_tools import (
+    blueprint_query,
+    blueprint_save,
+    rea_mcp_tool,
+    rea_tool,
 )
 from nexus.infrastructure.adapters.execution.searxng_instances import (
     PRIVATE,
@@ -1058,6 +1065,44 @@ TOOL_DEFS: list[dict[str, Any]] = [
         },
     },
     {
+        "id": "inspect_local_web",
+        "name": "inspect_local_web",
+        "description": (
+            "See a local development server (http://127.0.0.1:5173, http://localhost:3000): "
+            "fetch the page and, when Chrome/Edge/Chromium is installed, render it headlessly "
+            "so client-side JavaScript runs. Returns HTTP status, title, headings, readable "
+            "text, links, form controls, framework hints and an optional viewport screenshot. "
+            "Loopback URLs only; use web_fetch for public sites."
+        ),
+        "input": {
+            "url": {"type": "string"},
+            "render": {"type": "boolean"},
+            "screenshot": {"type": "boolean"},
+            "include_base64": {"type": "boolean"},
+            "include_dom": {"type": "boolean"},
+            "max_chars": {"type": "integer"},
+            "timeout": {"type": "number"},
+            "virtual_time_budget_ms": {"type": "integer"},
+            "window_width": {"type": "integer"},
+            "window_height": {"type": "integer"},
+            "browser_path": {"type": "string"},
+        },
+        "required": ["url"],
+        "output": {
+            "ok": {"type": "boolean"},
+            "status": {"type": "integer"},
+            "title": {"type": "string"},
+            "headings": {"type": "array"},
+            "text": {"type": "string"},
+            "links": {"type": "array"},
+            "controls": {"type": "array"},
+            "rendered": {"type": "boolean"},
+            "screenshot": {"type": "object"},
+            "notes": {"type": "array"},
+            "error": {"type": "string"},
+        },
+    },
+    {
         "id": "web_markdown",
         "name": "web_markdown",
         "description": (
@@ -1094,6 +1139,34 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "pages": {"type": "array"},
             "markdown": {"type": "string"},
             "truncated": {"type": "boolean"},
+        },
+    },
+    {
+        "id": "deep_research",
+        "name": "deep_research",
+        "description": (
+            "One-call deep research: search the web, open the top sources, and return a "
+            "deduped evidence pack - a title, URL, publication date when the page states "
+            "one, and a short excerpt for each source, plus a ready-to-cite Markdown block. "
+            "Use it instead of chaining web_search with several web_fetch calls when the "
+            "task is to research a topic, answer a current-events question, or write a paper."
+        ),
+        "input": {
+            "query": {"type": "string"},
+            "max_sources": {"type": "integer"},
+            "max_chars": {"type": "integer"},
+            "timeout": {"type": "number"},
+        },
+        "required": ["query"],
+        "output": {
+            "query": {"type": "string"},
+            "as_of": {"type": "string"},
+            "sources": {"type": "array"},
+            "source_count": {"type": "integer"},
+            "undated_count": {"type": "integer"},
+            "markdown": {"type": "string"},
+            "notes": {"type": "array"},
+            "error": {"type": "string"},
         },
     },
     {
@@ -2712,6 +2785,112 @@ TOOL_DEFS: list[dict[str, Any]] = [
         "required": [],
         "output": {"result": {"type": "string"}, "steps": {"type": "array"}, "proved": {"type": "boolean"}, "error": {"type": "string"}},
     },
+    {
+        "id": "rea",
+        "name": "rea",
+        "description": (
+            "Reverse-engineer a local or shipped artifact with the vendored REA CLI: native binaries, "
+            "Electron/JavaScript bundles, .NET assemblies, Android APKs, firmware, SQLite databases and "
+            "evidence bundles. Read-only commands only; returns bounded JSON evidence and the argv it ran. "
+            "Start with command='capabilities' when the host's providers are unknown."
+        ),
+        "input": {
+            "command": {"type": "string"},
+            "path": {"type": "string"},
+            "args": {"type": "array"},
+            "timeout": {"type": "integer"},
+            "max_output_chars": {"type": "integer"},
+        },
+        "required": ["command"],
+        "output": {
+            "command": {"type": "string"},
+            "ok": {"type": "boolean"},
+            "returncode": {"type": "integer"},
+            "stdout": {"type": "string"},
+            "stderr": {"type": "string"},
+            "truncated": {"type": "boolean"},
+            "duration_ms": {"type": "integer"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "rea_mcp",
+        "name": "rea_mcp",
+        "description": (
+            "Call any of REA's 207 MCP tools through the vendored REA server: deep binary/native "
+            "analysis, Electron and JavaScript bundles, Android/ADB, browser CDP observation "
+            "(list_browser_targets, inspect_web_page, analyze_web_bundle, observe_web_session, "
+            "capture_web_screenshot, discover_webmcp_tools), evidence bundles, comparisons and "
+            "reconstruction checks. Omit tool to list the catalog (query filters it). Read-only "
+            "tools run directly; tools that write files, drive processes or change the target "
+            "require allow_mutation=true."
+        ),
+        "input": {
+            "tool": {"type": "string"},
+            "arguments": {"type": "object"},
+            "query": {"type": "string"},
+            "allow_mutation": {"type": "boolean"},
+            "timeout": {"type": "integer"},
+            "max_output_chars": {"type": "integer"},
+        },
+        "required": [],
+        "output": {
+            "tool": {"type": "string"},
+            "ok": {"type": "boolean"},
+            "count": {"type": "integer"},
+            "tools": {"type": "array"},
+            "result": {"type": "any"},
+            "text": {"type": "string"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "blueprint_save",
+        "name": "blueprint_save",
+        "description": (
+            "Remember a reusable recipe for a large or quality-critical change: goal, ordered steps, "
+            "files, verification commands and the tools that made it work. Stored once by content hash "
+            "in the shared agent memory, so the same blueprint is never duplicated."
+        ),
+        "input": {
+            "title": {"type": "string"},
+            "goal": {"type": "string"},
+            "steps": {"type": "array"},
+            "files": {"type": "array"},
+            "verify": {"type": "array"},
+            "tools": {"type": "array"},
+            "tags": {"type": "string"},
+            "agent": {"type": "string"},
+            "notes": {"type": "string"},
+        },
+        "required": ["title", "goal"],
+        "output": {
+            "id": {"type": "string"},
+            "created": {"type": "boolean"},
+            "tags": {"type": "array"},
+            "blueprint": {"type": "string"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "blueprint_query",
+        "name": "blueprint_query",
+        "description": (
+            "Recall stored blueprints before starting similar work, so a proven approach is replayed "
+            "instead of re-derived. Falls back to the most recent blueprints when no keyword matches."
+        ),
+        "input": {
+            "query": {"type": "string"},
+            "k": {"type": "integer"},
+        },
+        "required": ["query"],
+        "output": {
+            "count": {"type": "integer"},
+            "blueprints": {"type": "array"},
+            "hint": {"type": "string"},
+            "error": {"type": "string"},
+        },
+    },
 ]
 
 
@@ -3754,6 +3933,274 @@ async def _web_markdown(params: dict[str, Any]) -> dict[str, Any]:
     }
     if page.get("error"):
         payload["error"] = page["error"]
+    return payload
+
+
+# ---------------------------------------------------------------------------
+# Deep research — one call, a deduped evidence pack
+# ---------------------------------------------------------------------------
+
+_MONTH_NUMBERS = {
+    "january": 1,
+    "jan": 1,
+    "february": 2,
+    "feb": 2,
+    "march": 3,
+    "mar": 3,
+    "april": 4,
+    "apr": 4,
+    "may": 5,
+    "june": 6,
+    "jun": 6,
+    "july": 7,
+    "jul": 7,
+    "august": 8,
+    "aug": 8,
+    "september": 9,
+    "sept": 9,
+    "sep": 9,
+    "october": 10,
+    "oct": 10,
+    "november": 11,
+    "nov": 11,
+    "december": 12,
+    "dec": 12,
+}
+# Search snippets abbreviate ("Nov 12, 2024") while article bylines spell the
+# month out; both shapes have to parse or the pack reports dated sources as
+# undated.
+_MONTH_PATTERN = (
+    r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|"
+    r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+)
+_ISO_DATE_RE = re.compile(r"\b(20\d{2})-(\d{2})-(\d{2})\b")
+_DAY_MONTH_YEAR_RE = re.compile(
+    rf"\b(\d{{1,2}})\s+{_MONTH_PATTERN}\s+(20\d{{2}})\b",
+    re.I,
+)
+_MONTH_DAY_YEAR_RE = re.compile(
+    rf"\b{_MONTH_PATTERN}\s+(\d{{1,2}}),?\s+(20\d{{2}})\b",
+    re.I,
+)
+_MONTH_YEAR_RE = re.compile(rf"\b{_MONTH_PATTERN}\s+(20\d{{2}})\b", re.I)
+_URL_DATE_RE = re.compile(r"/(20\d{2})/(\d{1,2})(?:/(\d{1,2}))?/")
+_NAV_NOISE_RE = re.compile(
+    r"^(?:cookie|we use cookies|subscribe|sign in|log in|menu|home|share|advertisement)\b",
+    re.I,
+)
+
+
+def _iso_date(year: int, month: int, day: int) -> str:
+    """A valid ISO date, or ``""`` when the numbers are not a real date."""
+    if not 1 <= month <= 12:
+        return ""
+    if not 1 <= day <= 31:
+        return ""
+    try:
+        return datetime(year, month, day).date().isoformat()
+    except ValueError:
+        return ""
+
+
+def _extract_published_date(text: str, url: str) -> str:
+    """The publication date a source states, or the date encoded in its URL.
+
+    Research answers are graded on dated evidence, but most pages do not put
+    the date in the same place. Reading the visible text first (the way a
+    person reads a byline) and the URL path second covers news articles,
+    blog posts and dated archives without guessing.
+    """
+    sample = str(text or "")[:6000]
+    for match in _ISO_DATE_RE.finditer(sample):
+        value = _iso_date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+        if value:
+            return value
+    for match in _DAY_MONTH_YEAR_RE.finditer(sample):
+        month = _MONTH_NUMBERS.get(match.group(2).lower(), 0)
+        value = _iso_date(int(match.group(3)), month, int(match.group(1)))
+        if value:
+            return value
+    for match in _MONTH_DAY_YEAR_RE.finditer(sample):
+        month = _MONTH_NUMBERS.get(match.group(1).lower(), 0)
+        value = _iso_date(int(match.group(3)), month, int(match.group(2)))
+        if value:
+            return value
+    url_match = _URL_DATE_RE.search(urlparse(str(url or "")).path)
+    if url_match:
+        value = _iso_date(
+            int(url_match.group(1)),
+            int(url_match.group(2)),
+            int(url_match.group(3) or 1),
+        )
+        if value:
+            return value
+    for match in _MONTH_YEAR_RE.finditer(sample):
+        month = _MONTH_NUMBERS.get(match.group(1).lower(), 0)
+        value = _iso_date(int(match.group(2)), month, 1)
+        if value:
+            return value
+    return ""
+
+
+def _canonical_source_url(url: str) -> str:
+    """A stable identity for a source URL, so the pack cannot cite it twice.
+
+    Tracking parameters and fragments differ between search hits that point at
+    the same page; the host is lowercased and ``www.`` is dropped so a redirect
+    to the canonical host is recognised as the same source.
+    """
+    parsed = urlparse(str(url or "").strip())
+    host = parsed.netloc.lower()
+    if host.startswith("www."):
+        host = host[4:]
+    query = [
+        (key, value)
+        for key, value in parse_qs(parsed.query, keep_blank_values=True).items()
+        if not key.lower().startswith(("utm_", "fbclid", "gclid", "ref"))
+    ]
+    path = parsed.path.rstrip("/") or "/"
+    return urlunparse(
+        (parsed.scheme.lower() or "https", host, path, "", urlencode(sorted(query), doseq=True), "")
+    )
+
+
+def _evidence_excerpt(markdown: str, limit: int = 700) -> str:
+    """The readable substance of a page, bounded for the evidence pack.
+
+    Markdown from a real page is mostly navigation. Whole short blocks are
+    dropped (menus, cookie banners, link lists) so the excerpt a model cites
+    is prose, not chrome.
+    """
+    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", str(markdown or ""))
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"^\s{0,3}#{1,6}\s*", "", text, flags=re.M)
+    blocks = [re.sub(r"\s+", " ", block).strip() for block in re.split(r"\n\s*\n", text)]
+    useful: list[str] = []
+    for block in blocks:
+        if len(block) < 40 or _NAV_NOISE_RE.match(block):
+            continue
+        useful.append(block)
+        if sum(len(item) for item in useful) >= limit:
+            break
+    excerpt = " ".join(useful) or re.sub(r"\s+", " ", text).strip()
+    return excerpt[:limit].rstrip()
+
+
+def _render_evidence_pack(
+    query: str,
+    as_of: str,
+    sources: list[dict[str, Any]],
+    skipped: list[str],
+) -> str:
+    lines = [f"Evidence pack: {query}", f"Checked: {as_of}", ""]
+    for source in sources:
+        published = source.get("published") or "date not stated"
+        lines.append(f"[{source['n']}] {source.get('title') or source.get('url')}")
+        lines.append(f"    URL: {source.get('url')}")
+        lines.append(f"    Published: {published}")
+        lines.append(f"    {source.get('excerpt')}")
+        lines.append("")
+    if skipped:
+        lines.append("Not usable: " + "; ".join(skipped[:5]))
+    return "\n".join(lines).strip()
+
+
+async def _deep_research(params: dict[str, Any]) -> dict[str, Any]:
+    """Search once, read the top sources, and return one citable pack.
+
+    The loop used to spend a turn per source: search, fetch, search, fetch,
+    and the model still had to dedupe and date the results itself. This tool
+    does the mechanical part once - parallel bounded fetches, URL/title
+    deduplication, publication dates when the page states one - and returns
+    a single evidence pack the model can cite directly.
+    """
+    query = str(params.get("query") or "").strip()
+    if not query:
+        return {"query": "", "sources": [], "source_count": 0, "error": "query is required"}
+
+    max_sources = _clamp_int(params.get("max_sources"), 4, 1, 8)
+    max_chars = _clamp_int(params.get("max_chars"), 6000, 1200, 20_000)
+    timeout = _clamp_float(params.get("timeout"), 15.0, 1.0, 60.0)
+    as_of = datetime.now(UTC).date().isoformat()
+
+    found = await _run_search(query, max_sources)
+    results = [item for item in found.get("results") or [] if item.get("url")]
+    if not results:
+        return {
+            "query": query,
+            "as_of": as_of,
+            "sources": [],
+            "source_count": 0,
+            "undated_count": 0,
+            "markdown": "",
+            "notes": [],
+            "error": found.get("error") or "no search results",
+        }
+
+    async def _fetch(result: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        url = str(result.get("url") or "")
+        try:
+            page = await _fetch_markdown_page(url, max_chars=6000, timeout=timeout)
+        except Exception as exc:  # noqa: BLE001 - one bad page must not sink the pack
+            page = {"url": url, "final_url": url, "status": 0, "title": "", "markdown": "", "error": str(exc)}
+        return page, result
+
+    fetched = await asyncio.gather(*(_fetch(result) for result in results))
+
+    sources: list[dict[str, Any]] = []
+    skipped: list[str] = []
+    seen_urls: set[str] = set()
+    seen_titles: set[str] = set()
+    for page, result in fetched:
+        url = str(page.get("final_url") or page.get("url") or result.get("url") or "")
+        canonical = _canonical_source_url(url)
+        title = str(page.get("title") or result.get("title") or url).strip()
+        title_key = re.sub(r"\W+", " ", title.lower()).strip()
+        if canonical in seen_urls or (title_key and title_key in seen_titles):
+            continue
+        status = int(page.get("status") or 0)
+        if page.get("error") or status >= 400 or not str(page.get("markdown") or "").strip():
+            skipped.append(f"{url} ({page.get('error') or 'no readable text'})")
+            continue
+        markdown = str(page.get("markdown") or "")
+        published = _extract_published_date(markdown[:4000], url) or _extract_published_date(
+            str(result.get("snippet") or ""), url
+        )
+        excerpt = _evidence_excerpt(markdown)
+        if len(excerpt) < 80:
+            skipped.append(f"{url} (too little readable text)")
+            continue
+        seen_urls.add(canonical)
+        if title_key:
+            seen_titles.add(title_key)
+        sources.append(
+            {
+                "n": len(sources) + 1,
+                "title": title,
+                "url": url,
+                "published": published,
+                "excerpt": excerpt,
+                "status": status,
+            }
+        )
+        if len(sources) >= max_sources:
+            break
+
+    undated = [source for source in sources if not source.get("published")]
+    payload: dict[str, Any] = {
+        "query": query,
+        "as_of": as_of,
+        "sources": sources,
+        "source_count": len(sources),
+        "undated_count": len(undated),
+        "search_source": found.get("source", "none"),
+        "markdown": _render_evidence_pack(query, as_of, sources, skipped)[:max_chars],
+        "notes": skipped[:5],
+    }
+    if not sources:
+        payload["error"] = found.get("error") or "no source page could be read"
+    elif found.get("error"):
+        payload["notes"] = [*payload["notes"], str(found["error"])]
     return payload
 
 
@@ -10892,7 +11339,7 @@ fn main() -> ExitCode {{
 
 #[test]
 fn cli_prints_sum() {
-    let output = Command::new(env!("CARGO_BIN_EXE___PACKAGE__"))
+    let output = Command::new(env!("CARGO_BIN_EXE___NAME__"))
         .args(["40", "2"])
         .output()
         .expect("CLI should run");
@@ -10903,7 +11350,7 @@ fn cli_prints_sum() {
 
 #[test]
 fn cli_rejects_missing_arguments() {
-    let output = Command::new(env!("CARGO_BIN_EXE___PACKAGE__"))
+    let output = Command::new(env!("CARGO_BIN_EXE___NAME__"))
         .output()
         .expect("CLI should run");
 
@@ -10911,7 +11358,11 @@ fn cli_rejects_missing_arguments() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("usage:"));
 }
 """.replace(
-                    "__PACKAGE__", package
+                    # Cargo names the variable after the binary target, which is
+                    # the package name verbatim ("demo-tool"), not the crate
+                    # name ("demo_tool"). Using the crate name here made every
+                    # generated rust-cli project fail its own cargo test.
+                    "__NAME__", name
                 ),
             }
         )
@@ -15673,6 +16124,7 @@ EXTENDED_HANDLERS: dict[str, Any] = {
     "web_search": _web_search,
     "web_fetch": _web_fetch,
     "web_markdown": _web_markdown,
+    "deep_research": _deep_research,
     "todo_write": _todo_write,
     "todo_read": _todo_read,
     "git_log": _git_log,
@@ -15680,6 +16132,7 @@ EXTENDED_HANDLERS: dict[str, Any] = {
     "port_check": _port_check,
     "archive_list": _archive_list,
     "env_inspect": _env_inspect,
+    "inspect_local_web": inspect_local_web,
     "calculator": _calculator,
     "run_python": _run_python,
     "run_shell": _run_shell,
@@ -15765,4 +16218,9 @@ EXTENDED_HANDLERS: dict[str, Any] = {
     "reasoning_probabilistic": _reasoning_probabilistic,
     "reasoning_causal": _reasoning_causal,
     "reasoning_symbolic": _reasoning_symbolic,
+    # REA + reusable blueprint memory
+    "rea": rea_tool,
+    "rea_mcp": rea_mcp_tool,
+    "blueprint_save": blueprint_save,
+    "blueprint_query": blueprint_query,
 }

@@ -296,6 +296,12 @@ def _normalize_params(tool_id: str, raw_params: dict[str, Any]) -> dict[str, Any
         params.pop("q", None)
         params.pop("limit", None)
 
+    elif tool_id == "deep_research":
+        # Models reach for the same aliases they use for a search, plus
+        # "sources"/"depth" when they mean how many pages to open.
+        use_alias("query", ("q", "topic", "question", "search"))
+        use_alias("max_sources", ("sources", "max_results", "limit", "num_sources"))
+
     elif tool_id == "http_request":
         if "json_body" not in params and "json" in params:
             params["json_body"] = params.pop("json")
@@ -324,6 +330,22 @@ def _normalize_params(tool_id: str, raw_params: dict[str, Any]) -> dict[str, Any
         if "sql" not in params and "query" in params:
             params["sql"] = params.pop("query")
         params.pop("query", None)
+
+    elif tool_id == "rea":
+        # Models routinely reach for action/cmd or target/file; accept both.
+        use_alias("command", ("action", "cmd", "operation"))
+        use_alias("path", ("target", "file", "artifact", "target_path", "binary"))
+
+    elif tool_id == "inspect_local_web":
+        use_alias("url", ("href", "link", "address"))
+
+    elif tool_id == "rea_mcp":
+        use_alias("tool", ("name", "mcp_tool", "mcpTool"))
+        use_alias("arguments", ("args", "params", "input"))
+
+    elif tool_id == "blueprint_query":
+        if "query" not in params and "q" in params:
+            params["query"] = params.pop("q")
 
     return params
 

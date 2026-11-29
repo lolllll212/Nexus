@@ -56,7 +56,7 @@ _EFFORT_ALIASES = {
     "highest": "max",
 }
 
-_RESEARCH_TOOLS = frozenset({"web_search", "web_fetch", "http_request"})
+_RESEARCH_TOOLS = frozenset({"web_search", "web_fetch", "http_request", "deep_research"})
 _CALCULATION_TOOLS = frozenset({"calculator", "run_python"})
 _MUTATION_TOOLS = frozenset(
     {
@@ -124,6 +124,7 @@ _TOOL_WORKSTREAMS = frozenset(
         "diagnosis_and_fix",
         "file_change",
         "git_inspection",
+        "paper_deliverable",
         "repository_creation",
         "verification",
         "workspace_inspection",
@@ -133,6 +134,32 @@ _MUTATION_WORKSTREAMS = frozenset({"code_change", "file_change", "repository_cre
 
 _URL_RE = re.compile(r"https?://[^\s)\]]+", re.I)
 _MEMORY_CITATION_RE = re.compile(r"\[M\d+\]")
+# A paper is graded on its shape, not on the word "paper" appearing in it.
+# Section headings, a reference list, and in-text citations are the three
+# observable properties a reader uses to tell a paper from an essay.
+_PAPER_HEADING_RE = re.compile(
+    r"^\s{0,3}#{1,6}\s*(abstract|introduction|background|related work|"
+    r"methodology|methods?|results?|discussion|analysis|conclusion|references|bibliography)\b",
+    re.I | re.M,
+)
+_REFERENCES_HEADING_RE = re.compile(
+    r"^\s{0,3}#{1,6}\s*(?:references|bibliography|works cited|reference list)\b.*$",
+    re.I | re.M,
+)
+_INLINE_CITATION_RE = re.compile(
+    r"\((?:[A-Z][A-Za-z'\-]+(?: et al\.)?,\s*(?:19|20)\d{2}[a-z]?"
+    r"(?:;\s*[A-Z][A-Za-z'\-]+(?: et al\.)?,\s*(?:19|20)\d{2}[a-z]?)*)\)"
+    r"|\[\d{1,3}(?:[-,]\s*\d{1,3})*\]"
+)
+_REFERENCE_ENTRY_RE = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+|\[\d+\]\s*)\S.{20,}$", re.M)
+# A date anywhere in the answer is enough for the minor undated-sources check:
+# the point is to notice an answer that never says *when* its evidence is from.
+_DATE_IN_TEXT_RE = re.compile(
+    r"\b(?:19|20)\d{2}\b|"
+    r"\b(?:january|february|march|april|may|june|july|august|september|october|"
+    r"november|december)\s+\d{1,2},?\s+(?:19|20)\d{2}\b",
+    re.I,
+)
 _CODE_FENCE_RE = re.compile(r"```")
 _TABLE_SEPARATOR_RE = re.compile(
     r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$",
@@ -744,6 +771,8 @@ def build_execution_contract(profile: ExecutionProfile) -> str:
         evidence.append("targeted verification after any change")
     if profile.needs_memory_citations:
         evidence.append("[M#] citations for recalled facts")
+    if "paper_deliverable" in brief.workstreams:
+        evidence.append("dated sources cited in the text and listed under References")
     if not evidence:
         evidence.append("the user's supplied facts; do not invent missing facts")
 
@@ -774,13 +803,25 @@ def build_execution_contract(profile: ExecutionProfile) -> str:
         "and blockers stated instead of guessed. Never say done/tested/sent unless "
         "an observation proves it."
     )
-    lines.append(
-        "Answer shape: Markdown, with the headings ### Example, ### Visual and "
-        "### Quick check - one concrete example (worked snippet, sample command + "
-        "output, or the nearest analogous case), a small ASCII or mermaid diagram "
-        "when the subject has a shape, and a one-question quick check when the "
-        "answer teaches a concept."
-    )
+    if "paper_deliverable" in brief.workstreams:
+        lines.append(
+            "Paper shape: title, Abstract, Introduction, body sections, Conclusion, "
+            "References. Cite every source in the text as (Author, Year) or [1], and "
+            "list only sources you actually used."
+        )
+    else:
+        if profile.needs_current_sources:
+            lines.append(
+                "Research shape: direct answer first, then the dated evidence with source "
+                "links, then what is still uncertain."
+            )
+        lines.append(
+            "Answer shape: Markdown, with the headings ### Example, ### Visual and "
+            "### Quick check - one concrete example (worked snippet, sample command + "
+            "output, or the nearest analogous case), a small ASCII or mermaid diagram "
+            "when the subject has a shape, and a one-question quick check when the "
+            "answer teaches a concept."
+        )
     rendered = "\n".join(lines)
     if len(rendered) > 1400 and profile.coding_profile is not None:
         compact = build_coding_contract(profile.coding_profile, max_chars=300)
@@ -1296,6 +1337,32 @@ def _payload_failed(payload: str) -> bool:
     return _signals_failure(_outcome_of(payload).lower())
 
 
+def tool_result_failed(result: Any) -> bool:
+    """Whether a tool result is a failure, by the gate's own definition.
+
+    The ReAct loop and the quality gate have to agree on what "the tool
+    failed" means: the loop decides whether to retry, nudge, or report the
+    failure; the gate decides whether the answer may claim success. They used
+    to disagree - the loop treated any dict without an ``error`` key as a
+    success, so ``{"ok": false}``, ``{"success": false}`` and a non-zero
+    ``returncode`` were all reported to the model as good results, and the
+    model then wrote a success claim the gate rejected.
+
+    Structured payloads go through the same explicit-marker logic the gate
+    already applies to observations; text is scanned for failure signals.
+    """
+    if isinstance(result, dict):
+        if _explicit_payload_failure(result):
+            return True
+        if _payload_is_execution_success(result):
+            return False
+        return _signals_failure(_outcome_of(json.dumps(result, default=str)).lower())
+    text = "" if result is None else str(result)
+    if not text.strip():
+        return False
+    return _payload_failed(text)
+
+
 def current_tool_outcomes(observations: Sequence[Any]) -> tuple[list[str], list[str]]:
     """Split the turn's current tool state into (successful, failed).
 
@@ -1796,13 +1863,25 @@ def assess_response_quality(
                 "Use the calculator or show the arithmetic so the number can be checked.",
             )
 
+    paper_expected = "paper_deliverable" in brief.workstreams
+    references_heading = _REFERENCES_HEADING_RE.search(candidate) if paper_expected else None
+    reference_block = candidate[references_heading.end() :] if references_heading else ""
+    reference_entries = _REFERENCE_ENTRY_RE.findall(reference_block)
+    inline_citations = len(_INLINE_CITATION_RE.findall(_prose_only(candidate)))
+    paper_referenced = bool(references_heading and len(reference_entries) >= 3)
+
     if profile.needs_current_sources and brief.readiness not in {"clarify_first", "safety_first"}:
         has_source_tool = bool(tool_set & _RESEARCH_TOOLS)
         has_url = bool(_URL_RE.search(candidate))
         has_currency_marker = bool(
             re.search(r"\b(?:as of|checked|current|currently|latest|today|20\d{2})\b", lower)
         )
-        if has_source_tool and has_url and has_currency_marker:
+        if paper_referenced:
+            # A paper's evidence is its reference list plus in-text citations.
+            # Journal articles and books have no URL, and demanding one would
+            # force the model to invent a link or be graded as unsourced.
+            passed("paper_source_evidence")
+        elif has_source_tool and has_url and has_currency_marker:
             passed("current_source_evidence")
         elif not has_blocker_language:
             issue(
@@ -1810,6 +1889,65 @@ def assess_response_quality(
                 "major",
                 "Current information needs live source evidence, links, and a date/currency marker.",
                 "Use web search/fetch, cite source URLs, state when the information was checked, and separate estimates from confirmed facts.",
+            )
+
+    if (
+        profile.needs_current_sources
+        and _URL_RE.search(candidate)
+        and not _DATE_IN_TEXT_RE.search(candidate)
+        and not has_blocker_language
+    ):
+        # Minor on purpose: a linked, correct answer should not be replaced
+        # because the date was omitted. The check exists so the repair pass
+        # can add one when the model is already revising.
+        issue(
+            "undated_sources",
+            "minor",
+            "Sources are linked but the answer never says when the information was published or checked.",
+            "Add the publication or access date next to each source.",
+        )
+    elif profile.needs_current_sources and _URL_RE.search(candidate):
+        passed("source_dates")
+
+    if paper_expected and brief.readiness not in {"clarify_first", "safety_first"}:
+        headings = [match.group(1).lower() for match in _PAPER_HEADING_RE.finditer(candidate)]
+        has_intro = any(name in {"introduction", "background"} for name in headings)
+        has_body = any(
+            name.startswith(("method", "result", "discussion", "analysis", "conclusion")) for name in headings
+        )
+        if has_intro and has_body:
+            passed("paper_structure")
+        elif not has_blocker_language:
+            issue(
+                "missing_paper_structure",
+                "major",
+                "The paper draft has no recognizable section structure (introduction plus methods/results/discussion/conclusion).",
+                "Rewrite it as a paper with a title, abstract, introduction, body sections, and conclusion.",
+            )
+        if paper_referenced:
+            passed("paper_references")
+        elif not has_blocker_language:
+            issue(
+                "missing_references",
+                "major",
+                "The paper draft has no reference list with at least three entries.",
+                "Add a References section listing the sources actually used, and cite them in the text.",
+            )
+        if references_heading and reference_entries and inline_citations == 0:
+            issue(
+                "unlinked_references",
+                "minor",
+                "The reference list is not linked to the text by in-text citations.",
+                "Add in-text citations such as (Author, Year) or [1] next to the claims they support.",
+            )
+        elif references_heading and reference_entries:
+            passed("paper_citations_linked")
+        if references_heading and 0 < len(reference_entries) < 3:
+            issue(
+                "thin_references",
+                "minor",
+                "The paper cites fewer than three sources.",
+                "Support the paper with at least three dated, relevant sources.",
             )
 
     if profile.needs_workspace_evidence and brief.readiness not in {"clarify_first", "safety_first"}:
@@ -1956,7 +2094,11 @@ def assess_response_quality(
     # Web source attribution: when research tools are used, require URL citations
     if tool_set & _RESEARCH_TOOLS and not has_blocker_language:
         has_url_citation = bool(_URL_RE.search(candidate))
-        if not has_url_citation:
+        if not has_url_citation and paper_referenced:
+            # The reference list is the citation; a paper does not have to
+            # repeat every source as a URL.
+            passed("paper_source_attribution")
+        elif not has_url_citation:
             issue(
                 "missing_web_source_citation",
                 "major",
@@ -2165,4 +2307,5 @@ __all__ = [
     "build_quality_repair_prompt",
     "current_tool_outcomes",
     "normalize_effort",
+    "tool_result_failed",
 ]

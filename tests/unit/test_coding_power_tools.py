@@ -619,6 +619,14 @@ async def test_frontend_and_polyglot_repository_templates_are_clean(tmp_path: Pa
         diagnostics = await EXTENDED_HANDLERS["code_diagnostics"]({"path": str(root)})
         assert diagnostics["errors"] == 0, (template, diagnostics["diagnostics"])
 
+    # Cargo names CARGO_BIN_EXE_<name> after the binary *target* name, which is
+    # the package name verbatim ("demo-tool") - not the crate name
+    # ("demo_tool"). Assert it cheaply here so a template edit that regresses
+    # it fails without waiting for the cargo run below.
+    rust_cli = generated_roots["rust-cli"] / "tests" / "cli.rs"
+    assert "CARGO_BIN_EXE_demo-tool" in rust_cli.read_text(encoding="utf-8")
+    assert "CARGO_BIN_EXE_demo_tool" not in rust_cli.read_text(encoding="utf-8")
+
     for template in ("c-cmake", "cpp-cmake"):
         checks = await EXTENDED_HANDLERS["project_checks"](
             {"path": str(generated_roots[template]), "checks": ["make_test"], "timeout": 60}

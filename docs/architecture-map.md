@@ -182,12 +182,13 @@ through the output guardrail, and computes personal/admin-tenant quality
 summaries from `domain/value_objects/ai_feedback.py`. See
 [Modern AI Platform](ai-platform.md) for the API and operator contract.
 
-## Built-in tools (91)
+## Built-in tools (97)
 
 Registered by `BuiltinToolRegistry(default_builtin_tools())`; handlers live in
 `infrastructure/adapters/execution/extended_tools.py`.
 
-`todo_write`, `todo_read`, `web_search`, `web_fetch`, `web_markdown`, `calculator`, `run_python`, `run_shell`, `read_file`,
+`todo_write`, `todo_read`, `web_search`, `web_fetch`, `web_markdown`, `deep_research`, `inspect_local_web`, `calculator`, `run_python`,
+`run_shell`, `read_file`,
 `write_file`, `list_directory`, `edit_file`, `delete_file`, `create_directory`,
 `create_repository`, `project_scan`, `find_files`, `directory_tree`,
 `read_files`, `file_outline`, `find_symbol`, `code_diagnostics`, `git_diff`,
@@ -212,7 +213,28 @@ Registered by `BuiltinToolRegistry(default_builtin_tools())`; handlers live in
 # Process Supervisor
 `supervisor_spawn`, `supervisor_list`, `supervisor_session_info`, `supervisor_get`,
 `supervisor_logs`, `supervisor_health`, `supervisor_terminate`, `supervisor_reap_session`,
-`supervisor_reap_all`.
+`supervisor_reap_all`, `rea`, `rea_mcp`, `blueprint_save`, `blueprint_query`.
+
+`rea` runs the vendored REA CLI under `vendor/rea/` for read-only evidence on
+shipped artifacts — native binaries, Electron/JavaScript bundles, .NET
+assemblies, APKs, firmware and SQLite — and rejects commands or arguments that
+would write files. `blueprint_save` and `blueprint_query` persist and recall
+structured recipes (goal, ordered steps, files, verification commands, tools)
+in the shared `agent_memory.json` store, so a large quality-focused change is
+replayed instead of rediscovered.
+
+`inspect_local_web` sees a loopback development server such as
+http://127.0.0.1:5173 by fetching it and, when Chrome/Edge/Chromium is
+installed, rendering it headlessly so client-side JavaScript runs; it returns
+status, title, headings, text, controls, framework hints and an optional
+screenshot, and refuses non-loopback hosts. `rea_mcp` calls any of REA's 207
+MCP tools (browser/CDP observation, evidence bundles, comparisons and
+reconstruction checks); tools with side effects require allow_mutation=true.
+
+`deep_research` runs a whole research job in one call: it searches, opens the
+top sources, drops duplicate URLs, reads the publication date each page states,
+and returns a citable evidence pack (title, URL, date, excerpt, plus a
+ready-to-cite Markdown block) with the count of undated sources.
 
 The coding power tools are designed for existing projects larger than a
 single file. `project_scan` maps languages, manifests, frameworks,
@@ -402,9 +424,9 @@ mentions a variable the code never reads.
 | `NEXUS_LLM_PROVIDER` | `openai` (default), or `nvidia`/`nim` for `NvidiaNimProvider`. |
 | `NEXUS_LLM_BASE_URL` | Points the OpenAI-compatible adapters at a local server (LM Studio, Ollama). |
 | `NEXUS_API_KEYS` | JSON map of key to `{user_id, tenant_id, role}`. Empty means fail-closed: every request gets 401. |
+| `NEXUS_API_URL` | Base URL of the running NEXUS backend that the MCP server (`scripts/nexus_mcp.py`) proxies its backend tools to (`http://127.0.0.1:8000` by default). Used by `nexus_chat`, `nexus_web_search`, `nexus_memory_search` and `nexus_status`. |
+| `NEXUS_API_KEY` | API key the MCP server sends to that backend (`sk-local-dev` by default - the local development key). It must match one of the keys in `NEXUS_API_KEYS`. |
 | `NEXUS_TENANTS` | Comma-separated tenant ids; each one gets its memory collection pre-created at startup. |
-| `NEXUS_MEMORY_STORE_DIR` | Directory of the durable brain used by the `memory` backend (`data/memory_store`): `memories.json` and `concepts.json`. Without it a restart forgets everything the user said. Empty, `memory`, `:memory:` or `none` keeps the brain process-local; pytest always keeps it process-local so a test never writes into the operator's store. The files are gitignored - they contain user data. |
-| `NEXUS_KNOWLEDGE_SEED_DIR` | Directory of curated knowledge files re-loaded into the memory graph on every start (`config/knowledge`). Point it elsewhere, or at an empty directory, to seed a different set of facts. |
 | `NEXUS_HISTORY_PATH` | JSON file for the chat history window's server-side conversation sessions (`data/chat_history.json`). Empty or `memory` keeps history process-local and ephemeral. The file is gitignored — it contains transcripts. |
 | `NEXUS_AI_GUARDRAILS_ENABLED` | Enables the deterministic input/output guardrail (`true` by default; `false`, `0`, `no`, or `off` disables it for controlled debugging only). |
 | `NEXUS_AI_GUARDRAIL_REDACT_PII` | Enables email/phone/SSN/payment-card redaction in the guardrail (`true` by default; `false`, `0`, `no`, or `off` disables only that category). |
@@ -418,6 +440,8 @@ mentions a variable the code never reads.
 | `NEXUS_MAX_TOOL_CALLS_PER_TURN` | How many tool calls one turn may make before it has to report what ran (`600`). A non-numeric or empty value falls back to the default; the effective values are published in `GET /v1/models`. |
 | `NEXUS_MAX_REACT_ITERATIONS` | Ceiling on reasoning iterations in one turn (`200`). The tool-call budget is unreachable with a lower cap; a repeated tool still forces synthesis. |
 | `NEXUS_TODO_FILE` | Durable todo list for multi-step turns (`data/todos.json`, relative to `NEXUS_WORKSPACE_ROOT`). One file per workspace; written atomically. |
+| `NEXUS_KNOWLEDGE_SEED_DIR` | Directory of curated knowledge files re-loaded into the memory graph on every start (`config/knowledge`). Point it elsewhere, or at an empty directory, to seed a different set of facts. |
+| `NEXUS_MEMORY_STORE_DIR` | Directory of the durable brain used by the `memory` backend (`data/memory_store`): `memories.json` and `concepts.json`. Without it a restart forgets everything the user said. Empty, `memory`, `:memory:` or `none` keeps the brain process-local; pytest always keeps it process-local so a test never writes into the operator's store. The files are gitignored — they contain user data. |
 
 ### Durable knowledge seed
 
@@ -432,8 +456,23 @@ a process-local brain so a test never writes into the operator's store.
 Curated knowledge files still matter - they are the source of truth for
 *facts the operator wants NEXUS to know*, not merely to have heard once - and
 `Container.start()` re-stores every fact in them on each start
-(`NEXUS_KNOWLEDGE_SEED_DIR`, default `config/knowledge`), with deterministic
-ids so a restart updates the facts instead of duplicating them.
+(`src/nexus/infrastructure/adapters/persistence/knowledge_seed.py`):
+
+- Each fact becomes a `SEMANTIC` memory with a deterministic UUID5 id, so
+  re-seeding **replaces** the fact instead of duplicating it, and a corrected
+  file wins over the stored copy.
+- The subject, the role, the aliases and the concepts are stored alongside
+  the statement, so a question phrased with a different spelling still finds
+  the fact.
+- A missing directory means "no curated knowledge"; a malformed file is
+  logged and skipped. Neither stops the brain from starting.
+- `config/knowledge/dav-school-jaddupur-teachers.json` holds the DAV School
+  Jaddupur (Bhabua) teaching staff - nine teachers plus the principal and the
+  chairman - so those facts are answerable on the very first question after a
+  restart.
+
+The shipped file is a starting point, not a fixed list: add a file, add a
+fact, restart. The file is the record; the database is a cache of it.
 
 ### Models and providers
 

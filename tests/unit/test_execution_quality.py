@@ -13,8 +13,10 @@ from nexus.domain.value_objects.execution_quality import (
     current_tool_outcomes,
     looks_like_unfinished_plan,
     normalize_effort,
+    tool_result_failed,
 )
 from nexus.domain.value_objects.schema import JSONSchema
+from nexus.domain.value_objects.solution_brief import analyze_solution_request
 from nexus.infrastructure.adapters.llm.nvidia_nim_provider import NvidiaNimProvider
 from tests.fakes.container import FakeContainer
 
@@ -1166,6 +1168,130 @@ def test_quality_gate_refuses_to_verify_a_plan_preamble():
     )
     assert "unfinished_plan" not in _codes(finished)
     assert finished.passed is True
+
+
+PAPER_DRAFT = """# Grounding Language Models with Retrieved Evidence
+
+## Abstract
+Retrieval augmented generation grounds a generator in passages retrieved from a
+corpus, which improves factuality on open-domain question answering.
+
+## Introduction
+Language models hallucinate when they answer from memory alone (Lewis, 2020).
+
+## Method
+We retrieve passages with a dense retriever and condition the generator on them.
+
+## Results
+Accuracy improves on open-domain question answering across three datasets.
+
+## Conclusion
+Grounded generation helps, and the retriever's quality bounds the gain.
+
+## References
+- Lewis, P. (2020). Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks. NeurIPS.
+- Karpukhin, V. (2020). Dense Passage Retrieval for Open-Domain Question Answering. EMNLP.
+- Gao, Y. (2023). Retrieval-Augmented Generation for Large Language Models: A Survey. arXiv.
+"""
+
+
+def test_a_paper_request_is_recognised_as_a_paper_workstream():
+    """A paper is not an essay: it has structure and a reference list."""
+    brief = analyze_solution_request("Write a research paper on retrieval augmented generation")
+    assert "paper_deliverable" in brief.workstreams
+    assert "deep_research" in brief.suggested_tools
+    assert any("paper" in deliverable.lower() for deliverable in brief.deliverables)
+
+    profile = build_execution_profile("Write a research paper on retrieval augmented generation")
+    assert profile.needs_tools is True
+    contract = build_execution_contract(profile)
+    assert "Paper shape" in contract
+    assert "References" in contract
+
+
+def test_a_well_formed_paper_passes_the_gate():
+    profile = build_execution_profile("Write a research paper on retrieval augmented generation")
+    report = assess_response_quality(profile, PAPER_DRAFT, tools_used=["deep_research"])
+    assert "missing_paper_structure" not in _codes(report)
+    assert "missing_references" not in _codes(report)
+    assert "unlinked_references" not in _codes(report)
+    assert "paper_structure" in report.checks
+    assert "paper_references" in report.checks
+
+
+def test_a_paper_without_structure_or_references_is_rejected():
+    profile = build_execution_profile("Write a research paper on retrieval augmented generation")
+    report = assess_response_quality(
+        profile,
+        "Retrieval augmented generation is a technique that helps language models.",
+        tools_used=["deep_research"],
+    )
+    codes = _codes(report)
+    assert "missing_paper_structure" in codes
+    assert "missing_references" in codes
+    assert report.passed is False
+
+
+def test_a_reference_list_with_no_in_text_citation_is_only_minor():
+    """A paper can be repaired; it must not be thrown away over the link."""
+    profile = build_execution_profile("Write a research paper on retrieval augmented generation")
+    unlinked = PAPER_DRAFT.replace("(Lewis, 2020)", "")
+    report = assess_response_quality(profile, unlinked, tools_used=["deep_research"])
+    assert "unlinked_references" in _codes(report)
+    severities = {issue.code: issue.severity for issue in report.issues}
+    assert severities["unlinked_references"] == "minor"
+
+
+def test_a_paper_with_one_source_is_flagged_as_thin():
+    profile = build_execution_profile("Write a literature review of dense retrieval")
+    thin = """# Dense Retrieval
+
+## Introduction
+Dense retrieval encodes passages and queries into one vector space (Karpukhin, 2020).
+
+## Method
+We train dual encoders with contrastive loss.
+
+## Conclusion
+Dense retrieval outperforms lexical search on open-domain QA.
+
+## References
+- Karpukhin, V. (2020). Dense Passage Retrieval for Open-Domain Question Answering. EMNLP.
+"""
+    report = assess_response_quality(profile, thin, tools_used=["deep_research"])
+    assert "thin_references" in _codes(report)
+
+
+def test_a_research_answer_with_links_but_no_dates_is_only_minor():
+    """A date is worth adding, but not worth throwing the answer away."""
+    profile = build_execution_profile("What is the latest Python release?")
+    answer = (
+        "Python 3.13 is the current stable release.\n\n"
+        "### Example\npython --version\n\n"
+        "### Quick check\n**Q:** Which release is stable? **A:** Python 3.13.\n\n"
+        "Source: https://python.org/downloads/"
+    )
+    report = assess_response_quality(profile, answer, tools_used=["web_search"])
+    assert "undated_sources" in _codes(report)
+    severities = {issue.code: issue.severity for issue in report.issues}
+    assert severities["undated_sources"] == "minor"
+
+
+def test_a_research_answer_names_its_shape_in_the_contract():
+    profile = build_execution_profile("What is the latest Python release?")
+    contract = build_execution_contract(profile)
+    assert "Research shape" in contract
+    assert "### Example" in contract
+
+
+def test_the_tool_failure_definition_is_shared_by_the_gate_and_the_loop():
+    """`{"ok": false}` is a failure - the old check only looked for "error"."""
+    assert tool_result_failed({"ok": False}) is True
+    assert tool_result_failed({"success": False}) is True
+    assert tool_result_failed({"returncode": 1}) is True
+    assert tool_result_failed({"ok": True}) is False
+    assert tool_result_failed({"output": "4 passed, 0 failed", "duration_ms": 9}) is False
+    assert tool_result_failed("4 passed, 0 failed") is False
 
 
 def test_execution_configuration_is_environment_backed(monkeypatch):

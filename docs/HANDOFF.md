@@ -1530,3 +1530,20 @@ todo_write    -> data/todos.json version 1; merge by id moved the item to comple
 **Next:** nothing blocking.
 **Needs:** none
 **Verify:** `python -m pytest tests/ -q` in a clean worktree at `d2a3552`; `python -m nexus doctor`; live: `python C:\Users\ashut\AppData\Local\Temp\opencode\probe_perf.py`.
+
+### 2026-11-29 12:18 — astra (opencode)
+**Task:** Ship the response-quality upgrade in four areas: (1) best-quality responses — the quality gate now grades research papers by structure and references (`missing_paper_structure`/`missing_references` major, `thin_references`/`unlinked_references` minor, `paper_referenced` exempts a cited paper from the URL-only checks) and research answers get a minor `undated_sources` nudge; paper/research answer shapes are stated in the execution contract. (2) research — new one-call `deep_research` tool (search → parallel bounded fetches → URL dedupe → publication dates → excerpts → citable Markdown pack with `as_of`, `source_count`, `undated_count`, `notes`), registered as handler 97 and documented in the prompt and the architecture map. (3) writing papers — `paper_deliverable` workstream in the solution brief (explicit academic wording only; "write the paper tray label" is not a paper; "APA" alone is not either). (4) multi-tool-call error handling — each parallel call is contained (`_contained`), failure is judged by the gate's own `tool_result_failed()` (so `{"ok": false}` is a failure), only read-only tools with transient errors are retried (max 2 attempts, 0.4 s backoff), and every failed call is named once in a turn-level `[TURN FAILURE DIGEST]`. The suggested-tools cap went 14 → 16 so a compound request keeps its `pytest_runner`. Also fixed a pre-existing `rust-cli` template bug the full suite exposed: cargo names `CARGO_BIN_EXE_<name>` after the binary target name verbatim (`demo-tool`), not the crate name (`demo_tool`), so every generated rust-cli project failed its own `cargo test`.
+**Files:** src/nexus/domain/value_objects/execution_quality.py, src/nexus/domain/value_objects/solution_brief.py, src/nexus/application/cortex/process_message.py, src/nexus/application/cortex/react_prompt.py, src/nexus/infrastructure/adapters/execution/extended_tools.py, src/nexus/infrastructure/adapters/execution/registry_tool_executor.py, tests/unit/test_research_tool.py, tests/unit/test_multitool_errors.py, tests/unit/test_execution_quality.py, tests/unit/test_coding_power_tools.py, docs/architecture-map.md, docs/HANDOFF.md
+**Status:** done
+**Next:** nothing blocking.
+**Needs:** none
+**Verify:** `python -m pytest tests/unit/test_research_tool.py tests/unit/test_multitool_errors.py tests/unit/test_execution_quality.py tests/unit/test_request_framework.py tests/unit/test_solution_core.py tests/eval/test_react_prompt.py tests/eval/test_architecture_map.py tests/unit/test_tool_registry_contract.py -q` → 365 passed; `python -m pytest tests/unit/test_coding_power_tools.py -q` → 9 passed (incl. the rust-cli `cargo test`); full suite `python -m pytest tests/unit tests/eval -q` → **1763 passed, 3 skipped, 1 xfailed in 450.96s** (was 3 failed / 1760 passed before this unit). Ruff counts unchanged vs HEAD on every touched file; new test files ruff-clean; black-clean on all added lines; mypy on domain+application shows only the pre-existing errors.
+
+```
+HANDOFF
+  task: research/paper/multi-tool-error response-quality upgrade, committed and fast-forwarded to master
+  branch: work/opencode-claude-theme-toolcalling (no git remote is configured, so "push" = local fast-forward of master)
+  files: the 12 files listed under Files above
+  verify: 365 targeted tests passed; test_coding_power_tools 9 passed; full suite 1763 passed / 3 skipped / 1 xfailed (450.96s)
+  notes: extended_tools.py, registry_tool_executor.py, react_prompt.py and docs/architecture-map.md also carry the other agent's uncommitted rea/rea_mcp/blueprint_save/blueprint_query/inspect_local_web registrations — they ride along in the same commit because tests/eval/test_react_prompt.py requires every advertised tool to resolve. The running API server still serves the older commit (88 tools) until restarted.
+```

@@ -77,6 +77,18 @@ _WRITING_RE = re.compile(
     r"application|proposal|caption|script for|speech)\b",
     re.IGNORECASE,
 )
+# A paper is not an essay: it has a thesis, a section structure, and a
+# reference list. The wording is deliberately explicit - the bare word "paper"
+# also means a sheet of paper, so matching it alone would grade a request to
+# "write the paper tray label" as an academic manuscript. The citation styles
+# need their context too: "APA" is a common word in other languages.
+_PAPER_RE = re.compile(
+    r"\b(research paper|white ?paper|thesis|dissertation|literature review|"
+    r"journal article|manuscript|arxiv|bibliography|"
+    r"apa (?:style|format|citation|7(?:th)?)|ieee (?:style|format)|"
+    r"mla (?:style|format)|chicago style)\b",
+    re.IGNORECASE,
+)
 _LEARNING_RE = re.compile(
     r"\b(explain|teach|learn|understand|tutorial|lesson|study|exam|prepare for|"
     r"revision|syllabus|practice)\b",
@@ -866,6 +878,7 @@ _WORKSTREAM_ORDER: tuple[str, ...] = (
     "code_change",
     "file_change",
     "verification",
+    "paper_deliverable",
     "writing_deliverable",
     "learning",
     "practical_planning",
@@ -963,6 +976,16 @@ def _detect_workstreams(
         )
     ):
         found.add("writing_deliverable")
+    if _PAPER_RE.search(cleaned) or re.search(
+        r"\b(?:write|draft|compose|produce)\b[^.!?]{0,48}\bpaper\b"
+        r"(?=\s+(?:on|about|regarding|concerning)\b|\s*[.!?]?\s*$)",
+        cleaned,
+        re.I,
+    ):
+        # A paper is a writing deliverable with extra acceptance criteria
+        # (structure and cited references), so both workstreams apply.
+        found.add("paper_deliverable")
+        found.add("writing_deliverable")
     if _LEARNING_RE.search(cleaned) or base.intent == "learning":
         found.add("learning")
     if (
@@ -1036,6 +1059,13 @@ def _suggested_tools_for_request(
             add("git_diff")
         add("git_info")
     if "current_research" in workstream_set:
+        # One call returns a deduped, dated evidence pack; the individual web
+        # tools remain for a follow-up that needs a specific page.
+        add("deep_research")
+        add("web_search")
+        add("web_fetch")
+    if "paper_deliverable" in workstream_set:
+        add("deep_research")
         add("web_search")
         add("web_fetch")
     if "data_analysis" in workstream_set:
@@ -1095,7 +1125,11 @@ def _suggested_tools_for_request(
 
     for tool in base.suggested_tools:
         add(tool)
-    return tuple(tools[:14])
+    # The cap trims the tail, and the tail is the last workstream's tools -
+    # a compound request ("research X, fix Y, run the tests") lost its
+    # pytest_runner because the research tools took the room. Sixteen keeps
+    # the list bounded and keeps every workstream represented.
+    return tuple(tools[:16])
 
 
 def _detect_deliverables(message: str, workstreams: Sequence[str]) -> tuple[str, ...]:
@@ -1129,6 +1163,7 @@ def _detect_deliverables(message: str, workstreams: Sequence[str]) -> tuple[str,
         "code_change": "working code change",
         "file_change": "updated file(s)",
         "data_analysis": "analysis with traceable key numbers",
+        "paper_deliverable": "academic paper with sections and references",
         "writing_deliverable": "ready-to-use draft",
         "learning": "explanation with example and practice",
         "decision_and_tradeoffs": "recommendation",
@@ -1155,6 +1190,7 @@ _PHASE_TEXT: dict[str, str] = {
     "code_change": "Implement the smallest complete code change that satisfies the requested behaviour.",
     "file_change": "Make only the requested file or directory change through the approved file tools.",
     "verification": "Run targeted verification first, broaden it when shared behaviour changed, and report the actual result.",
+    "paper_deliverable": "Plan the paper's argument, gather dated sources, then draft it section by section with in-text citations.",
     "writing_deliverable": "Produce the requested draft using only supplied facts or clearly marked placeholders.",
     "learning": "Explain from the user's level, give an example, then include a small practice/check step.",
     "practical_planning": "Turn the goal into ordered actions with first step, constraints, risks, and a fallback.",
@@ -1174,6 +1210,7 @@ _ACCEPTANCE_TEXT: dict[str, str] = {
     "code_change": "Changed files are listed and targeted tests pass, or the exact failing test/output is disclosed.",
     "file_change": "Only the intended path changed and the resulting path/operation is reported from tool evidence.",
     "verification": "The verification command/tool and its real pass/fail outcome are included.",
+    "paper_deliverable": "The paper has a title, abstract, structured sections, and a reference list whose entries are cited in the text.",
     "writing_deliverable": "The draft is ready to use, matches audience/tone/length, and invents no personal facts.",
     "learning": "The user receives an understandable example and a way to check their own understanding.",
     "practical_planning": "The plan has a concrete first action, sequence, constraints, and fallback.",
