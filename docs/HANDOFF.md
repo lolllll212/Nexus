@@ -1564,3 +1564,20 @@ HANDOFF
   verify: clean-checkout full suite on 4ef17a6 = 1756 passed / 9 skipped / 1 xfailed (1 failure is the LFS-excluded .glb test, green in the real tree)
   notes: projects/blender-simple-project submodule shows only dirty content (gitlink unchanged) and was left alone; demo/personal dirs and root scratch scripts stay uncommitted by request.
 ```
+
+### 2026-11-30 21:49 UTC — astra (opencode)
+**Task:** Fix the one issue the 15-question live test exposed (Q9: the model described the legacy `backend/services/tools.py:569` `deep_research` instead of the registered `EXTENDED_HANDLERS["deep_research"]` in extended_tools.py), improve response quality, and switch the cortex LLM to Nemotron 3 Ultra (`nvidia/nemotron-3-ultra-550b-a55b`, the highest-quality entry in the NIM catalog). Fix: the ReAct prompt's `deep_research` doc now names the registered implementation and says the legacy same-named helper is NOT the tool; new RULES entry 7 — when several files define the same symbol, describe the one this agent uses (EXTENDED_HANDLERS/TOOL_DEFS in `src/nexus/infrastructure/adapters/execution/extended_tools.py`, package code under `src/nexus/`) and cite file:line; the legacy helper's docstring points at the real tool; `.env.example` defaults `NEXUS_LLM_MODEL`/`NEXUS_NIM_MODEL` to ultra (auto per-request picker still uses lightning for simple turns; background LLM stays lightning). Local `.env` (gitignored) also sets `NEXUS_LLM_MAX_TOKENS=8192` for reasoning headroom.
+**Files:** src/nexus/application/cortex/react_prompt.py, tests/eval/test_react_prompt.py (2 new contract tests), backend/services/tools.py, .env.example, docs/HANDOFF.md
+**Status:** done
+**Next:** nothing blocking.
+**Needs:** none
+**Verify:** full suite `pytest tests/ -q` → **1840 passed, 6 skipped, 1 xfailed**; tests/eval alone 190 passed; touched areas 17 passed; ruff/black/mypy on touched files show zero new findings vs HEAD (react_prompt.py's F811/no-redef pre-exists). Live A/B, same 15 questions in one chat each against the running server: baseline lightning (`coding-capability-15q-v2`) 14/15 correct — Q9 cited the legacy backend helper; after the fix + ultra (`coding-capability-15q-ultra`, `/api/models` active_model = `nvidia/nemotron-3-ultra-550b-a55b`, provider live) **15/15 HTTP ok and 15/15 correct by content** — Q9 now describes the registered evidence pack (`query`, `as_of`, `sources[]`, `source_count`, `undated_count`, `markdown`, `notes`) and cites `react_prompt.py:110-112`. Ultra run cost: 1.97M tokens total vs 1.02M baseline; Q9 alone 415 s / 52 thoughts / 48 tool calls (over-explored but landed correct). Note: `_RETRYABLE_TOOL_IDS` is exactly 32 entries at runtime; ultra's Q15 said "38" — the policy values it gave (read-only only, `_TOOL_RETRY_ATTEMPTS=2`, 0.4 s backoff, transient regex) are all exact.
+
+```
+HANDOFF
+  task: fix the deep_research wrong-source answer, raise response quality, switch to Nemotron 3 Ultra, re-test live
+  branch: work/opencode-claude-theme-toolcalling; master fast-forwarded c446906..a214f27 (no remote configured, local push only)
+  files: react_prompt.py, tests/eval/test_react_prompt.py, backend/services/tools.py, .env.example (+ this entry)
+  verify: full suite 1840 passed / 6 skipped / 1 xfailed; live 15-question chat on ultra = 15/15 ok and 15/15 correct (baseline lightning was 14/15, Q9 wrong source)
+  notes: server restarted on ultra (was PID 12884, now PID 21160 on 127.0.0.1:8000); .env is gitignored so the model switch is local config — .env.example carries the new default for fresh checkouts. Ultra is ~2x tokens and slower on exploratory questions; consider effort=fast for trivial turns.
+```
