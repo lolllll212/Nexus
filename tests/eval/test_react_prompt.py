@@ -139,3 +139,39 @@ def test_build_react_prompt_includes_optional_sections_in_order():
     assert messages[2]["content"] == "extra context"
     assert messages[-1]["role"] == "user"
     assert [m["role"] for m in messages] == ["system", "system", "system", "user"]
+
+
+REGISTRY_PATH = "src/nexus/infrastructure/adapters/execution/extended_tools.py"
+LEGACY_DUPLICATE = "backend/services/tools.py"
+
+
+def test_the_prompt_pins_the_registered_tool_implementation_over_legacy_duplicates():
+    """Found in the live 15-question test: asked what `deep_research` returns, the
+    model described the legacy backend/services/tools.py helper instead of the
+    registered handler. The prompt must name the registered source of truth and
+    call out the legacy same-named file as NOT the tool."""
+    assert REGISTRY_PATH in REACT_SYSTEM_PROMPT
+    assert "EXTENDED_HANDLERS" in REACT_SYSTEM_PROMPT
+    assert LEGACY_DUPLICATE in REACT_SYSTEM_PROMPT
+    rules = REACT_SYSTEM_PROMPT.split("## RULES", 1)[1].split("## ANSWER FORMAT", 1)[0]
+    assert "several files define the same symbol" in rules
+    assert REGISTRY_PATH in rules
+
+
+def test_the_prompt_named_registry_file_actually_registers_deep_research():
+    """The path the prompt tells the model to trust must resolve to the handler
+    the ReAct loop really calls — otherwise the rule itself lies."""
+    from nexus.infrastructure.adapters.execution.extended_tools import (
+        EXTENDED_HANDLERS,
+        TOOL_DEFS,
+    )
+
+    handler = EXTENDED_HANDLERS.get("deep_research")
+    assert handler is not None, "deep_research must be registered in EXTENDED_HANDLERS"
+    assert handler.__module__ == "nexus.infrastructure.adapters.execution.extended_tools"
+    assert any(d.get("id") == "deep_research" for d in TOOL_DEFS)
+    # and the legacy duplicate the prompt warns about must NOT be that handler
+    from pathlib import Path
+
+    legacy = Path(__file__).resolve().parents[2] / LEGACY_DUPLICATE
+    assert legacy.is_file(), "if the legacy file moves, the prompt warning must move too"

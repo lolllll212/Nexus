@@ -573,6 +573,12 @@ async def deep_research(query: str, max_depth: int = 3, context: str = "") -> di
 
     No search API key is configured here, so live fetching is URL-driven
     (links found in the query); planning and synthesis use the active LLM.
+
+    NOTE: this is the LEGACY REST helper used by backend/main.py and
+    backend/routers/research.py — it is NOT the agent tool of the same name.
+    The `deep_research` TOOL_CALL the ReAct loop executes is registered as
+    EXTENDED_HANDLERS["deep_research"] in
+    src/nexus/infrastructure/adapters/execution/extended_tools.py.
     """
     from backend.services import llm as llm_service
 

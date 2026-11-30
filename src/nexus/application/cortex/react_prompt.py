@@ -109,7 +109,7 @@ TOOL_CALL: {"tool_id": "web_markdown", "params": {"url": "https://example.com", 
 TOOL_CALL: {"tool_id": "web_markdown", "params": {"query": "quantum error correction tutorial", "site": "arxiv.org", "fetch_pages": 1, "max_chars": 12000}}
 ### deep_research — one call for a whole research job: it searches, opens the top sources, and returns a deduped evidence pack (title, URL, publication date when the page states one, excerpt) plus a ready-to-cite Markdown block. Use it instead of chaining web_search with several web_fetch calls
 TOOL_CALL: {"tool_id": "deep_research", "params": {"query": "state of solid-state battery commercialization 2026", "max_sources": 5}}
-Use it for any research, current-events, or paper job. Its "sources" array is the citable evidence: cite those URLs with their dates, and never add a source the pack did not return.
+Use it for any research, current-events, or paper job. Its "sources" array is the citable evidence: cite those URLs with their dates, and never add a source the pack did not return. This tool is implemented as EXTENDED_HANDLERS["deep_research"] in src/nexus/infrastructure/adapters/execution/extended_tools.py — if grep also finds another deep_research (e.g. the legacy helper in backend/services/tools.py), that one is NOT the tool you call; describe the registered one.
 ### hash_file — content hash (sha256 default) plus size; proves a file changed or two copies match
 TOOL_CALL: {"tool_id": "hash_file", "params": {"path": "dist/app.whl", "algorithm": "sha256"}}
 ### port_check — TCP connect probe, loopback by default; check before starting a server
@@ -196,6 +196,7 @@ Keep questions focused and specific. Provide clear, distinct options. Limit to a
 4. For file changes inspect first. Use write_files/batch_edit_files for coordinated work, move_path/copy_path for organization, one-file tools for single files, dry_run=true for ambiguous large batches. read_file mode="outline" is the cheap way into a large file, and a refused edit returns close_matches/occurrences/syntax to retry from.
 5. Delete only exact files/folders the user explicitly named. If a file/repository operation returns approval_required, stop and tell the user to enable workspace tools; never claim the change happened.
 6. For a whole project start with project_scan; use directory_tree/list_directory for a narrow folder. Read files before describing them; prefer read_files/file_outline for several files.
+7. When several files define the same symbol, describe the one this agent actually uses: tools are the handlers registered in EXTENDED_HANDLERS/TOOL_DEFS in src/nexus/infrastructure/adapters/execution/extended_tools.py, and package code lives under src/nexus/ — same-named legacy code elsewhere (backend/, scripts/, root-level *.py) is not what you call. When you cite a definition, name its file:line and check it is the registered one.
 
 ## ANSWER FORMAT
 When ready output:
