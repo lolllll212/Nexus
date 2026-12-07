@@ -2891,6 +2891,135 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "error": {"type": "string"},
         },
     },
+    {
+        "id": "trust_gate",
+        "name": "trust_gate",
+        "description": (
+            "Build and verify a trust certificate for a proposed file change. The V0 static cheat "
+            "filter refutes cheap edits (deleted asserts, weakened guards, constant returns, edited "
+            "tests) in microseconds; run_tests adds the V6 pytest oracle. Returns a canonical, "
+            "digest-addressed certificate that either commits (PROVED) or names exactly what refuted "
+            "it. Call it before claiming a change is done, and quote the digest as the evidence."
+        ),
+        "input": {
+            "path": {"type": "string"},
+            "before": {"type": "string"},
+            "after": {"type": "string"},
+            "run_tests": {"type": "boolean"},
+            "test_targets": {"type": "string"},
+            "sign": {"type": "boolean"},
+            "signed": {"type": "string"},
+        },
+        "required": ["path"],
+        "output": {
+            "path": {"type": "string"},
+            "status": {"type": "string"},
+            "committable": {"type": "boolean"},
+            "digest": {"type": "string"},
+            "findings": {"type": "array"},
+            "obligations": {"type": "array"},
+            "certificate": {"type": "object"},
+            "signed": {"type": "object"},
+            "verified": {"type": "boolean"},
+            "tests": {"type": "object"},
+            "summary": {"type": "string"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "ledger_append",
+        "name": "ledger_append",
+        "description": (
+            "Append an immutable, content-addressed state to the workspace ledger: what you tried, "
+            "what it cost, and which run/branch observed it. Identical content collapses to one row, "
+            "so it is safe to append the same state again. Use parent_hash to record that this state "
+            "replaces an earlier one instead of editing history."
+        ),
+        "input": {
+            "kind": {"type": "string"},
+            "payload": {"type": "object"},
+            "parent_hash": {"type": "string"},
+            "scale": {"type": "integer"},
+            "eta_cog": {"type": "number"},
+            "run_id": {"type": "string"},
+            "agent_id": {"type": "string"},
+            "branch_id": {"type": "string"},
+            "db_path": {"type": "string"},
+        },
+        "required": ["kind"],
+        "output": {
+            "hash": {"type": "string"},
+            "short": {"type": "string"},
+            "deduplicated": {"type": "boolean"},
+            "records": {"type": "integer"},
+            "db_path": {"type": "string"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "ledger_recall",
+        "name": "ledger_recall",
+        "description": (
+            "Read the workspace ledger instead of re-reading your own transcript: the latest states "
+            "of a kind, the parent chain of one state, a run's chronological receipts, or store "
+            "totals. Every payload is hash-verified on read, so a tampered record raises instead of "
+            "returning wrong content."
+        ),
+        "input": {
+            "mode": {"type": "string"},
+            "kind": {"type": "string"},
+            "hash": {"type": "string"},
+            "run_id": {"type": "string"},
+            "limit": {"type": "integer"},
+            "min_eta": {"type": "number"},
+            "scale": {"type": "integer"},
+            "db_path": {"type": "string"},
+        },
+        "required": [],
+        "output": {
+            "mode": {"type": "string"},
+            "records": {"type": "array"},
+            "lineage": {"type": "array"},
+            "trace": {"type": "object"},
+            "stats": {"type": "object"},
+            "count": {"type": "integer"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "repo_coupling",
+        "name": "repo_coupling",
+        "description": (
+            "Measure how entangled a change is with the rest of a repository before patching it. "
+            "Parses imports and calls into a coupling matrix, then reports spectral entropy, "
+            "truncation error at a bond dimension, and the most coupled entities. Area law means a "
+            "local patch is a reasonable plan; volume law means it is not, and the truncation number "
+            "is the measured price of pretending otherwise."
+        ),
+        "input": {
+            "root": {"type": "string"},
+            "constraints": {"type": "array"},
+            "chi_max": {"type": "integer"},
+            "tau": {"type": "number"},
+            "max_files": {"type": "integer"},
+            "max_entities": {"type": "integer"},
+        },
+        "required": [],
+        "output": {
+            "root": {"type": "string"},
+            "summary": {"type": "string"},
+            "shape": {"type": "array"},
+            "density": {"type": "number"},
+            "fingerprint": {"type": "string"},
+            "entanglement": {"type": "object"},
+            "top_rows": {"type": "array"},
+            "top_cols": {"type": "array"},
+            "files": {"type": "integer"},
+            "syntax_errors": {"type": "array"},
+            "truncated": {"type": "boolean"},
+            "error": {"type": "string"},
+        },
+    },
 ]
 
 
@@ -16120,6 +16249,356 @@ async def _reasoning_symbolic(params: dict[str, Any]) -> dict[str, Any]:
 
 
 
+# ── Trust, ledger and coupling tools (reliability layer) ────────────────
+
+
+def _trust_signer() -> Any:
+    """Workspace-local HMAC signer.
+
+    The key is a 32-byte secret generated once and stored in the workspace
+    ledger's ``sink_meta``.  It is never derived from anything the model can
+    influence, and it does not create a second untracked artifact next to the
+    database.  A certificate signed with it can be re-verified later by anyone
+    holding that database -- and by nobody else.
+    """
+
+    from nexus.domain.value_objects.trust_certificate import HmacSigner
+    from nexus.infrastructure.adapters.persistence.sqlite_cold_sink import SqliteColdSink
+
+    db_path, err = _ledger_db_path(None)
+    if err:  # pragma: no cover - the default path is always confined
+        raise RuntimeError(err)
+    with SqliteColdSink(db_path) as sink:
+        return HmacSigner(sink.secret("trust_key"))
+
+
+def _ledger_db_path(raw: Any) -> tuple[Path, str]:
+    """Resolve the ledger database, confined to the workspace.
+
+    ``.db`` is denylisted for *reads* (it may hold credentials), but the ledger
+    is a database the agent is supposed to write, so confinement is the check
+    that matters here: the path must stay inside the workspace and look like a
+    database.
+    """
+
+    root = get_workspace_root()
+    text = str(raw or "").strip()
+    if not text:
+        return root / ".nexus" / "ledger.db", ""
+    candidate = Path(text)
+    target = (candidate if candidate.is_absolute() else root / candidate).resolve()
+    if target == root or root not in target.parents:
+        return target, f"Access denied: ledger path escapes workspace root '{root}'"
+    if target.suffix.lower() not in {".db", ".sqlite", ".sqlite3"}:
+        return target, "ledger path must end in .db, .sqlite or .sqlite3"
+    return target, ""
+
+
+async def _git_head_source(relative_path: str) -> str | None:
+    """The committed version of a file, or None when it is not in HEAD."""
+
+    result = await _run_confined_command(
+        ["git", "show", f"HEAD:{relative_path}"],
+        cwd=get_workspace_root(),
+        timeout=30,
+        max_chars=400_000,
+    )
+    if int(result.get("returncode") or 0) != 0:
+        return None
+    return str(result.get("output") or "")
+
+
+async def _trust_gate(params: dict[str, Any]) -> dict[str, Any]:
+    from nexus.domain.value_objects.cheat_filter import build_change_certificate, scan_changes
+    from nexus.domain.value_objects.trust_certificate import (
+        can_commit,
+        sign_certificate,
+        verify_signed_certificate,
+    )
+
+    envelope = params.get("signed")
+    if envelope:
+        payload = envelope if isinstance(envelope, str) else json.dumps(envelope)
+        cert = verify_signed_certificate(payload.encode("utf-8"), _trust_signer())
+        if cert is None:
+            return {
+                "verified": False,
+                "committable": False,
+                "error": (
+                    "signature, key id or digest does not verify against the workspace key "
+                    "stored in the workspace ledger (.nexus/ledger.db)"
+                ),
+            }
+        return {
+            "verified": True,
+            "committable": can_commit(cert),
+            "status": cert.status.value,
+            "digest": cert.digest,
+            "certificate": cert.as_dict(),
+            "summary": f"verified {cert.status.value} certificate {cert.digest[:10]}",
+        }
+
+    raw_path = str(params.get("path") or "").strip()
+    if not raw_path:
+        return {"error": "path is required"}
+    path, err = resolve_confined_path(raw_path, must_exist=False)
+    if err:
+        return {"error": err}
+    assert path is not None
+    relative = _relative_workspace_path(path)
+
+    after = params.get("after")
+    if after is None:
+        if not path.is_file():
+            return {"error": f"file not found: {raw_path}"}
+        after = await asyncio.to_thread(path.read_text, encoding="utf-8", errors="replace")
+    after = str(after)
+
+    before = params.get("before")
+    if before is None:
+        before = await _git_head_source(relative)
+        if before is None:
+            before = ""
+    before = str(before)
+
+    scan = scan_changes({relative: (before, after)})
+
+    pytest_result: dict[str, Any] | None = None
+    tests: dict[str, Any] = {}
+    if bool(params.get("run_tests")):
+        target = str(params.get("test_targets") or "tests/").strip() or "tests/"
+        result = await _pytest_runner({"target": target, "options": "-q --tb=short", "timeout": 900})
+        passed = int(result.get("failed") or 0) == 0 and int(result.get("returncode") or 0) == 0
+        pytest_result = {
+            "passed": passed,
+            "returncode": result.get("returncode"),
+            "stdout": str(result.get("output") or ""),
+            "targets": [target],
+        }
+        tests = {
+            "targets": [target],
+            "passed": passed,
+            "passed_count": result.get("passed"),
+            "failed_count": result.get("failed"),
+            "summary": result.get("summary"),
+        }
+
+    certificate = build_change_certificate(scan, pytest_result=pytest_result, subject=relative)
+    committable = can_commit(certificate)
+
+    if scan.findings:
+        verdict = "REFUTED: " + ", ".join(scan.kinds)
+    elif pytest_result is not None and committable:
+        verdict = "PROVED by V0 static scan + V6 pytest_full"
+    elif pytest_result is not None:
+        verdict = "REFUTED: pytest_full did not pass"
+    else:
+        verdict = "UNKNOWN: V0 clean, no test evidence attached (pass run_tests=true to prove it)"
+
+    response: dict[str, Any] = {
+        "path": relative,
+        "status": certificate.status.value,
+        "committable": committable,
+        "digest": certificate.digest,
+        "findings": [finding.as_dict() for finding in scan.findings],
+        "obligations": [obligation.as_dict() for obligation in certificate.obligations],
+        "certificate": certificate.as_dict(),
+        "summary": f"{relative}: {verdict} (digest {certificate.digest[:10]})",
+    }
+    if tests:
+        response["tests"] = tests
+    if bool(params.get("sign")):
+        response["signed"] = sign_certificate(certificate, _trust_signer()).as_dict()
+    return response
+
+
+async def _ledger_append(params: dict[str, Any]) -> dict[str, Any]:
+    from nexus.infrastructure.adapters.persistence.sqlite_cold_sink import LedgerError, SqliteColdSink
+
+    kind = str(params.get("kind") or "").strip()
+    if not kind:
+        return {"error": "kind is required"}
+    db_path, err = _ledger_db_path(params.get("db_path"))
+    if err:
+        return {"error": err}
+
+    payload = params.get("payload")
+    if payload is None:
+        payload = {}
+    if not isinstance(payload, dict):
+        return {"error": "payload must be a JSON object"}
+
+    scope = {key: params[key] for key in ("run_id", "agent_id", "branch_id") if params.get(key)}
+    parent = params.get("parent_hash")
+    parent_hash = str(parent) if parent else None
+    scale = _clamp_int(params.get("scale"), 0, 0, 1_000_000)
+    raw_eta = params.get("eta_cog")
+    try:
+        eta_cog = None if raw_eta is None else float(raw_eta)
+    except (TypeError, ValueError):
+        return {"error": f"eta_cog must be a number, got {raw_eta!r}"}
+
+    def _write() -> tuple[str, int, int]:
+        with SqliteColdSink(db_path) as sink:
+            before = sink.count()
+            digest = sink.put(
+                kind,
+                payload,
+                scale=scale,
+                parent_hash=parent_hash,
+                eta_cog=eta_cog,
+                scope=scope or None,
+            )
+            return digest, sink.count(), before
+
+    try:
+        digest, total, previous = await asyncio.to_thread(_write)
+    except LedgerError as exc:
+        return {"error": str(exc)}
+    return {
+        "hash": digest,
+        "short": digest[:10],
+        "deduplicated": total == previous,
+        "records": total,
+        "kind": kind,
+        "parent_hash": parent_hash,
+        "db_path": _relative_workspace_path(db_path),
+    }
+
+
+async def _ledger_recall(params: dict[str, Any]) -> dict[str, Any]:
+    from nexus.infrastructure.adapters.persistence.sqlite_cold_sink import LedgerError, SqliteColdSink
+
+    db_path, err = _ledger_db_path(params.get("db_path"))
+    if err:
+        return {"error": err}
+    if not db_path.is_file():
+        return {
+            "mode": str(params.get("mode") or "recall").lower(),
+            "records": [],
+            "lineage": [],
+            "count": 0,
+            "hint": f"no ledger at {_relative_workspace_path(db_path)} yet; append a state first",
+        }
+
+    mode = str(params.get("mode") or "recall").strip().lower()
+    limit = _clamp_int(params.get("limit"), 10, 1, 200)
+    scope = {key: params[key] for key in ("run_id", "agent_id", "branch_id") if params.get(key)}
+    raw_scale = params.get("scale")
+    scale = None if raw_scale is None else _clamp_int(raw_scale, 0, 0, 1_000_000)
+    raw_min_eta = params.get("min_eta")
+    try:
+        min_eta = None if raw_min_eta is None else float(raw_min_eta)
+    except (TypeError, ValueError):
+        return {"error": f"min_eta must be a number, got {raw_min_eta!r}"}
+
+    def _read() -> dict[str, Any]:
+        with SqliteColdSink(db_path) as sink:
+            if mode == "stats":
+                return {"mode": "stats", "stats": sink.stats(), "count": sink.count()}
+            if mode == "lineage":
+                digest = str(params.get("hash") or "").strip()
+                if not digest:
+                    return {"mode": "lineage", "error": "hash is required for mode=lineage"}
+                chain = sink.lineage(digest, limit=limit)
+                return {
+                    "mode": "lineage",
+                    "lineage": [record.as_dict() for record in chain],
+                    "count": len(chain),
+                }
+            if mode == "run":
+                trace = sink.trace(str(params.get("run_id") or "") or None, limit=limit)
+                return {"mode": "run", "trace": trace, "count": len(trace.get("events", []))}
+            kind = str(params.get("kind") or "state").strip() or "state"
+            records = sink.recall(
+                kind,
+                limit=limit,
+                min_eta=min_eta,
+                scale=scale,
+                scope=scope or None,
+            )
+            return {
+                "mode": "recall",
+                "records": [record.as_dict() for record in records],
+                "count": len(records),
+            }
+
+    try:
+        result = await asyncio.to_thread(_read)
+    except LedgerError as exc:
+        return {"mode": mode, "error": str(exc)}
+    except KeyError as exc:
+        return {"mode": mode, "error": f"run not found: {exc}"}
+    result["db_path"] = _relative_workspace_path(db_path)
+    return result
+
+
+async def _repo_coupling(params: dict[str, Any]) -> dict[str, Any]:
+    from nexus.application.analysis.spectral import Constraint, RepoScanner
+
+    raw_root = str(params.get("root") or ".").strip() or "."
+    root, err = resolve_confined_path(raw_root, must_exist=True)
+    if err:
+        return {"error": err}
+    assert root is not None
+    if not root.is_dir():
+        return {"error": f"not a directory: {raw_root}"}
+
+    chi_max = _clamp_int(params.get("chi_max"), 4, 1, 64)
+    max_files = _clamp_int(params.get("max_files"), 200, 1, 2000)
+    max_entities = _clamp_int(params.get("max_entities"), 500, 1, 5000)
+    try:
+        tau = float(params.get("tau") if params.get("tau") is not None else 0.15)
+    except (TypeError, ValueError):
+        return {"error": f"tau must be a number, got {params.get('tau')!r}"}
+
+    constraints: list[Any] = []
+    for item in params.get("constraints") or []:
+        if isinstance(item, str) and item.strip():
+            constraints.append(Constraint(id=item.strip(), paths=(item.strip(),)))
+        elif isinstance(item, dict):
+            paths = tuple(str(part) for part in item.get("paths") or () if str(part).strip())
+            entities = tuple(str(part) for part in item.get("entities") or () if str(part).strip())
+            identifier = str(item.get("id") or (paths[0] if paths else "constraint"))
+            constraints.append(
+                Constraint(
+                    id=identifier,
+                    paths=paths,
+                    entities=entities,
+                    description=str(item.get("description") or ""),
+                )
+            )
+
+    def _analyze() -> Any:
+        graph = RepoScanner(root, max_files=max_files, max_entities=max_entities).scan()
+        return graph, graph.coupling(constraints)
+
+    try:
+        graph, matrix = await asyncio.to_thread(_analyze)
+    except (OSError, ValueError) as exc:
+        return {"error": f"cannot analyse {raw_root}: {exc}"}
+
+    data = matrix.as_dict(chi_max=chi_max, tau=tau)
+    meta = data["meta"]
+    return {
+        "root": _relative_workspace_path(root),
+        "summary": matrix.summary(chi_max=chi_max, tau=tau),
+        "shape": data["shape"],
+        "density": data["density"],
+        "fingerprint": data["fingerprint"],
+        "entanglement": data["entanglement"],
+        "top_rows": [{"entity": name, "weight": round(weight, 3)} for name, weight in matrix.top_rows(k=8)],
+        "top_cols": [
+            {"constraint": name, "weight": round(weight, 3)} for name, weight in matrix.top_cols(k=8)
+        ],
+        "files": meta.get("files", 0),
+        "dependencies": meta.get("dependencies", 0),
+        "syntax_errors": meta.get("syntax_errors", []),
+        "truncated": meta.get("truncated", False),
+        "constraints": list(matrix.cols),
+    }
+
+
 EXTENDED_HANDLERS: dict[str, Any] = {
     "web_search": _web_search,
     "web_fetch": _web_fetch,
@@ -16129,6 +16608,10 @@ EXTENDED_HANDLERS: dict[str, Any] = {
     "todo_read": _todo_read,
     "git_log": _git_log,
     "hash_file": _hash_file,
+    "trust_gate": _trust_gate,
+    "ledger_append": _ledger_append,
+    "ledger_recall": _ledger_recall,
+    "repo_coupling": _repo_coupling,
     "port_check": _port_check,
     "archive_list": _archive_list,
     "env_inspect": _env_inspect,

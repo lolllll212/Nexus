@@ -175,3 +175,49 @@ def test_the_prompt_named_registry_file_actually_registers_deep_research():
 
     legacy = Path(__file__).resolve().parents[2] / LEGACY_DUPLICATE
     assert legacy.is_file(), "if the legacy file moves, the prompt warning must move too"
+
+
+TRUST_TOOLS = ("trust_gate", "ledger_append", "ledger_recall", "repo_coupling")
+
+
+def test_the_trust_tools_are_advertised_and_actually_registered():
+    """A prompt that teaches `trust_gate` while the executor has no such handler
+    burns a turn on every verification attempt. Check both halves."""
+    from nexus.infrastructure.adapters.execution.extended_tools import (
+        EXTENDED_HANDLERS,
+        TOOL_DEFS,
+    )
+
+    advertised = _advertised_tool_ids()
+    defs = {str(entry.get("id")) for entry in TOOL_DEFS}
+    missing = [tool for tool in TRUST_TOOLS if tool not in advertised]
+    assert not missing, f"prompt does not advertise: {missing}"
+    assert set(TRUST_TOOLS) <= defs, f"TOOL_DEFS is missing: {sorted(set(TRUST_TOOLS) - defs)}"
+    assert set(TRUST_TOOLS) <= set(
+        EXTENDED_HANDLERS
+    ), f"EXTENDED_HANDLERS is missing: {sorted(set(TRUST_TOOLS) - set(EXTENDED_HANDLERS))}"
+
+
+def test_the_prompt_states_the_monotone_trust_rule():
+    """The gate is only useful if the model knows UNKNOWN is not a pass.
+
+    Otherwise the cheapest way to satisfy the prompt is to skip the gate and
+    call a clean static scan "verified".
+    """
+    section = REACT_SYSTEM_PROMPT.split("## TRUST, LEDGER AND COUPLING", 1)[1].split("## ", 1)[0]
+    for verdict in ("PROVED", "UNKNOWN", "REFUTED"):
+        assert verdict in section, f"the trust section never names {verdict}"
+    assert "digest" in section
+    assert "not a pass" in section
+    # each tool has to be named where it belongs, not only in the example block
+    for tool in TRUST_TOOLS:
+        assert tool in section, f"the trust section does not mention {tool}"
+
+
+def test_the_verification_standard_requires_a_certificate_digest():
+    """Rule 10 is the enforcement half of the trust section: no digest, no claim."""
+    standard = REACT_SYSTEM_PROMPT.split("## VERIFICATION STANDARD", 1)[1]
+    standard = standard.split("## OPERATING STANDARD", 1)[0]
+    assert "trust_gate" in standard
+    assert "digest" in standard
+    assert "UNKNOWN is not proof" in standard

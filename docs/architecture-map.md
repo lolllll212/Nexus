@@ -182,7 +182,7 @@ through the output guardrail, and computes personal/admin-tenant quality
 summaries from `domain/value_objects/ai_feedback.py`. See
 [Modern AI Platform](ai-platform.md) for the API and operator contract.
 
-## Built-in tools (97)
+## Built-in tools (101)
 
 Registered by `BuiltinToolRegistry(default_builtin_tools())`; handlers live in
 `infrastructure/adapters/execution/extended_tools.py`.
@@ -213,7 +213,9 @@ Registered by `BuiltinToolRegistry(default_builtin_tools())`; handlers live in
 # Process Supervisor
 `supervisor_spawn`, `supervisor_list`, `supervisor_session_info`, `supervisor_get`,
 `supervisor_logs`, `supervisor_health`, `supervisor_terminate`, `supervisor_reap_session`,
-`supervisor_reap_all`, `rea`, `rea_mcp`, `blueprint_save`, `blueprint_query`.
+`supervisor_reap_all`, `rea`, `rea_mcp`, `blueprint_save`, `blueprint_query`,
+# Reliability layer
+`trust_gate`, `ledger_append`, `ledger_recall`, `repo_coupling`.
 
 `rea` runs the vendored REA CLI under `vendor/rea/` for read-only evidence on
 shipped artifacts — native binaries, Electron/JavaScript bundles, .NET
@@ -222,6 +224,24 @@ would write files. `blueprint_save` and `blueprint_query` persist and recall
 structured recipes (goal, ordered steps, files, verification commands, tools)
 in the shared `agent_memory.json` store, so a large quality-focused change is
 replayed instead of rediscovered.
+
+The reliability layer turns "done" into evidence rather than an assertion.
+`trust_gate` runs the V0 static cheat filter
+(`domain/value_objects/cheat_filter.py`) over the before/after source — deleted
+asserts, weakened guards, constant returns, skip markers and edits to
+tests/conftest/workflows are refuted from the AST in microseconds — and, with
+`run_tests=true`, attaches the V6 pytest-full oracle. The result is an
+immutable `domain/value_objects/trust_certificate.py` certificate: canonical
+bytes plus a digest, signable through the CertificateSigner protocol, and
+committable only when the whole set is PROVED (a clean scan without test
+evidence stays UNKNOWN, which is not a pass). `ledger_append` and `ledger_recall`
+read and write the append-only, content-addressed ledger
+(`infrastructure/adapters/persistence/sqlite_cold_sink.py` behind the
+`domain/ports/ledger.py` port) so an agent recalls what it already tried instead
+of re-deriving it, and `repo_coupling` measures how entangled a change is
+(`application/analysis/spectral.py`): spectral entropy plus truncation error at a
+bond dimension, where area law means a local patch is reasonable and volume law
+means it is not.
 
 `inspect_local_web` sees a loopback development server such as
 http://127.0.0.1:5173 by fetching it and, when Chrome/Edge/Chromium is

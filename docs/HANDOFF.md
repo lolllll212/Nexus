@@ -1581,3 +1581,21 @@ HANDOFF
   verify: full suite 1840 passed / 6 skipped / 1 xfailed; live 15-question chat on ultra = 15/15 ok and 15/15 correct (baseline lightning was 14/15, Q9 wrong source)
   notes: server restarted on ultra (was PID 12884, now PID 21160 on 127.0.0.1:8000); .env is gitignored so the model switch is local config — .env.example carries the new default for fresh checkouts. Ultra is ~2x tokens and slower on exploratory questions; consider effort=fast for trivial turns.
 ```
+
+### 2026-12-07 11:01 UTC - astra (opencode)
+**Task:** Port four self-contained reliability pieces from Netron-AGI into NEXUS. Scoped deliberately: the full V0-V6 ladder is ~300 KB and needs z3, which is not installed here, so this ships the two halves that need no new native dependency - the trust gate (V0 static cheat filter + V6 pytest witness + signed certificate) and the measurement/recall pair (content-addressed ledger, spectral coupling). Four tools, not five: `trust_gate` subsumes the original `cheat_scan` via `run_tests=false`.
+**Files:** new: `domain/value_objects/trust_certificate.py`, `domain/value_objects/cheat_filter.py`, `application/analysis/__init__.py`, `application/analysis/spectral.py`, `domain/ports/ledger.py`, `infrastructure/adapters/persistence/sqlite_cold_sink.py`, `tests/unit/test_trust_certificate.py`, `tests/unit/test_cheat_filter.py`, `tests/unit/test_sqlite_cold_sink.py`, `tests/unit/test_spectral_coupling.py`; modified: `extended_tools.py`, `react_prompt.py`, `tests/eval/test_react_prompt.py`, `docs/architecture-map.md`, `pyproject.toml`, `requirements.in`
+**Status:** done
+**Next:** one follow-up that the plan gate refuses (`.gitignore` is outside its editable roots): add `*.db-wal`, `*.db-shm`, `*.db-journal`. Harmless today because both ledger handlers close the sink per call and SQLite checkpoints the sidecars away, but a crashed process would leave untracked binaries for `git add -A` to sweep up.
+**Needs:** none
+**Verify:** full suite `pytest tests/ -q` = **1943 passed, 6 skipped, 1 xfailed** (462.66 s). ruff and black clean on all 11 new/touched files; the repo-wide 1180 ruff errors and 44 mypy errors are all pre-existing and byte-identical at HEAD for the two files I touched (`extended_tools.py` carries the same 28 ruff errors at HEAD, `react_prompt.py`'s F811 pre-exists). Architecture rule checked by grep because import-linter is not installed in this env: no `nexus.infrastructure` import in any new domain/application file. Live smoke of all four handlers: cheat -> `REFUTED` (constant_return, deleted_guard) and not committable; clean-but-unproved -> `UNKNOWN` and not committable; sign then re-verify -> `verified: true` but still `committable: false`; ledger dedupes by content (second append `deduplicated: true`, stable hash); `repo_coupling` on `src/nexus/domain` = 500 entities x 2 constraints, S_SVD 0.02 bits, trunc 0.00, area-law.
+
+```
+HANDOFF
+  task: port Netron-AGI's trust gate, content-addressed ledger and spectral coupling into NEXUS as four tools
+  branch: work/opencode-claude-theme-toolcalling; master fast-forwarded from 771cd2f to the tip commit that carries this entry (no remote configured, local push only)
+  files: 5 new src modules + 5 new test files + extended_tools.py, react_prompt.py, test_react_prompt.py, docs/architecture-map.md, pyproject.toml, requirements.in (+ this entry)
+  verify: full suite 1943 passed / 6 skipped / 1 xfailed; ruff + black clean on every new/touched file; live handler smoke on all four tools
+  notes: V0-clean with no test evidence is deliberately UNKNOWN, not PROVED - only a passing V6 pytest_full witness makes a change committable, so the gate is monotone and cannot be talked past. The trust signing key lives in the workspace ledger's sink_meta rather than a sidecar key file, so there is no second secret to leak. Spectral code sits in application/analysis because nexus.math is unimportable in this env (symbolic.py imports undeclared sympy). numpy was already pinned in requirements.txt, so no re-lock was needed.
+```
+

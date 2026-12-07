@@ -40,6 +40,9 @@ dependencies = [
     "httpx>=0.26",
     "simpleeval>=1.0.0",
     "jmespath>=1.0.0",
+
+    # Numeric analysis (nexus.math: spectral coupling, autodiff, geometry)
+    "numpy>=1.26",
 ]
 
 [project.optional-dependencies]
