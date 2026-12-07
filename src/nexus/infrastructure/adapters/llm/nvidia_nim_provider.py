@@ -76,6 +76,11 @@ DEFAULT_NIM_MODEL = "meta/llama-3.3-70b-instruct"
 #   stored in the session transcript as if it were the model's answer - and the
 #   session silently forgets what it was doing. The no-key offline simulation
 #   mode is unaffected: that is a deliberate mode, not a failure path.
+# NEXUS_NIM_TIMEOUT: per-request timeout in seconds for the NIM OpenAI client
+#   (default: 600). Nemotron 3 Ultra (550b) can take several minutes on hard
+#   multi-step reasoning, so the old 120s hard cap timed out before the model
+#   finished. Raise this if your NIM deployment is slower; lower it to fail
+#   fast on cold deploys.
 #
 # The OpenAI SDK's own retries are disabled in ``_client`` (max_retries=0):
 # SDK retries multiplied by these attempts used to turn one throttled call
@@ -92,6 +97,10 @@ def _nim_max_retry_delay() -> float:
 
 def _nim_fallback_on_rate_limit() -> bool:
     return os.getenv("NEXUS_NIM_FALLBACK_ON_RATE_LIMIT", "false").lower() == "true"
+
+
+def _nim_timeout() -> float:
+    return float(os.getenv("NEXUS_NIM_TIMEOUT", "600"))
 
 
 # Capability keys mirror the Claude-style capability panel in the web chat:
@@ -263,7 +272,7 @@ class NvidiaNimProvider(StreamingLLMProvider):
             self._client_instance = AsyncOpenAI(
                 api_key=key,
                 base_url=self._base_url,
-                timeout=120.0,
+                timeout=_nim_timeout(),
                 # One retry policy only: _create_with_retry below owns backoff.
                 max_retries=0,
             )
