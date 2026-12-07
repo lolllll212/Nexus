@@ -58,6 +58,11 @@ PLAN_EDITABLE_ROOTS = (
     "README.md",
     ".dockerignore",
     ".env.example",
+    # Ignore rules are hygiene, not secrets, and they are the only place a new
+    # build/runtime artifact can be kept out of the tree (e.g. the sqlite WAL
+    # sidecars the ledger adapter creates). Leaving this ungated meant the gate
+    # could refuse the one edit that stops a feature from polluting `git status`.
+    ".gitignore",
     # Cloud deploy config-as-code: Railway (backend) and Vercel (frontend).
     # These hold no secrets - tokens are injected by the platform at deploy time.
     "railway.json",

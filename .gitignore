@@ -53,6 +53,18 @@ backups/
 *.db
 *.sqlite
 *.sqlite3
+# SQLite sidecars. A database in WAL mode (the NEXUS ledger, .nexus/ledger.db)
+# keeps -wal/-shm next to it while open, and a crashed writer leaves them
+# behind; *.db does not match "ledger.db-wal", so they need their own rules.
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
 *.sql
 *.dump
 
