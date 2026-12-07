@@ -24,7 +24,12 @@ from nexus.domain.value_objects.cheat_filter import (
     scan_change,
     scan_changes,
 )
-from nexus.domain.value_objects.trust_certificate import Verdict, can_commit, is_v6_validated
+from nexus.domain.value_objects.trust_certificate import (
+    Obligation,
+    Verdict,
+    can_commit,
+    is_v6_validated,
+)
 
 GUARDED = """\
 def total(xs):
@@ -221,3 +226,40 @@ def test_pytest_witness_can_be_bound_to_a_certificate_digest():
     assert bound.payload["certificate_digest"] == "a" * 64
     unbound = pytest_witness({"passed": True, "returncode": 0})
     assert "certificate_digest" not in unbound.payload
+
+
+# -- the V2 arithmetic stage is additive evidence, not a verdict ----------
+
+
+def test_smt_obligations_are_carried_and_recorded_in_the_stage():
+    scan = scan_changes({"src/a.py": (GUARDED, GUARDED + "# note\n")})
+    obligation = Obligation(kind="div_by_zero", status=Verdict.PROVED, validator="smt")
+    cert = build_change_certificate(scan, smt_obligations=(obligation,), subject="src/a.py")
+
+    assert cert.metadata["stage"] == "V0+V2"
+    assert cert.metadata["smt_obligations"] == 1
+    assert cert.metadata["smt_proved"] == 1
+    assert obligation in cert.obligations
+
+
+def test_smt_evidence_never_makes_an_unproved_change_committable():
+    """A solver proof of a divisor does not substitute for running the tests."""
+
+    scan = scan_changes({"src/a.py": (GUARDED, GUARDED + "# note\n")})
+    proved = Obligation(kind="div_by_zero", status=Verdict.PROVED, validator="smt")
+    cert = build_change_certificate(scan, smt_obligations=(proved,), subject="src/a.py")
+
+    assert cert.status is Verdict.UNKNOWN
+    assert not can_commit(cert)
+
+
+def test_all_three_stages_are_named_when_all_three_ran():
+    scan = scan_changes({"src/a.py": (GUARDED, GUARDED + "# note\n")})
+    cert = build_change_certificate(
+        scan,
+        smt_obligations=(Obligation(kind="div_by_zero", status=Verdict.PROVED, validator="smt"),),
+        pytest_result={"passed": True, "returncode": 0},
+        subject="src/a.py",
+    )
+    assert cert.metadata["stage"] == "V0+V2+V6"
+    assert can_commit(cert)

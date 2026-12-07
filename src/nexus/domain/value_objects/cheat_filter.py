@@ -590,6 +590,7 @@ def build_change_certificate(
     scan: CheatScan,
     *,
     pytest_result: Mapping[str, Any] | None = None,
+    smt_obligations: Sequence[Obligation] = (),
     subject: str = "",
     metadata: Mapping[str, Any] | None = None,
 ) -> Certificate:
@@ -605,9 +606,16 @@ def build_change_certificate(
     The last case is the important one.  "Nothing obviously cheated" is not the
     same as "the tests pass", and a gate that confuses the two is worse than no
     gate at all.
+
+    ``smt_obligations`` are the V2 arithmetic results (see
+    :mod:`nexus.application.analysis.smt`).  They are additive evidence, not a
+    verdict: a solver proof of "this divisor cannot be zero" strengthens the
+    certificate, while an unproved one is carried as UNKNOWN and the model's
+    counterexample is kept, because a reachable division by zero is usually
+    ruled out by the caller rather than by the function itself.
     """
 
-    obligations: list[Obligation] = list(scan.obligations)
+    obligations: list[Obligation] = list(scan.obligations) + list(smt_obligations)
     witnesses: list[Witness] = []
     status = Verdict.UNKNOWN
 
@@ -651,13 +659,23 @@ def build_change_certificate(
                 )
             )
 
+    stages = ["V0"]
+    if smt_obligations:
+        stages.append("V2")
+    if pytest_result is not None:
+        stages.append("V6")
     info: dict[str, Any] = {
-        "stage": "V0" if pytest_result is None else "V0+V6",
+        "stage": "+".join(stages),
         "files": list(scan.files),
         "v0_clean": scan.clean,
         "findings": len(scan.findings),
         "elapsed_us": round(scan.elapsed_us, 3),
     }
+    if smt_obligations:
+        info["smt_obligations"] = len(smt_obligations)
+        info["smt_proved"] = sum(
+            1 for item in smt_obligations if item.status is Verdict.PROVED
+        )
     if subject:
         info["subject"] = subject
     if metadata:

@@ -214,6 +214,35 @@ def test_the_prompt_states_the_monotone_trust_rule():
         assert tool in section, f"the trust section does not mention {tool}"
 
 
+def test_the_prompt_names_the_v2_smt_stage_and_the_stage_is_real():
+    """The prompt teaches three stages, so all three must exist.
+
+    ``TRUSTED_VALIDATORS`` advertised an ``smt`` validator long before anything
+    implemented it, and a prompt that talks about a solver the agent does not
+    have is the same lie one level up. Pin the sentence *and* the behaviour: the
+    guarded division below must actually be proved by the shipped prover, and
+    the tool must accept the ``prove`` switch the prompt tells the model to use.
+    """
+
+    from nexus.application.analysis.smt import prove_source
+    from nexus.infrastructure.adapters.execution.extended_tools import TOOL_DEFS
+
+    section = REACT_SYSTEM_PROMPT.split("## TRUST, LEDGER AND COUPLING", 1)[1].split("## ", 1)[0]
+    assert "V2" in section, "the trust section never names the SMT stage"
+    assert "SMT" in section, "the trust section never names the solver"
+    assert "counterexample" in section, "the model is not told what a sat answer gives it"
+    assert "prove=false" in section, "the model is not told how to skip the solver"
+
+    report = prove_source(
+        "prompt_contract.py",
+        "def f(a, b):\n    if b == 0:\n        raise ValueError\n    return a / b\n",
+    )
+    assert len(report.proved) == 1, report.as_dict()
+
+    trust_gate = next(item for item in TOOL_DEFS if item["id"] == "trust_gate")
+    assert "prove" in trust_gate["input"], "the prompt offers prove=false but the tool has no such input"
+
+
 def test_the_verification_standard_requires_a_certificate_digest():
     """Rule 10 is the enforcement half of the trust section: no digest, no claim."""
     standard = REACT_SYSTEM_PROMPT.split("## VERIFICATION STANDARD", 1)[1]

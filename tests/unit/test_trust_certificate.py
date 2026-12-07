@@ -150,6 +150,30 @@ def test_an_untrusted_validator_name_is_rejected():
     assert not can_commit(cert)
 
 
+def test_every_documented_validator_is_accepted_in_its_own_case():
+    """The trusted set mixes V0-V6 with lowercase names, and can_commit upper-cases.
+
+    Before the normalisation fix every lowercase validator was dead: an
+    obligation validated by "smt", "static" or "abstract_wp" could never be part
+    of a committable certificate, so half the advertised validators were
+    decoration. This pins all of them.
+    """
+
+    for validator in sorted(TRUSTED_VALIDATORS):
+        obligation = Obligation(kind="div_by_zero", status=Verdict.PROVED, validator=validator)
+        # V6 is special-cased: it also needs a passing pytest_full witness.
+        witnesses = (_pytest_witness(),) if validator.upper() == "V6" else ()
+        cert = _proved(obligations=(obligation,), witnesses=witnesses)
+        assert can_commit(cert) is True, validator
+
+
+def test_an_invented_validator_is_still_rejected_after_normalisation():
+    cert = _proved(
+        obligations=(Obligation(kind="div_by_zero", status=Verdict.PROVED, validator="SMT-2"),)
+    )
+    assert not can_commit(cert)
+
+
 def test_a_v6_validator_obligation_requires_a_pytest_full_witness():
     cert = _proved(obligations=(Obligation(kind="pytest_full", status=Verdict.PROVED, validator="V6"),))
     assert not can_commit(cert)

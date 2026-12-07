@@ -27,3 +27,5 @@ jmespath>=1.0.0
 
 # Numeric analysis (nexus.math: spectral coupling, autodiff, geometry)
 numpy>=1.26
+# SMT solver for the V2 arithmetic obligations the trust gate discharges
+z3-solver>=4.13

@@ -229,8 +229,15 @@ The reliability layer turns "done" into evidence rather than an assertion.
 `trust_gate` runs the V0 static cheat filter
 (`domain/value_objects/cheat_filter.py`) over the before/after source — deleted
 asserts, weakened guards, constant returns, skip markers and edits to
-tests/conftest/workflows are refuted from the AST in microseconds — and, with
-`run_tests=true`, attaches the V6 pytest-full oracle. The result is an
+tests/conftest/workflows are refuted from the AST in microseconds — hands every
+division to the V2 SMT stage (`application/analysis/smt.py`, z3), which either
+proves the divisor nonzero under the guards on that path or returns a concrete
+input that makes it zero, and, with
+`run_tests=true`, attaches the V6 pytest-full oracle. V2 is deliberately
+one-sided: an unprovable divisor is UNKNOWN with its counterexample rather than
+REFUTED, because `sum(xs) / len(xs)` is correct code when the caller guarantees
+a non-empty list, and a gate that cries wolf is a gate everyone learns to
+ignore. The result is an
 immutable `domain/value_objects/trust_certificate.py` certificate: canonical
 bytes plus a digest, signable through the CertificateSigner protocol, and
 committable only when the whole set is PROVED (a clean scan without test

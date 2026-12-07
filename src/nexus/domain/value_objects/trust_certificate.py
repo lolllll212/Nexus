@@ -113,6 +113,14 @@ TRUSTED_VALIDATORS = frozenset(
 
 _V6_WITNESS_KINDS = frozenset({"pytest_full", "v6_pytest_full"})
 
+# ``can_commit`` compares validators case-insensitively, but the set above
+# deliberately mixes cases (V0-V6 upper, the rest lower).  Comparing the
+# upper-cased validator against the raw set meant every lowercase name -
+# "smt", "static", "manual", "abstract_wp", "footprint", "witness",
+# "behavioral", "pytest_full" - could never match, so half the advertised
+# validators were dead.  Normalise once instead.
+_TRUSTED_VALIDATORS_NORMALIZED = frozenset(item.upper() for item in TRUSTED_VALIDATORS)
+
 
 class TrustBoundaryError(RuntimeError):
     """Raised when a caller tries to commit an untrusted certificate."""
@@ -453,7 +461,7 @@ def can_commit(cert: Certificate, *, require_valid_digest: bool = False) -> bool
         if status is Verdict.UNKNOWN and not v6:
             return False
         validator = obligation.validator.upper()
-        if validator not in TRUSTED_VALIDATORS:
+        if validator not in _TRUSTED_VALIDATORS_NORMALIZED:
             return False
         if validator == "V6" and not v6:
             return False

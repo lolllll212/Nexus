@@ -2897,9 +2897,11 @@ TOOL_DEFS: list[dict[str, Any]] = [
         "description": (
             "Build and verify a trust certificate for a proposed file change. The V0 static cheat "
             "filter refutes cheap edits (deleted asserts, weakened guards, constant returns, edited "
-            "tests) in microseconds; run_tests adds the V6 pytest oracle. Returns a canonical, "
-            "digest-addressed certificate that either commits (PROVED) or names exactly what refuted "
-            "it. Call it before claiming a change is done, and quote the digest as the evidence."
+            "tests) in microseconds; the V2 stage hands every division to an SMT solver, which either "
+            "proves the divisor nonzero under the guards on that path or returns a concrete input that "
+            "makes it zero; run_tests adds the V6 pytest oracle. Returns a canonical, digest-addressed "
+            "certificate that either commits (PROVED) or names exactly what refuted it. Call it before "
+            "claiming a change is done, and quote the digest as the evidence."
         ),
         "input": {
             "path": {"type": "string"},
@@ -2907,6 +2909,7 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "after": {"type": "string"},
             "run_tests": {"type": "boolean"},
             "test_targets": {"type": "string"},
+            "prove": {"type": "boolean"},
             "sign": {"type": "boolean"},
             "signed": {"type": "string"},
         },
@@ -2919,6 +2922,7 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "findings": {"type": "array"},
             "obligations": {"type": "array"},
             "certificate": {"type": "object"},
+            "smt": {"type": "object"},
             "signed": {"type": "object"},
             "verified": {"type": "boolean"},
             "tests": {"type": "object"},
@@ -16363,6 +16367,14 @@ async def _trust_gate(params: dict[str, Any]) -> dict[str, Any]:
 
     scan = scan_changes({relative: (before, after)})
 
+    smt_report: Any = None
+    smt_obligations: tuple[Any, ...] = ()
+    if bool(params.get("prove", True)):
+        from nexus.application.analysis.smt import obligations_from, prove_source
+
+        smt_report = await asyncio.to_thread(prove_source, relative, after)
+        smt_obligations = obligations_from(smt_report)
+
     pytest_result: dict[str, Any] | None = None
     tests: dict[str, Any] = {}
     if bool(params.get("run_tests")):
@@ -16383,17 +16395,27 @@ async def _trust_gate(params: dict[str, Any]) -> dict[str, Any]:
             "summary": result.get("summary"),
         }
 
-    certificate = build_change_certificate(scan, pytest_result=pytest_result, subject=relative)
+    certificate = build_change_certificate(
+        scan,
+        pytest_result=pytest_result,
+        smt_obligations=smt_obligations,
+        subject=relative,
+    )
     committable = can_commit(certificate)
+    proved_smt = len(smt_report.proved) if smt_report is not None else 0
 
     if scan.findings:
         verdict = "REFUTED: " + ", ".join(scan.kinds)
     elif pytest_result is not None and committable:
         verdict = "PROVED by V0 static scan + V6 pytest_full"
+        if proved_smt:
+            verdict += f" (+{proved_smt} arithmetic obligation(s) discharged by smt)"
     elif pytest_result is not None:
         verdict = "REFUTED: pytest_full did not pass"
     else:
         verdict = "UNKNOWN: V0 clean, no test evidence attached (pass run_tests=true to prove it)"
+        if proved_smt:
+            verdict += f"; {proved_smt} arithmetic obligation(s) discharged by smt"
 
     response: dict[str, Any] = {
         "path": relative,
@@ -16407,6 +16429,8 @@ async def _trust_gate(params: dict[str, Any]) -> dict[str, Any]:
     }
     if tests:
         response["tests"] = tests
+    if smt_report is not None:
+        response["smt"] = smt_report.as_dict()
     if bool(params.get("sign")):
         response["signed"] = sign_certificate(certificate, _trust_signer()).as_dict()
     return response

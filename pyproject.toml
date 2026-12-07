@@ -43,6 +43,9 @@ dependencies = [
 
     # Numeric analysis (nexus.math: spectral coupling, autodiff, geometry)
     "numpy>=1.26",
+    # SMT solver for the V2 arithmetic obligations the trust gate discharges
+    # (nexus.application.analysis.smt).
+    "z3-solver>=4.13",
 ]
 
 [project.optional-dependencies]
