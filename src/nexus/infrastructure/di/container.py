@@ -102,6 +102,7 @@ from nexus.domain.ports.sandbox import Sandbox
 from nexus.domain.ports.secrets import SecretStore
 from nexus.domain.ports.speech import SpeechToText, TextToSpeech
 from nexus.domain.ports.swarm import AgentRepository, SwarmRepository
+from nexus.domain.ports.plugin_registry import PluginRegistry
 from nexus.domain.ports.tool_registry import ToolRegistry
 from nexus.domain.ports.workspace_repository import WorkspaceRepository
 from nexus.domain.ports.process_supervisor import ProcessSupervisorPort
@@ -433,6 +434,7 @@ class Container:
         self.ai_guardrail_policy = self._build_guardrail_policy()
         self.ai_execution_config = self._build_ai_execution_config()
         self.tool_registry: ToolRegistry = self._build_tool_registry()
+        self.plugin_registry: PluginRegistry = self._build_plugin_registry()
         self.mcp_server = self._build_mcp_server()
         self.deployer: DeploymentProvider | None = self._build_deployer()
         self.goal_repo: GoalRepository = self._build_goal_repo()
@@ -679,6 +681,7 @@ class Container:
             RegisterAgentUseCase,
             SwarmCoordinatorUseCase,
         )
+        from nexus.domain.value_objects.budget_escrow import BudgetEscrow
         from nexus.infrastructure.adapters.swarm.executor import SwarmAgentExecutor
 
         self.register_agent = RegisterAgentUseCase(self.agent_repo)
@@ -687,7 +690,12 @@ class Container:
         self.create_swarm = CreateSwarmUseCase(self.swarm_repo, self.agent_repo)
         self.list_swarms = ListSwarmsUseCase(self.swarm_repo)
         self.get_swarm = GetSwarmUseCase(self.swarm_repo)
-        self.swarm_agent_executor = SwarmAgentExecutor(self.process_message, self.tool_registry)
+        self.swarm_agent_executor = SwarmAgentExecutor(
+            self.process_message,
+            self.tool_registry,
+            plugin_registry=self.plugin_registry,
+            budget=BudgetEscrow(tokens=2_000_000, tool_calls=2_000),
+        )
         self.swarm_coordinator = SwarmCoordinatorUseCase(
             self.swarm_repo,
             self.agent_repo,
@@ -1184,6 +1192,11 @@ class Container:
 
         return BuiltinToolRegistry(default_builtin_tools())
 
+    def _build_plugin_registry(self) -> PluginRegistry:
+        from nexus.infrastructure.adapters.plugins.loader import InMemoryPluginRegistry
+
+        return InMemoryPluginRegistry()
+
     def _build_mcp_server(self):
         from nexus.infrastructure.adapters.mcp.server import MCPServerAdapter
 
@@ -1223,7 +1236,11 @@ class Container:
         all_handlers = dict(EXTENDED_HANDLERS)
 
         # Load plugins and merge their handlers
-        self.plugin_loader = PluginLoader(self.config.plugins_dir, self.tool_registry)
+        self.plugin_loader = PluginLoader(
+            self.config.plugins_dir,
+            self.tool_registry,
+            plugin_registry=self.plugin_registry,
+        )
         plugin_results = self.plugin_loader.load_all()
         for info in plugin_results:
             if not info.error:

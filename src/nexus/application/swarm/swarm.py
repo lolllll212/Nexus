@@ -8,6 +8,7 @@ from nexus.domain.entities.agent import Agent
 from nexus.domain.entities.swarm import Swarm, SwarmResult, SwarmStatus
 from nexus.domain.exceptions import AgentNotFoundError, SwarmNotFoundError
 from nexus.domain.ports.swarm import AgentRepository, SwarmRepository
+from nexus.domain.value_objects.capability import CapabilityScope
 
 
 class AgentRunner(Protocol):
@@ -30,6 +31,7 @@ class RegisterAgentUseCase:
         system_prompt: str,
         role: str = "worker",
         tools: list[str] | None = None,
+        capability: CapabilityScope | None = None,
     ) -> Agent:
         agent = Agent(
             name=name,
@@ -38,6 +40,7 @@ class RegisterAgentUseCase:
             system_prompt=system_prompt,
             role=role,
             tools=list(tools or []),
+            capability=capability,
         )
         await self._repo.save(agent, tenant_id=tenant_id)
         return agent
