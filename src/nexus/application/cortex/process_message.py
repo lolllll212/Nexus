@@ -34,6 +34,8 @@ from nexus.application.cortex.final_answer_marker import (
     strip_final_answer_marker,
 )
 from nexus.application.cortex.react_prompt import (
+    REACT_CASUAL_PROMPT,
+    REACT_CASUAL_PROMPT_NAME,
     REACT_PROMPT_NAME,
     REACT_SYSTEM_PROMPT,
     REACT_THINKING_PROMPT,
@@ -844,7 +846,7 @@ class ProcessMessageUseCase:
             # Working memory above is a TTL'd cache (and, on the in-process
             # backend, pure RAM). This is the copy that is still there
             # tomorrow, and the one a cold start restores from.
-            self._sessions.remember_turn(
+            await self._sessions.remember_turn(
                 conversation,
                 safe_message,
                 response,
@@ -3039,17 +3041,32 @@ class ProcessMessageUseCase:
         execution_profile: ExecutionProfile | None = None,
         prompt_name: str | None = None,
     ) -> list[dict]:
+        # --- Which framework prompt: full agent, or casual conversation? ---
+        # A greeting does not need the 27 KB coding/tool framework: the casual
+        # gate later in the loop already skips tools, so the long prompt only
+        # buys prefill and reasoning noise. Pick the slim prompt by name so the
+        # version store and the prefix cache still see a stable, cacheable key.
+        ctx = conversation.to_llm_context(self.SESSION_CONTEXT_MESSAGES)
+        user_turns = [
+            str(m.get("content"))
+            for m in ctx
+            if m.get("role") == "user" and isinstance(m.get("content"), str)
+        ]
+        last_user = user_turns[-1] if user_turns else ""
+        casual_turn = bool(last_user) and self._is_casual_message(last_user)
+        default_prompt_name = REACT_CASUAL_PROMPT_NAME if casual_turn else REACT_PROMPT_NAME
+
         # --- Prompt version + prefix cache integration ---
         # `prompt_name` is a *selector*: resolve it to the store's active
-        # immutable version. Falls back to the built-in ReAct prompt when no
-        # store is wired or the name is unknown.
-        prompt_content = REACT_SYSTEM_PROMPT
+        # immutable version. Falls back to the built-in prompt when no store is
+        # wired or the name is unknown.
+        prompt_content = REACT_CASUAL_PROMPT if casual_turn else REACT_SYSTEM_PROMPT
         prompt_key_for_cache: str | None = None
         prompt_store = getattr(self, "_prompt_store", None)
         prompt_cache = getattr(self, "_prompt_cache", None)
         thinking_enabled = bool(execution_profile is not None and execution_profile.thinking_budget > 0)
         if prompt_store is not None:
-            selector = prompt_name or REACT_PROMPT_NAME
+            selector = prompt_name or default_prompt_name
             active = await prompt_store.get_active(selector)
             if active is not None:
                 prompt_content = active.content
@@ -3064,7 +3081,6 @@ class ProcessMessageUseCase:
             prompt_content = "\n\n".join(cached_blocks)
 
         # --- Build system messages in order of priority ---
-        ctx = conversation.to_llm_context(self.SESSION_CONTEXT_MESSAGES)
         sys_msgs: list[dict] = []
 
         # 1. Per-request persona/agent prompt (coding specialist, swarm agent,
@@ -3115,14 +3131,13 @@ class ProcessMessageUseCase:
         # Include recent *human* turns so Claude-style follow-ups ("make it
         # cheaper", "now create it") keep their earlier budget, place, file,
         # and task context instead of being routed as isolated fragments.
-        user_turns = [
-            str(m.get("content"))
-            for m in ctx
-            if m.get("role") == "user" and isinstance(m.get("content"), str)
-        ]
-        last_user = user_turns[-1] if user_turns else ""
+        # `user_turns` / `last_user` were resolved above, when the prompt was
+        # chosen, so the two decisions can never disagree about the turn.
+        # A greeting gets no brief: routing "hi" through the solution-brief
+        # builder only adds a page of project instructions the casual gate
+        # will ignore anyway.
         prior_user_turns = user_turns[:-1][-6:]
-        if last_user:
+        if last_user and not casual_turn:
             sys_msgs.append(
                 {
                     "role": "system",

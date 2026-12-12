@@ -78,7 +78,7 @@ def test_sessionmanager_restores_from_durable_store_after_restart():
     async def main():
         c1 = await p1.get_or_create("s1", "u1", "t1")
         c1.add_message(MessageRole.USER, "my code word is TANGERINE42")
-        assert p1.remember_turn(c1, "my code word is TANGERINE42", "Noted.")
+        assert await p1.remember_turn(c1, "my code word is TANGERINE42", "Noted.")
 
         # Process 2: same disk, empty fast tier.
         p2 = SessionManager(InMemoryShortTermMemory(), conversation_store=store)
@@ -206,7 +206,7 @@ def test_warm_restart_restores_in_process():
     async def main():
         p1 = SessionManager(InMemoryShortTermMemory(), conversation_store=store)
         c1 = await p1.get_or_create("s4", "u1", "t1")
-        assert p1.remember_turn(c1, "alpha", "beta")
+        assert await p1.remember_turn(c1, "alpha", "beta")
 
         p2 = SessionManager(InMemoryShortTermMemory(), conversation_store=store)
         restored = await p2.get_or_create("s4", "u1", "t1")

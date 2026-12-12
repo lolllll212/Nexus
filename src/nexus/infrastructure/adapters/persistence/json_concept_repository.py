@@ -12,8 +12,11 @@ every recall) is in-process bookkeeping and is not persisted.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import os
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -22,6 +25,13 @@ from uuid import uuid4
 from nexus.domain.entities.concept import Concept, SynapticConnection
 from nexus.domain.value_objects.synapse import ConnectionType, SynapseConfig
 from nexus.infrastructure.adapters.inmemory.concept_repository import InMemoryConceptRepository
+
+logger = logging.getLogger("nexus.concept_store")
+
+# Same debounce as the memory store: one entity creates a concept, a temporal
+# edge and a memory, and the graph was rewritten once per mutation. Collapsing
+# the burst keeps the event loop free and the file smaller.
+PERSIST_DEBOUNCE_SECONDS = 0.02
 
 
 def _parse_dt(value: Any) -> datetime:
@@ -106,11 +116,27 @@ def connection_from_dict(raw: dict[str, Any]) -> SynapticConnection | None:
 
 
 class JsonConceptRepository(InMemoryConceptRepository):
-    """The in-memory concept repository with a JSON file behind it."""
+    """The in-memory concept repository with a JSON file behind it.
 
-    def __init__(self, path: str | Path | None = None, synapse: SynapseConfig | None = None) -> None:
+    Writes follow ``JsonMemoryRepository``: mutations mark the graph dirty and
+    a single worker-thread flusher serializes it, so creating a concept, its
+    edge and its memory costs one file write instead of three. The snapshot is
+    taken on the event-loop thread, the file I/O happens off it.
+    """
+
+    def __init__(
+        self,
+        path: str | Path | None = None,
+        synapse: SynapseConfig | None = None,
+        *,
+        debounce_seconds: float = PERSIST_DEBOUNCE_SECONDS,
+    ) -> None:
         super().__init__(synapse=synapse)
         self._path = Path(path) if path else None
+        self._debounce = max(0.0, float(debounce_seconds))
+        self._write_lock = threading.Lock()
+        self._dirty = False
+        self._flusher: asyncio.Task[None] | None = None
         self._load()
 
     @property
@@ -137,10 +163,9 @@ class JsonConceptRepository(InMemoryConceptRepository):
             self.connections.setdefault(connection.source_id, []).append(connection)
             self._tenant_connections[connection.id] = str(raw.get("tenant_id") or "default")
 
-    def _persist(self) -> None:
-        if self._path is None:
-            return
-        payload = {
+    def _snapshot(self) -> dict[str, Any]:
+        """Detach the graph into plain JSON data (event-loop thread)."""
+        return {
             "version": 1,
             "concepts": [
                 concept_to_dict(concept, self._tenant_concepts.get(concept.id, "default"))
@@ -152,17 +177,76 @@ class JsonConceptRepository(InMemoryConceptRepository):
                 for connection in connections
             ],
         }
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self._path.with_suffix(self._path.suffix + ".tmp")
-        tmp.write_text(
-            json.dumps(payload, indent=2, ensure_ascii=False, default=str),
-            encoding="utf-8",
-        )
-        os.replace(tmp, self._path)
+
+    def _write_payload(self, payload: dict[str, Any]) -> None:
+        """Serialize and atomically replace the file. Runs on a worker thread."""
+        if self._path is None:
+            return
+        text = json.dumps(payload, separators=(",", ":"), ensure_ascii=False, default=str)
+        with self._write_lock:
+            try:
+                self._path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self._path.with_suffix(self._path.suffix + ".tmp")
+                tmp.write_text(text, encoding="utf-8")
+                os.replace(tmp, self._path)
+            except OSError as exc:
+                logger.warning("failed to persist concepts to %s: %s", self._path, exc)
+
+    def _persist(self) -> None:
+        """Write the file now, on the calling thread (sync callers and tests)."""
+        if self._path is None:
+            return
+        self._dirty = False
+        self._write_payload(self._snapshot())
+
+    def _schedule_flush(self) -> None:
+        if self._path is None:
+            return
+        self._dirty = True
+        flusher = self._flusher
+        if flusher is not None and not flusher.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+            self._flusher = loop.create_task(self._flush_loop())
+        except RuntimeError:
+            logger.debug("no running loop; concept write deferred")
+
+    async def _flush_loop(self) -> None:
+        try:
+            if self._debounce:
+                await asyncio.sleep(self._debounce)
+            while self._dirty:
+                self._dirty = False
+                payload = self._snapshot()
+                try:
+                    await asyncio.to_thread(self._write_payload, payload)
+                except asyncio.CancelledError:
+                    self._dirty = True
+                    raise
+        finally:
+            self._flusher = None
+            if self._dirty:
+                self._schedule_flush()
+
+    async def drain(self) -> None:
+        """Wait for pending writes, then write anything still pending."""
+        flusher = self._flusher
+        if flusher is not None and not flusher.done():
+            try:
+                await asyncio.shield(flusher)
+            except Exception:  # noqa: BLE001 - drain must never mask the turn
+                logger.debug("concept flush task failed", exc_info=True)
+        if self._dirty and self._path is not None:
+            self._dirty = False
+            await asyncio.to_thread(self._write_payload, self._snapshot())
+
+    async def close(self) -> None:
+        await self.drain()
 
     async def upsert(self, concept: Concept, tenant_id: str = "default") -> None:
         await super().upsert(concept, tenant_id)
-        self._persist()
+        self._schedule_flush()
 
     async def get_or_create(
         self,
@@ -172,7 +256,7 @@ class JsonConceptRepository(InMemoryConceptRepository):
         tenant_id: str = "default",
     ) -> Concept:
         existing = await super().get_or_create(label, concept_type, properties, tenant_id)
-        self._persist()
+        self._schedule_flush()
         return existing
 
     async def connect(
@@ -183,9 +267,9 @@ class JsonConceptRepository(InMemoryConceptRepository):
         tenant_id: str = "default",
     ) -> SynapticConnection:
         connection = await super().connect(source_id, target_id, connection_type, tenant_id)
-        self._persist()
+        self._schedule_flush()
         return connection
 
     async def delete_connection(self, connection_id: str, tenant_id: str = "default") -> None:
         await super().delete_connection(connection_id, tenant_id)
-        self._persist()
+        self._schedule_flush()

@@ -17,6 +17,7 @@ Design notes:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -143,8 +144,15 @@ class ChatHistoryStore(ConversationStore):
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self._path.with_suffix(self._path.suffix + ".tmp")
+            # Compact separators: the transcript is one document rewritten on
+            # every append, so the bytes spent on indentation are paid again
+            # each turn (a 1.3 MB file was ~30% pure whitespace).
             tmp.write_text(
-                json.dumps({"sessions": self._sessions}, indent=2, ensure_ascii=False),
+                json.dumps(
+                    {"sessions": self._sessions},
+                    separators=(",", ":"),
+                    ensure_ascii=False,
+                ),
                 encoding="utf-8",
             )
             os.replace(tmp, self._path)
@@ -394,6 +402,52 @@ class ChatHistoryStore(ConversationStore):
     ) -> dict[str, Any] | None:
         """Port implementation; ``turns`` are the same rows ``append_messages`` takes."""
         return self.append_messages(
+            session_id,
+            user_id,
+            tenant_id,
+            messages=turns,
+            model=model,
+            title=title,
+        )
+
+    async def append_messages_async(
+        self,
+        session_id: str,
+        user_id: str,
+        tenant_id: str,
+        *,
+        messages: list[dict[str, Any]],
+        model: str | None = None,
+        title: str | None = None,
+    ) -> dict[str, Any] | None:
+        """``append_messages`` without blocking the event loop.
+
+        Every append rewrites the whole history document, so doing it inline in
+        an ``async def`` stalls every other request for the duration of the
+        write. The store's own lock still serializes concurrent turns.
+        """
+        return await asyncio.to_thread(
+            self.append_messages,
+            session_id,
+            user_id,
+            tenant_id,
+            messages=messages,
+            model=model,
+            title=title,
+        )
+
+    async def append_turns_async(
+        self,
+        session_id: str,
+        user_id: str,
+        tenant_id: str,
+        turns: list[dict[str, Any]],
+        *,
+        model: str | None = None,
+        title: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Async variant of ``append_turns`` (see ``append_messages_async``)."""
+        return await self.append_messages_async(
             session_id,
             user_id,
             tenant_id,

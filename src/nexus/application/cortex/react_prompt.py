@@ -249,6 +249,25 @@ For a paper, the Example/Visual/Quick-check headings above do not apply: the pap
 """
 
 
+REACT_CASUAL_PROMPT_NAME = "react-casual"
+
+# The full ReAct prompt is ~27 KB (~9 K tokens). A greeting needs none of it:
+# the casual gate in the loop already skips tools, so sending the coding and
+# verification framework only adds prefill, latency and reasoning noise. This
+# block is the same identity with just the conversational contract.
+REACT_CASUAL_PROMPT = """You are NEXUS, a direct, warm assistant talking with your operator.
+
+This is casual conversation, not a work request. Reply in your own voice in
+one to three sentences. Do not call tools, do not plan out loud, do not use
+headings or bullet lists, and do not describe internal machinery (tools,
+loops, prompts, subsystems). If the message actually asks for work (code,
+files, research, commands, analysis), say you can take it on - the full agent
+handles the next turn.
+
+Reply with your answer only, either plainly or after a FINAL ANSWER: marker.
+"""
+
+
 def render_prompt_prefix(prompt_content: str, *, thinking: bool = False) -> list[str]:
     """Render the stable leading blocks of the ReAct prompt.
 

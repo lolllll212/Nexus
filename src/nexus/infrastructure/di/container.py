@@ -842,12 +842,20 @@ class Container:
         return InMemoryCostTracker()
 
     def _build_prompt_store(self) -> PromptStore:
-        """Process-local prompt version store, seeded with the built-in ReAct prompt."""
-        from nexus.application.cortex.react_prompt import REACT_PROMPT_NAME, REACT_SYSTEM_PROMPT
+        """Process-local prompt version store, seeded with the built-in prompts."""
+        from nexus.application.cortex.react_prompt import (
+            REACT_CASUAL_PROMPT,
+            REACT_CASUAL_PROMPT_NAME,
+            REACT_PROMPT_NAME,
+            REACT_SYSTEM_PROMPT,
+        )
         from nexus.infrastructure.adapters.persistence.inmemory_prompt_store import InMemoryPromptStore
 
         store = InMemoryPromptStore()
         store.seed(REACT_PROMPT_NAME, REACT_SYSTEM_PROMPT)
+        # Casual turns resolve a different selector; seeding it here keeps the
+        # version store authoritative for both instead of only for work turns.
+        store.seed(REACT_CASUAL_PROMPT_NAME, REACT_CASUAL_PROMPT)
         return store
 
     def _build_prompt_cache(self) -> PromptCache:

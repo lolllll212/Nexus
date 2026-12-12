@@ -18,6 +18,7 @@ back to an empty conversation.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections import OrderedDict
 from typing import Any
@@ -142,7 +143,7 @@ class SessionManager:
             evicted, _ = self._cache.popitem(last=False)
             logger.debug("Evicted session %s from the resident cache", evicted)
 
-    def remember_turn(
+    async def remember_turn(
         self,
         conv: Conversation,
         user_message: str,
@@ -156,6 +157,12 @@ class SessionManager:
 
         Called after the answer is produced, so a failed turn is never half
         stored. Returns True when the transcript was written.
+
+        The store rewrites its whole document per append, so the write runs on
+        a worker thread: a 1 MB+ transcript used to stall the event loop (and
+        with it every concurrent request) for tens of milliseconds per turn.
+        Stores that expose the off-loop variant get used directly; any other
+        ``ConversationStore`` is still called from a worker thread.
         """
         if self._conversations is None:
             return False
@@ -178,13 +185,24 @@ class SessionManager:
             },
         ]
         try:
-            self._conversations.append_turns(
-                conv.session_id,
-                conv.user_id,
-                conv.tenant_id,
-                turns,
-                model=model,
-            )
+            append_async = getattr(self._conversations, "append_turns_async", None)
+            if callable(append_async):
+                await append_async(
+                    conv.session_id,
+                    conv.user_id,
+                    conv.tenant_id,
+                    turns,
+                    model=model,
+                )
+            else:
+                await asyncio.to_thread(
+                    self._conversations.append_turns,
+                    conv.session_id,
+                    conv.user_id,
+                    conv.tenant_id,
+                    turns,
+                    model=model,
+                )
             return True
         except Exception as exc:
             logger.warning("Durable transcript write failed for %s: %s", conv.session_id, exc)

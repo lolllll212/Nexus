@@ -34,6 +34,9 @@ async def test_the_brain_survives_a_restart(tmp_path):
             memory_type=MemoryType.EPISODIC,
         )
     )
+    # Writes are coalesced and land on a worker thread, so "the process is
+    # about to exit" is spelled out: close() drains the pending snapshot.
+    await first.close()
     assert store.exists()
 
     # A new process, same file: the memory is still there.
@@ -49,6 +52,7 @@ async def test_the_graph_survives_a_restart(tmp_path):
     concept = await first.get_or_create("Neovim", "technology", {"kind": "editor"})
     other = await first.get_or_create("Fridays", "topic")
     await first.connect(concept.id, other.id, ConnectionType.TEMPORAL)
+    await first.close()
 
     second = JsonConceptRepository(path=store)
     restored = await second.get(concept.id)
@@ -56,6 +60,75 @@ async def test_the_graph_survives_a_restart(tmp_path):
     assert restored.label == "Neovim"
     connections = await second.get_connections(concept.id)
     assert any(conn.target_id == other.id for conn in connections)
+
+
+async def test_a_burst_of_memory_writes_collapses_into_one_file_write(tmp_path):
+    """Entity synthesis stores one memory per entity; the file is written once.
+
+    Ten sequential stores used to mean ten serializations of the whole brain,
+    all of them on the event loop. They must still all be on disk - just via a
+    single snapshot.
+    """
+    store = tmp_path / "memories.json"
+    repo = JsonMemoryRepository(path=store)
+
+    writes = 0
+    write_payload = repo._write_payload
+
+    def counting_write(payload):  # type: ignore[no-untyped-def]
+        nonlocal writes
+        writes += 1
+        write_payload(payload)
+
+    repo._write_payload = counting_write  # type: ignore[method-assign]
+
+    for index in range(10):
+        await repo.store(Memory(content=f"fact {index}", memory_type=MemoryType.EPISODIC))
+    await repo.drain()
+
+    assert writes == 1, f"expected a single coalesced write, got {writes}"
+    payload = json.loads(store.read_text(encoding="utf-8"))
+    assert len(payload["memories"]) == 10
+
+
+async def test_a_burst_of_concept_mutations_collapses_into_one_file_write(tmp_path):
+    """A concept, its edge and its memory are three mutations, one write."""
+    store = tmp_path / "concepts.json"
+    repo = JsonConceptRepository(path=store)
+
+    writes = 0
+    write_payload = repo._write_payload
+
+    def counting_write(payload):  # type: ignore[no-untyped-def]
+        nonlocal writes
+        writes += 1
+        write_payload(payload)
+
+    repo._write_payload = counting_write  # type: ignore[method-assign]
+
+    for index in range(5):
+        concept = await repo.get_or_create(f"Topic{index}", "topic")
+        await repo.connect(concept.id, concept.id, ConnectionType.SEMANTIC)
+    await repo.drain()
+
+    assert writes == 1, f"expected a single coalesced write, got {writes}"
+    payload = json.loads(store.read_text(encoding="utf-8"))
+    assert len(payload["concepts"]) == 5
+
+
+async def test_the_file_stays_readable_while_a_write_is_pending(tmp_path):
+    """The in-process brain is authoritative between flushes."""
+    store = tmp_path / "memories.json"
+    repo = JsonMemoryRepository(path=store, debounce_seconds=10.0)
+
+    await repo.store(Memory(content="not yet flushed", memory_type=MemoryType.EPISODIC))
+
+    assert not store.exists()
+    recalled = await repo.retrieve("flushed", limit=5)
+    assert [memory.content for memory in recalled] == ["not yet flushed"]
+
+    await repo.drain()
+    assert json.loads(store.read_text(encoding="utf-8"))["memories"][0]["content"] == ("not yet flushed")
 
 
 async def test_a_corrupt_brain_is_an_empty_brain_not_a_failed_start(tmp_path):
@@ -261,6 +334,7 @@ async def test_the_store_keeps_the_memory_type_and_the_tenant(tmp_path):
         Memory(content="a fact", memory_type=MemoryType.SEMANTIC),
         tenant_id="tenant-a",
     )
+    await repo.drain()  # writes are coalesced and land on a worker thread
 
     payload = json.loads(store.read_text(encoding="utf-8"))
     assert payload["memories"][0]["memory_type"] == "semantic"

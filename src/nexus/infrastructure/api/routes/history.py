@@ -147,14 +147,26 @@ async def append_messages(
     transcript without duplicating turns.
     """
     store = _get_store(container)
-    session = store.append_messages(
-        session_id,
-        identity.user_id,
-        identity.tenant_id,
-        messages=_messages(req.messages),
-        model=req.model,
-        title=req.title,
-    )
+    append_async = getattr(store, "append_messages_async", None)
+    if callable(append_async):
+        # Rewriting the whole transcript document must not block the loop.
+        session = await append_async(
+            session_id,
+            identity.user_id,
+            identity.tenant_id,
+            messages=_messages(req.messages),
+            model=req.model,
+            title=req.title,
+        )
+    else:
+        session = store.append_messages(
+            session_id,
+            identity.user_id,
+            identity.tenant_id,
+            messages=_messages(req.messages),
+            model=req.model,
+            title=req.title,
+        )
     if session is None:
         raise HTTPException(status_code=404, detail="Conversation not found.")
     return {"session": session}
