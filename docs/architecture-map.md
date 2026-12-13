@@ -451,6 +451,7 @@ mentions a variable the code never reads.
 | `NEXUS_LLM_PROVIDER` | `openai` (default), or `nvidia`/`nim` for `NvidiaNimProvider`. |
 | `NEXUS_LLM_BASE_URL` | Points the OpenAI-compatible adapters at a local server (LM Studio, Ollama). |
 | `NEXUS_API_KEYS` | JSON map of key to `{user_id, tenant_id, role}`. Empty means fail-closed: every request gets 401. |
+| `NEXUS_AGENT_CARD_KEY` | Shared HMAC key (at least 32 bytes) for signing A2A agent-card JWS tokens; unset means the card is served unsigned. |
 | `NEXUS_API_URL` | Base URL of the running NEXUS backend that the MCP server (`scripts/nexus_mcp.py`) proxies its backend tools to (`http://127.0.0.1:8000` by default). Used by `nexus_chat`, `nexus_web_search`, `nexus_memory_search` and `nexus_status`. |
 | `NEXUS_API_KEY` | API key the MCP server sends to that backend (`sk-local-dev` by default - the local development key). It must match one of the keys in `NEXUS_API_KEYS`. |
 | `NEXUS_TENANTS` | Comma-separated tenant ids; each one gets its memory collection pre-created at startup. |

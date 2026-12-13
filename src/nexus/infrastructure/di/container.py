@@ -160,6 +160,8 @@ class Config:
     nim_model: str = field(
         default_factory=lambda: os.getenv("NEXUS_NIM_MODEL", "meta/llama-3.3-70b-instruct")
     )
+    # Shared HMAC key for A2A agent-card JWS signing (unset = cards are served unsigned).
+    agent_card_key: str | None = field(default_factory=lambda: os.getenv("NEXUS_AGENT_CARD_KEY"))
     llm_provider: str = field(default_factory=lambda: os.getenv("NEXUS_LLM_PROVIDER", "openai").lower())
     llm_model: str = field(default_factory=lambda: os.getenv("NEXUS_LLM_MODEL", "gpt-4o"))
     # Curated knowledge files, re-loaded into the memory graph on every
@@ -439,6 +441,7 @@ class Container:
         self.tool_registry: ToolRegistry = self._build_tool_registry()
         self.plugin_registry: PluginRegistry = self._build_plugin_registry()
         self.mcp_server = self._build_mcp_server()
+        self.agent_card_service = self._build_agent_card_service()
         self.deployer: DeploymentProvider | None = self._build_deployer()
         self.goal_repo: GoalRepository = self._build_goal_repo()
         self.autonomy_policy: AutonomyPolicy = self._build_autonomy_policy()
@@ -1227,6 +1230,26 @@ class Container:
         from nexus.infrastructure.adapters.mcp.server import MCPServerAdapter
 
         return MCPServerAdapter(container=self, workspace_root=str(Path(__file__).resolve().parents[4]))
+
+    def _build_agent_card_service(self):
+        from nexus.application.a2a.agent_card_service import AgentCardService
+
+        service = AgentCardService()
+        key = self.config.agent_card_key
+        if key:
+            from nexus.domain.value_objects.jws import HS256Signer
+
+            service = AgentCardService(signer=HS256Signer(key.encode("utf-8")))
+        service.add_source(
+            {
+                "name": "nexus-core",
+                "description": "Nexus brain: chat, tools, graph memory, autonomy loops",
+                "url": "/v1",
+                "version": "1.0",
+                "capabilities": ["chat", "tools", "graph", "memory", "autonomy"],
+            }
+        )
+        return service
 
     def _build_deployer(self) -> DeploymentProvider | None:
         platform = self.config.deploy_platform

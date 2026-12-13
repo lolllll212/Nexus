@@ -1,6 +1,7 @@
 """API routes for NEXUS."""
 
 from nexus.infrastructure.api.routes import (
+    a2a,
     analyze,
     audio,
     chat,
@@ -23,6 +24,7 @@ from nexus.infrastructure.api.routes import (
 )
 
 __all__ = [
+    "a2a",
     "analyze",
     "audio",
     "chat",

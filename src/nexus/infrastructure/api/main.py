@@ -36,6 +36,7 @@ from nexus.infrastructure.api.dependencies import get_container
 from nexus.infrastructure.api.routes import (
     ai_feedback,
     analyze,
+    a2a,
     audio,
     chat,
     coding,
@@ -177,6 +178,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     app.include_router(coding_assistant.router)
     app.include_router(multimodal.router)
     app.include_router(mcp.router)
+    app.include_router(a2a.router)
     app.include_router(workspace.router)
     app.include_router(rea.router)
     app.include_router(costs.router)
