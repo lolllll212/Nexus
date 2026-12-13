@@ -42,6 +42,7 @@ from nexus.application.cortex.react_prompt import (
     REACT_THINKING_PROMPT,
     get_thinking_prompt,
 )
+from nexus.application.skills.skill_service import SkillService
 from nexus.domain.entities.conversation import Conversation, MessageRole
 from nexus.domain.entities.memory import EmotionalWeight, Memory, MemoryType
 from nexus.domain.entities.thought import Thought, ThoughtType
@@ -606,6 +607,7 @@ class ProcessMessageUseCase:
         prompt_cache: PromptCache | None = None,
         policy_store: ActionPolicyStore | None = None,
         compaction_tracker: CompactionTracker | None = None,
+        skill_service: SkillService | None = None,
     ) -> None:
         self._llm = llm
         self._memory_repo = memory_repo
@@ -635,6 +637,7 @@ class ProcessMessageUseCase:
         self._prompt_cache: PromptCache | None = prompt_cache
         self._policy_store: ActionPolicyStore | None = policy_store
         self._compaction = compaction_tracker or CompactionTracker()
+        self._skill_service = skill_service
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self._artifacts: list[dict[str, Any]] = []
         # Undo history: session_id -> list of file operations (most recent last).
@@ -3094,6 +3097,13 @@ class ProcessMessageUseCase:
         if prompt_key_for_cache and prompt_cache is not None and cached_blocks is None:
             await prompt_cache.put_prefix(prompt_key_for_cache, [prompt_content])
 
+        # Skill advertisements are a separate, uncached block: the catalog can
+        # change without invalidating the versioned framework prompt, and the
+        # full instructions still arrive only through the use_skill tool.
+        skill_catalog = self._skill_prompt_section()
+        if skill_catalog:
+            sys_msgs.append({"role": "system", "content": skill_catalog})
+
         # 2. Tone from emotional state
         tone = conversation.emotional_state.tone_directive()
         if tone:
@@ -3230,6 +3240,17 @@ class ProcessMessageUseCase:
     def compaction(self) -> CompactionTracker:
         """Live compaction progress, read by the status endpoint."""
         return self._compaction
+
+    def _skill_prompt_section(self) -> str:
+        """Best-effort skill catalog; discovery must never break a chat turn."""
+        service = getattr(self, "_skill_service", None)
+        if service is None:
+            return ""
+        try:
+            return service.prompt_section()
+        except Exception:
+            logger.warning("skill catalog could not be built", exc_info=True)
+            return ""
 
     def _estimate_tokens(self, messages: list[dict]) -> int:
         """Accurate token estimate: ~3.5 chars per token + formatting overhead."""

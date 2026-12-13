@@ -162,6 +162,13 @@ class Config:
     )
     # Shared HMAC key for A2A agent-card JWS signing (unset = cards are served unsigned).
     agent_card_key: str | None = field(default_factory=lambda: os.getenv("NEXUS_AGENT_CARD_KEY"))
+    # Operator-installed SKILL.md packages. Empty/none/off disables discovery.
+    skills_dir: str = field(
+        default_factory=lambda: os.getenv(
+            "NEXUS_SKILLS_DIR",
+            str(Path(__file__).resolve().parents[4] / ".opencode" / "skills"),
+        )
+    )
     llm_provider: str = field(default_factory=lambda: os.getenv("NEXUS_LLM_PROVIDER", "openai").lower())
     llm_model: str = field(default_factory=lambda: os.getenv("NEXUS_LLM_MODEL", "gpt-4o"))
     # Curated knowledge files, re-loaded into the memory graph on every
@@ -442,6 +449,7 @@ class Container:
         self.plugin_registry: PluginRegistry = self._build_plugin_registry()
         self.mcp_server = self._build_mcp_server()
         self.agent_card_service = self._build_agent_card_service()
+        self.skill_service = self._build_skill_service()
         self.deployer: DeploymentProvider | None = self._build_deployer()
         self.goal_repo: GoalRepository = self._build_goal_repo()
         self.autonomy_policy: AutonomyPolicy = self._build_autonomy_policy()
@@ -488,6 +496,7 @@ class Container:
             prompt_store=self.prompt_store,
             prompt_cache=self.prompt_cache,
             policy_store=self.policy_store,
+            skill_service=self.skill_service,
         )
         # A second cortex instance bound to the background LLM, so autonomous
         # steps run on the cheap/local provider instead of the interactive one.
@@ -514,6 +523,7 @@ class Container:
             max_react_iterations=self.ai_execution_config["max_react_iterations"],
             cost_tracker=self.cost_tracker,
             policy_store=self.policy_store,
+            skill_service=self.skill_service,
         )
         # Subconscious + dreaming loops use the background (local/cheap) LLM.
         self.entity_synthesis = EntitySynthesisUseCase(
@@ -1251,6 +1261,18 @@ class Container:
         )
         return service
 
+    def _build_skill_service(self):
+        from nexus.application.skills.skill_service import SkillService
+        from nexus.infrastructure.adapters.skills.filesystem_skills import (
+            FileSystemSkillRegistry,
+            InMemorySkillRegistry,
+        )
+
+        root = self.config.skills_dir.strip()
+        if not root or root.lower() in {"none", "off", "disabled"}:
+            return SkillService(InMemorySkillRegistry())
+        return SkillService(FileSystemSkillRegistry(root))
+
     def _build_deployer(self) -> DeploymentProvider | None:
         platform = self.config.deploy_platform
         if platform == "railway":
@@ -1274,12 +1296,14 @@ class Container:
             EXTENDED_HANDLERS,
             set_autonomy_policy,
             set_default_sandbox,
+            set_skill_service,
         )
         from nexus.infrastructure.adapters.execution.registry_tool_executor import RegistryBackedToolExecutor
         from nexus.infrastructure.adapters.plugins.loader import PluginLoader
 
         set_autonomy_policy(self.autonomy_policy)
         set_default_sandbox(self.sandbox)
+        set_skill_service(self.skill_service)
 
         # Start with extended builtin handlers
         all_handlers = dict(EXTENDED_HANDLERS)

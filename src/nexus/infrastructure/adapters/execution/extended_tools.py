@@ -85,6 +85,7 @@ from nexus.infrastructure.adapters.security.ssrf import safe_http_fetch_detailed
 
 _AUTONOMY_POLICY: Any = None
 _DEFAULT_SANDBOX: Any = None
+_SKILL_SERVICE: Any = None
 _CURRENT_EXECUTION_CONTEXT: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
     "nexus_execution_context", default=None
 )
@@ -176,6 +177,12 @@ def get_autonomy_policy() -> Any:
 def set_default_sandbox(sandbox: Any) -> None:
     global _DEFAULT_SANDBOX
     _DEFAULT_SANDBOX = sandbox
+
+
+def set_skill_service(service: Any) -> None:
+    """Bind the process-wide skill catalog used by the use_skill handler."""
+    global _SKILL_SERVICE
+    _SKILL_SERVICE = service
 
 
 def get_default_sandbox() -> Any:
@@ -3021,6 +3028,24 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "files": {"type": "integer"},
             "syntax_errors": {"type": "array"},
             "truncated": {"type": "boolean"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "use_skill",
+        "name": "use_skill",
+        "description": (
+            "Load the full instructions for an operator-installed skill by exact name. "
+            "Available skill names and short descriptions appear in the system prompt; "
+            "call this only when a skill is relevant to the current task."
+        ),
+        "input": {"name": {"type": "string"}},
+        "required": ["name"],
+        "output": {
+            "name": {"type": "string"},
+            "instructions": {"type": "string"},
+            "allowed_tools": {"type": "array"},
+            "available_skills": {"type": "array"},
             "error": {"type": "string"},
         },
     },
@@ -16623,7 +16648,26 @@ async def _repo_coupling(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+async def _use_skill(params: dict[str, Any]) -> dict[str, Any]:
+    """Return one skill body; missing names also return the valid choices."""
+    from nexus.application.skills.skill_service import SkillNotFoundError
+
+    service = _SKILL_SERVICE
+    if service is None:
+        return {"error": "skill support is not configured"}
+    name = str(params.get("name") or "").strip()
+    try:
+        skill = service.load(name)
+    except SkillNotFoundError:
+        return {
+            "error": f"Unknown skill {name!r}",
+            "available_skills": [item.name for item in service.list_skills()],
+        }
+    return skill.as_dict()
+
+
 EXTENDED_HANDLERS: dict[str, Any] = {
+    "use_skill": _use_skill,
     "web_search": _web_search,
     "web_fetch": _web_fetch,
     "web_markdown": _web_markdown,
