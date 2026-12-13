@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypedDict
@@ -64,6 +65,7 @@ from nexus.application.autonomy.goals import (
     GoalEvaluationUseCase,
     ListGoalsUseCase,
 )
+from nexus.application.workspace.warm_pool import WarmWorkerPool
 
 # Application (use cases)
 from nexus.application.cortex.process_message import ProcessMessageUseCase
@@ -104,6 +106,7 @@ from nexus.domain.ports.speech import SpeechToText, TextToSpeech
 from nexus.domain.ports.swarm import AgentRepository, SwarmRepository
 from nexus.domain.ports.plugin_registry import PluginRegistry
 from nexus.domain.ports.tool_registry import ToolRegistry
+from nexus.domain.ports.workspace import WorkspaceSandbox, WorkspaceSpec
 from nexus.domain.ports.workspace_repository import WorkspaceRepository
 from nexus.domain.ports.process_supervisor import ProcessSupervisorPort
 from nexus.domain.value_objects.execution_quality import normalize_effort
@@ -444,6 +447,10 @@ class Container:
         self.policy_store: ActionPolicyStore = self._build_policy_store()
         self.agent_repo: AgentRepository = self._build_agent_repo()
         self.swarm_repo: SwarmRepository = self._build_swarm_repo()
+
+        # ---- Warm workspace pool (isolated checkouts for agent commands) ----
+        self.workspace_sandbox: WorkspaceSandbox = self._build_workspace_sandbox()
+        self.workspace_pool = self._build_workspace_pool()
 
         # ---- Process Supervisor ----
         self.process_supervisor: ProcessSupervisorPort = self._build_process_supervisor()
@@ -1041,6 +1048,25 @@ class Container:
 
         return SubprocessSandbox()
 
+    def _build_workspace_sandbox(self) -> WorkspaceSandbox:
+        from nexus.infrastructure.adapters.workspace.git_worktree import GitWorktreeSandbox
+
+        configured = os.getenv("NEXUS_WORKTREE_ROOT", "").strip()
+        root = (
+            Path(configured).expanduser()
+            if configured
+            else Path(tempfile.gettempdir()) / "nexus-worktrees"
+        )
+        return GitWorktreeSandbox(root)
+
+    def _build_workspace_pool(self) -> WarmWorkerPool:
+        repo = Path(os.getenv("NEXUS_WORKSPACE_ROOT", ".")).expanduser().resolve()
+        return WarmWorkerPool(
+            self.workspace_sandbox,
+            WorkspaceSpec(repo=repo, ref="HEAD", label="agent"),
+            max_workers=max(1, _env_int("NEXUS_WORKSPACE_POOL_SIZE", 2)),
+        )
+
     def _build_memory_repo(self) -> MemoryRepository:
         if self.config.infra_backend == "memory":
             from nexus.infrastructure.adapters.inmemory.memory_repository import InMemoryMemoryRepository
@@ -1406,6 +1432,7 @@ class Container:
                     shutdown_fn()
                 except Exception:
                     pass
+        await self.workspace_pool.close()
         await self.event_bus.stop()
         if hasattr(self.memory_repo, "close"):
             await self.memory_repo.close()
