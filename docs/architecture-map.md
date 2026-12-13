@@ -455,6 +455,7 @@ mentions a variable the code never reads.
 | `NEXUS_API_KEY` | API key the MCP server sends to that backend (`sk-local-dev` by default - the local development key). It must match one of the keys in `NEXUS_API_KEYS`. |
 | `NEXUS_TENANTS` | Comma-separated tenant ids; each one gets its memory collection pre-created at startup. |
 | `NEXUS_HISTORY_PATH` | JSON file for the chat history window's server-side conversation sessions (`data/chat_history.json`). Empty or `memory` keeps history process-local and ephemeral. The file is gitignored — it contains transcripts. |
+| `NEXUS_ROUTING_DB_PATH` | SQLite database for the basal-ganglia Q-table and outcome log (`.nexus/routing.db`). WAL mode: writes are durable without stalling the event loop, the hot table is a bounded LRU (4096 states), and the outcome log is pruned to 200k rows. Empty, `memory`, `:memory:` or `none` keeps routing state process-local. pytest always uses an in-memory database. |
 | `NEXUS_AI_GUARDRAILS_ENABLED` | Enables the deterministic input/output guardrail (`true` by default; `false`, `0`, `no`, or `off` disables it for controlled debugging only). |
 | `NEXUS_AI_GUARDRAIL_REDACT_PII` | Enables email/phone/SSN/payment-card redaction in the guardrail (`true` by default; `false`, `0`, `no`, or `off` disables only that category). |
 | `NEXUS_AI_FEEDBACK_PATH` | Atomic JSON file for tenant/user-scoped response feedback (`data/ai_feedback.json`). Empty, `memory`, `:memory:`, or `none` keeps feedback process-local. Treat the file as user data. |

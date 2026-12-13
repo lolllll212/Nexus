@@ -1265,9 +1265,19 @@ class Container:
             return RedisActionPolicyStore(
                 redis_url=f"redis://{self.config.redis_host}:{self.config.redis_port}"
             )
-        from nexus.infrastructure.adapters.cognition import InMemoryActionPolicyStore
+        from nexus.infrastructure.adapters.cognition.sqlite_policy_store import (
+            SqliteActionPolicyStore,
+        )
 
-        return InMemoryActionPolicyStore()
+        # Under pytest the policy must never touch the operator's database.
+        if _UNDER_TEST:
+            return SqliteActionPolicyStore(":memory:")
+        path = os.getenv("NEXUS_ROUTING_DB_PATH", ".nexus/routing.db")
+        if str(path).strip().lower() in {"", "memory", ":memory:", "none"}:
+            from nexus.infrastructure.adapters.cognition import InMemoryActionPolicyStore
+
+            return InMemoryActionPolicyStore()
+        return SqliteActionPolicyStore(path)
 
     def _build_process_supervisor(self) -> ProcessSupervisorPort:
         from nexus.infrastructure.adapters.process.supervisor import ProcessSupervisorAdapter
