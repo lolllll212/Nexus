@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from nexus.application.cortex.compaction import CompactionTracker
 from nexus.application.cortex.final_answer_marker import (
     has_final_answer_marker,
     strip_final_answer_marker,
@@ -68,6 +69,7 @@ from nexus.domain.value_objects.ai_guardrails import (
     combine_guardrail_decisions,
 )
 from nexus.domain.value_objects.artifact import Artifact
+from nexus.domain.value_objects.compaction import CompactionReport
 from nexus.domain.value_objects.context_pack import ContextCandidate, ContextPack, build_context_pack
 from nexus.domain.value_objects.execution_quality import (
     ExecutionProfile,
@@ -603,6 +605,7 @@ class ProcessMessageUseCase:
         prompt_store: PromptStore | None = None,
         prompt_cache: PromptCache | None = None,
         policy_store: ActionPolicyStore | None = None,
+        compaction_tracker: CompactionTracker | None = None,
     ) -> None:
         self._llm = llm
         self._memory_repo = memory_repo
@@ -631,6 +634,7 @@ class ProcessMessageUseCase:
         self._prompt_store: PromptStore | None = prompt_store
         self._prompt_cache: PromptCache | None = prompt_cache
         self._policy_store: ActionPolicyStore | None = policy_store
+        self._compaction = compaction_tracker or CompactionTracker()
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self._artifacts: list[dict[str, Any]] = []
         # Undo history: session_id -> list of file operations (most recent last).
@@ -1310,11 +1314,7 @@ class ProcessMessageUseCase:
         if not substantial:
             return False
         haystacks = [observation.lower() for observation in observations[-3:]]
-        echoed = sum(
-            1
-            for line in substantial
-            if any(line.lower() in haystack for haystack in haystacks)
-        )
+        echoed = sum(1 for line in substantial if any(line.lower() in haystack for haystack in haystacks))
         # Half of the reply copied out of the tool output is a relay, not an
         # answer - even when the model added a sentence of its own.
         return echoed * 2 >= len(substantial)
@@ -1967,7 +1967,9 @@ class ProcessMessageUseCase:
 
             # Token budget: compact old observations if over trigger.
             if total_tokens > self.SUMMARY_TRIGGER_TOKENS:
-                context = await self._summarize_context(context, active_tools, llm=active_llm)
+                context = await self._summarize_context(
+                    context, active_tools, llm=active_llm, on_event=on_event
+                )
                 total_tokens = self._estimate_tokens(context)
                 # Hard budget: if compaction still can't fit, stop exploring.
                 if total_tokens > self.MAX_CONTEXT_TOKENS:
@@ -2067,7 +2069,7 @@ class ProcessMessageUseCase:
 
             # Extract thinking blocks from reasoning
             cleaned_reasoning, thinking_blocks = self._extract_thinking_and_reasoning(reasoning)
-            
+
             # Emit thinking blocks as separate thought events
             for thinking in thinking_blocks:
                 if thinking.strip():
@@ -2152,8 +2154,7 @@ class ProcessMessageUseCase:
                     if stalled_iters >= MAX_STALLED_ITERS:
                         fallback = self._synthesize_from_observations(
                             context,
-                            f"the model ignored tool_choice={profile.tool_choice} "
-                            f"{stalled_iters} times",
+                            f"the model ignored tool_choice={profile.tool_choice} " f"{stalled_iters} times",
                             paths=profile.brief.referenced_paths,
                         )
                         return fallback, self._assess_candidate(
@@ -2467,8 +2468,7 @@ class ProcessMessageUseCase:
                     # not there - the report is what the user gets.
                     fallback = self._synthesize_from_observations(
                         context,
-                        f"the turn reached its tool budget "
-                        f"({self._max_tool_calls_per_turn} calls)",
+                        f"the turn reached its tool budget " f"({self._max_tool_calls_per_turn} calls)",
                         paths=profile.brief.referenced_paths,
                     )
                     return fallback, self._assess_candidate(
@@ -3226,6 +3226,11 @@ class ProcessMessageUseCase:
         """Legacy method — memories now injected in _build_context."""
         return "Relevant memories:\n" + "\n".join(f"- {m.content}" for m in memories)
 
+    @property
+    def compaction(self) -> CompactionTracker:
+        """Live compaction progress, read by the status endpoint."""
+        return self._compaction
+
     def _estimate_tokens(self, messages: list[dict]) -> int:
         """Accurate token estimate: ~3.5 chars per token + formatting overhead."""
         total = 0
@@ -3415,11 +3420,7 @@ class ProcessMessageUseCase:
         syntax = detail.get("syntax")
         if isinstance(syntax, list) and syntax:
             lines = sorted(
-                {
-                    str(issue.get("line"))
-                    for issue in syntax
-                    if isinstance(issue, dict) and issue.get("line")
-                }
+                {str(issue.get("line")) for issue in syntax if isinstance(issue, dict) and issue.get("line")}
             )
             where = f" (line {', '.join(lines)})" if lines else ""
             hints.append(
@@ -3568,7 +3569,11 @@ class ProcessMessageUseCase:
             pending_questions.pop(key, None)
 
     async def _summarize_context(
-        self, context: list[dict], tools: ToolRegistry, llm: LLMProvider | None = None
+        self,
+        context: list[dict],
+        tools: ToolRegistry,
+        llm: LLMProvider | None = None,
+        on_event: Callable[[dict], Awaitable[None]] | None = None,
     ) -> list[dict]:
         system_msgs = [m for m in context if m.get("role") == "system"]
         conv_msgs = [m for m in context if m.get("role") != "system"]
@@ -3578,6 +3583,21 @@ class ProcessMessageUseCase:
 
         kept_conv = conv_msgs[-self.SUMMARIZE_KEEP_MESSAGES :]
         dropped = conv_msgs[: -self.SUMMARIZE_KEEP_MESSAGES]
+
+        started = time.monotonic()
+        started_report = CompactionReport(
+            phase="start",
+            dropped=len(dropped),
+            kept=len(kept_conv),
+        )
+        await self._compaction.record(started_report)
+        await self._emit_compaction(on_event, started_report)
+        logger.info(
+            "context compaction started: dropped=%d kept=%d budget_tokens=%d",
+            len(dropped),
+            len(kept_conv),
+            self.SUMMARY_TRIGGER_TOKENS,
+        )
 
         observation_text = "\n".join(
             str(m.get("content", ""))
@@ -3604,13 +3624,46 @@ class ProcessMessageUseCase:
             except Exception:
                 summary = ""
 
-        if not summary or not summary.strip():
+        used_llm = bool(summary and summary.strip())
+        if not used_llm:
             summary = (
                 f"[Context compacted: {len(dropped)} earlier messages summarized. "
                 "Recent context preserved verbatim.]"
             )
 
+        finished_report = CompactionReport(
+            phase="done",
+            dropped=len(dropped),
+            kept=len(kept_conv),
+            summary_chars=len(summary),
+            used_llm=used_llm,
+            elapsed_ms=max(0, int((time.monotonic() - started) * 1000)),
+        )
+        await self._compaction.record(finished_report)
+        await self._emit_compaction(on_event, finished_report)
+        logger.info(
+            "context compaction done: dropped=%d kept=%d summary_chars=%d used_llm=%s elapsed_ms=%d",
+            len(dropped),
+            len(kept_conv),
+            len(summary),
+            used_llm,
+            finished_report.elapsed_ms,
+        )
+
         return system_msgs + [{"role": "system", "content": summary}] + kept_conv
+
+    @staticmethod
+    async def _emit_compaction(
+        on_event: Callable[[dict], Awaitable[None]] | None,
+        report: CompactionReport,
+    ) -> None:
+        """Best-effort event delivery: a slow UI must not block the loop."""
+        if on_event is None:
+            return
+        try:
+            await on_event(report.as_event())
+        except Exception:
+            logger.debug("compaction event sink failed", exc_info=True)
 
     def _is_final_answer(self, reasoning: str) -> bool:
         """True when the model closed its turn with a final-answer marker.
@@ -3819,40 +3872,41 @@ class ProcessMessageUseCase:
     def _parse_thinking(self, reasoning: str) -> tuple[str, list[str]]:
         """
         Parse thinking blocks from reasoning.
-        
+
         Supports formats:
         - THINK: <content>
         - <thinking>...</thinking>
         - <think>...</think>
-        
+
         Returns (remaining_content, thinking_blocks) where thinking_blocks is a list of extracted thinking content.
         """
         thinking_blocks: list[str] = []
         remaining = reasoning
-        
+
         # Pattern 1: THINK: content (until next TOOL_CALL, FINAL ANSWER, or end)
         import re
-        think_pattern = r'THINK:\s*(.*?)(?=(?:TOOL_CALL:|FINAL ANSWER:|THINK:|$))'
+
+        think_pattern = r"THINK:\s*(.*?)(?=(?:TOOL_CALL:|FINAL ANSWER:|THINK:|$))"
         for match in re.finditer(think_pattern, remaining, re.DOTALL | re.IGNORECASE):
             thinking_blocks.append(match.group(1).strip())
-        
+
         # Pattern 2: <thinking>...</thinking>
-        thinking_pattern = r'<thinking>(.*?)</thinking>'
+        thinking_pattern = r"<thinking>(.*?)</thinking>"
         for match in re.finditer(thinking_pattern, remaining, re.DOTALL | re.IGNORECASE):
             thinking_blocks.append(match.group(1).strip())
-        
+
         # Pattern 3: <think>...</think>
-        think_pattern2 = r'<think>(.*?)</think>'
+        think_pattern2 = r"<think>(.*?)</think>"
         for match in re.finditer(think_pattern2, remaining, re.DOTALL | re.IGNORECASE):
             thinking_blocks.append(match.group(1).strip())
-        
+
         # Remove thinking blocks from remaining content
         if thinking_blocks:
-            remaining = re.sub(think_pattern, '', remaining, flags=re.DOTALL | re.IGNORECASE)
-            remaining = re.sub(thinking_pattern, '', remaining, flags=re.DOTALL | re.IGNORECASE)
-            remaining = re.sub(think_pattern2, '', remaining, flags=re.DOTALL | re.IGNORECASE)
+            remaining = re.sub(think_pattern, "", remaining, flags=re.DOTALL | re.IGNORECASE)
+            remaining = re.sub(thinking_pattern, "", remaining, flags=re.DOTALL | re.IGNORECASE)
+            remaining = re.sub(think_pattern2, "", remaining, flags=re.DOTALL | re.IGNORECASE)
             remaining = remaining.strip()
-        
+
         return remaining, thinking_blocks
 
     def _extract_thinking_and_reasoning(self, reasoning: str) -> tuple[str, list[str]]:

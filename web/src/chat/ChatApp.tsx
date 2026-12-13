@@ -1,6 +1,73 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import type { CompactionReport } from '../api';
 import { ClaudeChatWorkspace } from '../components/ClaudeChatWorkspace';
 import { useStandaloneChatController } from './useStandaloneChatController';
+
+const COMPACTION_DONE_VISIBLE_MS = 8000;
+
+function compactionDetail(report: CompactionReport): string {
+  const folded = `${report.dropped} message${report.dropped === 1 ? '' : 's'}`;
+  if (report.phase === 'start') {
+    return `folding ${folded} · keeping ${report.kept}`;
+  }
+  const source = report.used_llm ? 'LLM summary' : 'fallback summary';
+  return `${folded} folded · ${source} · ${report.elapsed_ms} ms`;
+}
+
+/**
+ * Live context-compaction indicator.
+ *
+ * The ReAct loop's prompt trimming used to be invisible: the UI showed a
+ * generic "working" state while the backend folded old tool observations. The
+ * stream now carries `compaction` frames, so this pill shows the fold as it
+ * happens and then the exact result (messages folded, summary source, elapsed)
+ * before fading out. `start` stays until the matching `done` arrives.
+ */
+const CompactionPill: React.FC<{ report: CompactionReport | null }> = ({ report }) => {
+  const [shown, setShown] = useState<CompactionReport | null>(null);
+
+  useEffect(() => {
+    if (!report) {
+      setShown(null);
+      return;
+    }
+    setShown(report);
+    if (report.phase !== 'done') return;
+    const timer = window.setTimeout(() => setShown(null), COMPACTION_DONE_VISIBLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [report]);
+
+  if (!shown) return null;
+
+  const running = shown.phase === 'start';
+
+  return (
+    <div className="pointer-events-none absolute left-1/2 top-[76px] z-30 -translate-x-1/2">
+      <div
+        role="status"
+        aria-live="polite"
+        className={`flex items-center gap-2.5 rounded-full border px-3.5 py-1.5 text-[12px] shadow-sm backdrop-blur ${
+          running
+            ? 'border-[#e8d5c4] bg-[#fdf8f3]/95 text-[#8a4b2c]'
+            : 'border-[#d8e3d5] bg-[#f5faf3]/95 text-[#3f6b46]'
+        }`}
+      >
+        <span
+          aria-hidden
+          className={`h-1.5 w-1.5 rounded-full ${
+            running ? 'animate-pulse bg-[#d97757]' : 'bg-[#4f8b58]'
+          }`}
+        />
+        <span className="font-medium">
+          {running ? 'Compacting context' : 'Context compacted'}
+        </span>
+        <span className={running ? 'text-[#a4745c]' : 'text-[#6b8a70]'}>
+          {compactionDetail(shown)}
+        </span>
+      </div>
+    </div>
+  );
+};
 
 /**
  * Standalone Chat surface.
@@ -18,7 +85,8 @@ export const ChatApp: React.FC = () => {
   }, []);
 
   return (
-    <div className="h-screen w-screen overflow-hidden bg-[#f7f5ef] text-[#262624]">
+    <div className="relative h-screen w-screen overflow-hidden bg-[#f7f5ef] text-[#262624]">
+      <CompactionPill report={chat.compaction} />
       <ClaudeChatWorkspace {...chat} onClose={openWorkplaceOS} />
     </div>
   );

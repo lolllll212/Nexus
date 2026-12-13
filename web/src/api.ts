@@ -172,6 +172,38 @@ export async function fetchRlMetrics(
   return nexusJson<RlMetrics>(`/v1/chat/rl/metrics?window_hours=${windowHours}`, { signal });
 }
 
+export type CompactionPhase = 'start' | 'done';
+
+/**
+ * One context-compaction step, mirroring the backend `CompactionReport`.
+ *
+ * The ReAct loop folds old tool observations once its prompt passes the token
+ * trigger. The same shape arrives on the `compaction` SSE frame and from
+ * `GET /v1/chat/compaction`, so a live stream and a late-joining dashboard
+ * render identical numbers.
+ */
+export interface CompactionReport {
+  phase: CompactionPhase;
+  dropped: number;
+  kept: number;
+  total: number;
+  trigger: string;
+  summary_chars: number;
+  used_llm: boolean;
+  elapsed_ms: number;
+  ts: number;
+}
+
+export interface CompactionStatus {
+  active: boolean;
+  current: CompactionReport | null;
+  recent: CompactionReport[];
+}
+
+export async function fetchCompactionStatus(signal?: AbortSignal): Promise<CompactionStatus> {
+  return nexusJson<CompactionStatus>('/v1/chat/compaction', { signal });
+}
+
 export interface ChatStreamEvent {
   type: string;
   content?: string;
@@ -184,6 +216,15 @@ export interface ChatStreamEvent {
   summary?: string;
   ok?: boolean;
   ts?: number;
+  /** Set on `compaction` frames: `start` while folding, `done` when finished. */
+  phase?: CompactionPhase;
+  dropped?: number;
+  kept?: number;
+  total?: number;
+  trigger?: string;
+  summary_chars?: number;
+  used_llm?: boolean;
+  elapsed_ms?: number;
   model?: string;
   model_source?: string;
   provider_status?: string;

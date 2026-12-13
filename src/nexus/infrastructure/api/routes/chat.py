@@ -332,8 +332,8 @@ async def chat_stream(
     """True SSE streaming — runs the full cognitive ReAct loop and emits events
     per thought, tool call, and observation as they happen, then the answer.
 
-    Frame types: `start`, `thought`, `tool_call`, `observation`, `answer`,
-    `done`, `error`. The `start` and `answer` frames carry `model`,
+    Frame types: `start`, `thought`, `tool_call`, `observation`, `compaction`,
+    `answer`, `done`, `error`. The `start` and `answer` frames carry `model`,
     `model_source` and `provider_status` from the model changer. Consume
     with `fetch`/SSE and render each reasoning step.
     """
@@ -489,6 +489,23 @@ async def chat_stream(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.get("/compaction")
+async def compaction_status(
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+) -> dict:
+    """Recent context-compaction progress for dashboards and late joiners.
+
+    The ReAct loop emits `compaction` frames on the SSE stream while it folds
+    old observations. A client that connects after that moment, or an
+    operator watching the backend, reads the same state here.
+    """
+    tracker = getattr(container.process_message, "compaction", None)
+    if tracker is None:
+        return {"active": False, "current": None, "recent": []}
+    return await tracker.snapshot()
 
 
 @router.post("/question/answer")

@@ -5,6 +5,7 @@ the hard-context behavior of the conscious loop.
 
 from __future__ import annotations
 
+from nexus.application.cortex.compaction import CompactionTracker
 from tests.fakes.container import FakeContainer
 
 
@@ -62,6 +63,7 @@ async def test_summarize_context_preserves_system_and_recent():
 
     uc = ProcessMessageUseCase.__new__(ProcessMessageUseCase)
     uc.SUMMARIZE_KEEP_MESSAGES = 6
+    uc._compaction = CompactionTracker()
 
     class StaticLLM:
         async def complete(self, messages, temperature=0.0, max_tokens=200):
@@ -90,6 +92,7 @@ async def test_summarize_context_falls_back_when_llm_fails():
 
     uc = ProcessMessageUseCase.__new__(ProcessMessageUseCase)
     uc.SUMMARIZE_KEEP_MESSAGES = 4
+    uc._compaction = CompactionTracker()
 
     class BrokenLLM:
         async def complete(self, messages, temperature=0.0, max_tokens=200):

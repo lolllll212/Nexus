@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { nexusChatStream, nexusJson, type ChatStreamEvent, undoFileOperation, editSystemPrompt } from '../api';
+import { nexusChatStream, nexusJson, type ChatStreamEvent, type CompactionReport, undoFileOperation, editSystemPrompt } from '../api';
 import {
   AUTO_MODEL_ID,
   FALLBACK_CATALOG,
@@ -215,6 +215,9 @@ export function useStandaloneChatController() {
   const [queuedCount, setQueuedCount] = useState(0);
   const [checkpoints, setCheckpoints] = useState<CheckpointRecord[]>([]);
   const [artifacts, setArtifacts] = useState<ArtifactRecord[]>([]);
+  // Latest context-compaction report from the stream, or null when none has
+  // happened this turn. Cleared on every new turn so a stale pill never lies.
+  const [compaction, setCompaction] = useState<CompactionReport | null>(null);
   const [animatingTool, setAnimatingTool] = useState<{ toolId: string; toolName: string; target: string | null } | null>(null);
   const [attachments, setAttachments] = useState<MediaAttachment[]>([]);
   const [attachError, setAttachError] = useState<string>('');
@@ -435,6 +438,7 @@ export function useStandaloneChatController() {
 
     setCheckpoints([]);
     setArtifacts([]);
+    setCompaction(null);
     turnTokensRef.current = 0;
 
     const diff = difficultyForQuery(next.query);
@@ -499,6 +503,25 @@ export function useStandaloneChatController() {
 
             if (event.type === 'artifact' && event.artifact) {
               setArtifacts((prev) => [...prev, event.artifact]);
+            }
+
+            // Context compaction is visible while it happens: the backend emits
+            // `start` before folding old observations and `done` with the real
+            // counts, so the pill shows live progress instead of a spinner.
+            if (event.type === 'compaction' && event.phase) {
+              const dropped = event.dropped ?? 0;
+              const kept = event.kept ?? 0;
+              setCompaction({
+                phase: event.phase,
+                dropped,
+                kept,
+                total: event.total ?? dropped + kept,
+                trigger: event.trigger || 'token_budget',
+                summary_chars: event.summary_chars ?? 0,
+                used_llm: event.used_llm === true,
+                elapsed_ms: event.elapsed_ms ?? 0,
+                ts: event.ts || Date.now(),
+              });
             }
 
             if (event.type === 'tool_start') {
@@ -1031,6 +1054,7 @@ export function useStandaloneChatController() {
     queuedCount,
     checkpoints,
     artifacts,
+    compaction,
     animatingTool,
     undoFileOp,
     editPrompt,
