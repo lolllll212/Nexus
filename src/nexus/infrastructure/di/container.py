@@ -169,6 +169,8 @@ class Config:
             str(Path(__file__).resolve().parents[4] / ".opencode" / "skills"),
         )
     )
+    # External MCP servers NEXUS imports tools from: {name: {command, args, ...}}.
+    mcp_servers: dict = field(default_factory=lambda: _parse_json_env("NEXUS_MCP_SERVERS"))
     llm_provider: str = field(default_factory=lambda: os.getenv("NEXUS_LLM_PROVIDER", "openai").lower())
     llm_model: str = field(default_factory=lambda: os.getenv("NEXUS_LLM_MODEL", "gpt-4o"))
     # Curated knowledge files, re-loaded into the memory graph on every
@@ -450,6 +452,7 @@ class Container:
         self.mcp_server = self._build_mcp_server()
         self.agent_card_service = self._build_agent_card_service()
         self.skill_service = self._build_skill_service()
+        self._mcp_clients = self._build_mcp_clients()
         self.deployer: DeploymentProvider | None = self._build_deployer()
         self.goal_repo: GoalRepository = self._build_goal_repo()
         self.autonomy_policy: AutonomyPolicy = self._build_autonomy_policy()
@@ -1273,6 +1276,67 @@ class Container:
             return SkillService(InMemorySkillRegistry())
         return SkillService(FileSystemSkillRegistry(root))
 
+    def _build_mcp_clients(self) -> list:
+        """Build the transport clients for the operator-declared MCP servers."""
+        from nexus.infrastructure.adapters.mcp.client_factory import build_client, parse_specs
+
+        specs = parse_specs(self.config.mcp_servers or {})
+        return [(spec, build_client(spec)) for spec in specs]
+
+    async def _discover_mcp_tools(self) -> int:
+        """Import the tools of every configured MCP server into the catalog.
+
+        A server that cannot be reached is skipped, never fatal: one broken
+        MCP server must not stop the brain from starting.
+        """
+        from nexus.application.tools.mcp_bridge import MCPToolBridge
+        from nexus.domain.ports.plugin_registry import PluginKind, PluginRecord
+        from nexus.domain.value_objects.capability import CapabilityScope
+        from nexus.domain.value_objects.trust import TrustState
+
+        imported = 0
+        for spec, client in self._mcp_clients:
+            bridge = MCPToolBridge(spec, client)
+            try:
+                tools = await bridge.discover()
+            except Exception:  # noqa: BLE001 - an external server must not break startup
+                logger.warning("MCP server %s could not be discovered", spec.name, exc_info=True)
+                continue
+            for tool in tools:
+                try:
+                    existing = await self.tool_registry.get(tool.id)
+                    if existing is None:
+                        await self.tool_registry.register(tool)
+                    else:
+                        await self.tool_registry.update(tool)
+                except Exception:
+                    logger.warning(
+                        "MCP tool %s from server %s could not be registered",
+                        tool.id,
+                        spec.name,
+                        exc_info=True,
+                    )
+                    continue
+                remote_name = str((tool.deployment or {}).get("remote_tool") or tool.name)
+                self._tool_handlers[tool.id] = bridge.handler_for(remote_name)
+                imported += 1
+            if tools:
+                # The operator named this server in the configuration, which is
+                # the host declaring intent - one rung above quarantine, and
+                # still demotable through the plugin registry.
+                self.plugin_registry.register(
+                    PluginRecord(
+                        plugin_id=f"mcp:{spec.name}",
+                        name=spec.name,
+                        kind=PluginKind.MCP,
+                        capability=CapabilityScope.unrestricted(),
+                        trust=TrustState.PROBATION,
+                        source=spec.command,
+                        tool_ids=tuple(tool.id for tool in tools),
+                    )
+                )
+        return imported
+
     def _build_deployer(self) -> DeploymentProvider | None:
         platform = self.config.deploy_platform
         if platform == "railway":
@@ -1307,6 +1371,8 @@ class Container:
 
         # Start with extended builtin handlers
         all_handlers = dict(EXTENDED_HANDLERS)
+        # Kept so MCP-discovered tools can add handlers after construction.
+        self._tool_handlers = all_handlers
 
         # Load plugins and merge their handlers
         self.plugin_loader = PluginLoader(
@@ -1438,6 +1504,7 @@ class Container:
         except Exception:
             pass  # Qdrant/Neo4j not available; in-memory mode
         await self._load_knowledge_seed()
+        await self._discover_mcp_tools()
         self._started = True
 
     async def _load_knowledge_seed(self) -> int:
@@ -1480,6 +1547,11 @@ class Container:
                 except Exception:
                     pass
         await self.workspace_pool.close()
+        for _spec, client in getattr(self, "_mcp_clients", []):
+            try:
+                await client.close()
+            except Exception:
+                pass
         await self.event_bus.stop()
         if hasattr(self.memory_repo, "close"):
             await self.memory_repo.close()

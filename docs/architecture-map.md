@@ -453,6 +453,7 @@ mentions a variable the code never reads.
 | `NEXUS_API_KEYS` | JSON map of key to `{user_id, tenant_id, role}`. Empty means fail-closed: every request gets 401. |
 | `NEXUS_AGENT_CARD_KEY` | Shared HMAC key (at least 32 bytes) for signing A2A agent-card JWS tokens; unset means the card is served unsigned. |
 | `NEXUS_SKILLS_DIR` | Directory of `<skill-name>/SKILL.md` packages advertised to the ReAct loop and loaded through `use_skill` (default `.opencode/skills`). Empty, `none`, `off`, or `disabled` turns discovery off. |
+| `NEXUS_MCP_SERVERS` | JSON map of external MCP servers to import tools from: `{name: {command, args, env, cwd, tool_prefix, allowed_tools, timeout}}`. Tools are namespaced `mcp_<server>_<tool>` and imported at startup; a server that fails to start is skipped, never fatal. |
 | `NEXUS_API_URL` | Base URL of the running NEXUS backend that the MCP server (`scripts/nexus_mcp.py`) proxies its backend tools to (`http://127.0.0.1:8000` by default). Used by `nexus_chat`, `nexus_web_search`, `nexus_memory_search` and `nexus_status`. |
 | `NEXUS_API_KEY` | API key the MCP server sends to that backend (`sk-local-dev` by default - the local development key). It must match one of the keys in `NEXUS_API_KEYS`. |
 | `NEXUS_TENANTS` | Comma-separated tenant ids; each one gets its memory collection pre-created at startup. |
