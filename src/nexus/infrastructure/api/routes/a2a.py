@@ -7,10 +7,14 @@ from typing import Any
 from fastapi import APIRouter, Depends
 
 from nexus.application.a2a.agent_card_service import SourceError
-from nexus.infrastructure.api.dependencies import get_container
+from nexus.infrastructure.api.dependencies import get_container, require_identity
 from nexus.infrastructure.di.container import Container
 
-router = APIRouter(prefix="/v1/a2a", tags=["a2a"])
+router = APIRouter(
+    prefix="/v1/a2a",
+    tags=["a2a"],
+    dependencies=[Depends(require_identity)],
+)
 
 
 @router.get("/card")

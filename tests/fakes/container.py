@@ -115,6 +115,22 @@ class FakeContainer:
         from nexus.infrastructure.adapters.mcp.server import MCPServerAdapter
 
         self.mcp_server = MCPServerAdapter(container=self)
+
+        # The A2A routes read the card straight off the container. Without a
+        # card service every authenticated route sweep hit an AttributeError
+        # instead of returning the card.
+        from nexus.application.a2a.agent_card_service import AgentCardService
+
+        self.agent_card_service = AgentCardService()
+        self.agent_card_service.add_source(
+            {
+                "name": "nexus-core",
+                "description": "Nexus brain: chat, tools, graph memory, autonomy loops",
+                "url": "/v1",
+                "version": "1.0",
+                "capabilities": ["chat", "tools", "graph", "memory", "autonomy"],
+            }
+        )
         self.deployer = None
         self.executor = FakeExecutor()
         self.column_registry = FakeCorticalColumnRegistry()

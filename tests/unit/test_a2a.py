@@ -218,12 +218,10 @@ def test_container_builds_agent_card_service_with_key():
 
 
 def test_a2a_routes_expose_card_and_skills():
-    from types import SimpleNamespace
-
     from fastapi.testclient import TestClient
 
     from nexus.infrastructure.api.main import create_app
-    from tests.fakes.container import TEST_API_KEY_1
+    from tests.fakes.container import TEST_API_KEY_1, FakeContainer
 
     app = create_app()
     service = AgentCardService(signer=HS256Signer(KEY))
@@ -236,7 +234,8 @@ def test_a2a_routes_expose_card_and_skills():
             "skills": [{"id": "chat", "name": "chat", "description": "Chat with NEXUS"}],
         }
     )
-    app.state.container = SimpleNamespace(agent_card_service=service)
+    app.state.container = FakeContainer()
+    app.state.container.agent_card_service = service
     client = TestClient(app)
     headers = {"Authorization": f"Bearer {TEST_API_KEY_1}"}
 
@@ -252,3 +251,19 @@ def test_a2a_routes_expose_card_and_skills():
     skills = client.get("/v1/a2a/skills", headers=headers)
     assert skills.status_code == 200
     assert skills.json()[0]["id"] == "chat"
+
+
+def test_a2a_routes_require_authentication():
+    """The agent card describes this deployment's surface - it is not public."""
+    from fastapi.testclient import TestClient
+
+    from nexus.infrastructure.api.main import create_app
+    from tests.fakes.container import FakeContainer
+
+    app = create_app()
+    app.state.container = FakeContainer()
+    client = TestClient(app)
+
+    for path in ("/v1/a2a/card", "/v1/a2a/signed-card", "/v1/a2a/skills"):
+        response = client.get(path)
+        assert response.status_code == 401, f"{path} must require an API key"
