@@ -1646,3 +1646,10 @@ HANDOFF
   notes: sat is reported UNKNOWN with a counterexample on purpose, never REFUTED - the caller may hold the precondition. index_bounds remains unimplemented. Live agent scratch is confined to projects/nexus-training-coding-result (src/demo.py, src/demo2.py, tests/test_demo.py, .nexus/ledger.db) plus the server's own data/chat_history.json and data/memory_store/memories.json; nothing under src/nexus was touched by the agent and none of that scratch is committed. Follow-ups worth doing: stop the forced auto-synthesis firing on trivial tool turns (Q10), and put the add-a-tool file mapping into the prompt (Q12).
 ```
 
+
+### 2026-12-13 11:51 UTC — astra
+**Task:** Skills + MCP tiers and A2A route auth (commits 7e8b1cc, 6a6e41b, dc0577a)
+**Files:** src/nexus/domain/value_objects/skill.py, src/nexus/application/skills/skill_service.py, src/nexus/infrastructure/adapters/skills/filesystem_skills.py, src/nexus/application/tools/mcp_bridge.py, src/nexus/infrastructure/adapters/mcp/client_factory.py, src/nexus/infrastructure/api/routes/a2a.py
+**Status:** done
+**Next:** awaiting review
+**Needs:** none
