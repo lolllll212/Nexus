@@ -3,7 +3,8 @@
 The light-mode ``frontend/workspace.html`` page is a thin shell over this router:
 
 * ``GET  /api/workspace/bootstrap``            → identity, engine state, usage meters,
-                                                 feature cards, route catalog, history
+                                                 feature cards, route catalog, agent
+                                                 todos, history
 * ``GET  /api/workspace/spaces``               → searchable shared Upgrade Spaces catalog
 * ``POST /api/workspace/runs``                 → open a run on one of four routes
                                                  (deep_research | image | search | music)
@@ -1174,6 +1175,45 @@ def _usage_payload() -> dict[str, Any]:
     }
 
 
+def _todo_file_path() -> Path:
+    """Resolve ``NEXUS_TODO_FILE`` exactly like the agent todo tools do."""
+    raw = str(os.environ.get("NEXUS_TODO_FILE", "data/todos.json") or "data/todos.json").strip()
+    candidate = Path(raw)
+    if candidate.is_absolute():
+        return candidate
+    workspace_root = str(os.environ.get("NEXUS_WORKSPACE_ROOT", "") or "").strip()
+    base = Path(workspace_root) if workspace_root else ROOT_DIR
+    if not base.is_absolute():
+        base = ROOT_DIR / base
+    return base / candidate
+
+
+def _todos_payload() -> dict[str, Any]:
+    """Agent checklist state for the dashboard, straight from the todo store.
+
+    The agent's ``todo_write``/``todo_read`` tools persist one JSON file
+    (``NEXUS_TODO_FILE``); the cockpit is a read-only viewer of that same
+    file. Any failure (missing file, malformed JSON, store unavailable)
+    degrades to an empty list so bootstrap never breaks over a checklist.
+    """
+    try:
+        from nexus.infrastructure.adapters.execution.todo_store import TodoStore, summarize_todos
+    except ImportError:
+        src_dir = str(ROOT_DIR / "src")
+        if src_dir not in sys.path:
+            sys.path.insert(0, src_dir)
+        from nexus.infrastructure.adapters.execution.todo_store import TodoStore, summarize_todos
+
+    try:
+        todos = TodoStore(_todo_file_path()).read()
+        summary = summarize_todos(todos)
+    except Exception:
+        return {"todos": [], "summary": summarize_todos([]), "progress": 0.0}
+    total = int(summary["total"])
+    progress = round(summary["completed"] / total, 3) if total else 0.0
+    return {"todos": todos, "summary": summary, "progress": progress}
+
+
 def _upgrade_spaces_payload(query: str = "", priority: str = "") -> dict[str, Any]:
     """Load the one shared Upgrade Spaces catalog used by every Nexus surface.
 
@@ -1269,6 +1309,8 @@ async def workspace_bootstrap():
     ]
     history = sorted(RUNS.values(), key=lambda r: r["created"], reverse=True)[:MAX_HISTORY]
     spaces_summary = _upgrade_spaces_payload()["summary"]
+    todos_payload = _todos_payload()
+    todo_summary = todos_payload["summary"]
     return JSONResponse(
         {
             "user": {
@@ -1298,6 +1340,7 @@ async def workspace_bootstrap():
             },
             "routes": [ROUTES[r] for r in ROUTE_ORDER],
             "spaces": {**spaces_summary, "endpoint": "/api/workspace/spaces"},
+            "todos": todos_payload,
             "features": [
                 {
                     "id": "fast_start",
@@ -1321,9 +1364,17 @@ async def workspace_bootstrap():
                     "id": "planning",
                     "title": "Planning",
                     "caption": "Priorities, workflows and calendar in one lane.",
-                    "metric": "3 priorities pinned",
-                    "trend": "Today",
-                    "progress": 0.61,
+                    "metric": (
+                        f"{todo_summary['completed']}/{todo_summary['total']} todos done"
+                        if todo_summary["total"]
+                        else "3 priorities pinned"
+                    ),
+                    "trend": (
+                        "All done"
+                        if todo_summary["total"] and todo_summary["all_done"]
+                        else f"{todo_summary['remaining']} remaining" if todo_summary["total"] else "Today"
+                    ),
+                    "progress": (max(0.05, todos_payload["progress"]) if todo_summary["total"] else 0.61),
                     "items": ["Launch review", "Design sync", "Deep work"],
                 },
             ],

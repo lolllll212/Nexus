@@ -561,6 +561,16 @@ class ProcessMessageUseCase:
     # is called the same way over and over.
     MAX_TOOL_CALLS_PER_TURN = 600
 
+    # Fast-effort ceilings. A fast turn is a small, direct job: it should
+    # answer or synthesise quickly instead of spending the long-horizon
+    # 200-iteration / 600-call budget wandering. These are *ceilings on top
+    # of* the configured limits (min of the two), derived per request from
+    # the profile - never written back to the shared instance, so one fast
+    # turn cannot shrink the next balanced/deep turn.
+    FAST_MAX_REACT_ITERATIONS = 20
+    FAST_MAX_TOOLS_PER_TURN = 12
+    FAST_MAX_TOOL_CALLS_PER_TURN = 100
+
     # Instance overrides for the limits above. They are class attributes
     # so a use case built without __init__ (the tests do that) still has
     # the defaults; the container sets the instance values from the environment.
@@ -647,12 +657,18 @@ class ProcessMessageUseCase:
         # Per-session system prompt overrides (edit-prompt feature).
         self._prompt_overrides: dict[str, str] = {}
 
-    def _iteration_budget(self) -> int:
+    @staticmethod
+    def _is_fast_effort(profile: ExecutionProfile | None) -> bool:
+        return profile is not None and getattr(profile, "effective_effort", "") == "fast"
+
+    def _iteration_budget(self, profile: ExecutionProfile | None = None) -> int:
         """The loop ceiling, honoring an explicit ``MAX_REACT_ITERATIONS``.
 
         Tests (and older callers) pin ``MAX_REACT_ITERATIONS`` on the instance
         to prove the loop guard stops a rut before the iteration cap. That
         override wins; otherwise the container-set knob is authoritative.
+        A fast-effort profile additionally caps the ceiling (see
+        ``FAST_MAX_REACT_ITERATIONS``) without mutating the configured knob.
         """
         override = self.__dict__.get("MAX_REACT_ITERATIONS")
         if override is not None:
@@ -660,7 +676,24 @@ class ProcessMessageUseCase:
                 return max(1, int(override))
             except (TypeError, ValueError):
                 pass
-        return max(1, int(self._max_react_iterations))
+        budget = max(1, int(self._max_react_iterations))
+        if self._is_fast_effort(profile):
+            budget = min(budget, self.FAST_MAX_REACT_ITERATIONS)
+        return budget
+
+    def _tools_per_turn_cap(self, profile: ExecutionProfile | None = None) -> int:
+        """Tool schemas this turn may carry, fast-capped per request."""
+        cap = max(1, int(getattr(self, "_max_tools_per_turn", self.MAX_TOOLS_PER_TURN)))
+        if self._is_fast_effort(profile):
+            cap = min(cap, self.FAST_MAX_TOOLS_PER_TURN)
+        return cap
+
+    def _tool_calls_per_turn_cap(self, profile: ExecutionProfile | None = None) -> int:
+        """Tool calls this turn may make, fast-capped per request."""
+        cap = max(1, int(getattr(self, "_max_tool_calls_per_turn", self.MAX_TOOL_CALLS_PER_TURN)))
+        if self._is_fast_effort(profile):
+            cap = min(cap, self.FAST_MAX_TOOL_CALLS_PER_TURN)
+        return cap
 
     @staticmethod
     def _tool_limit(value: int | None, default: int) -> int:
@@ -1242,7 +1275,7 @@ class ProcessMessageUseCase:
         for tool_id in self._match_tools(request_text, tool_entities):
             add(tool_id)
 
-        return [by_id[tool_id] for tool_id in chosen[: self._max_tools_per_turn]]
+        return [by_id[tool_id] for tool_id in chosen[: self._tools_per_turn_cap(profile)]]
 
     def _answer_candidate(self, reasoning: str, observations: list[str]) -> str | None:
         """The answer this reply carries, or None when it carries none yet.
@@ -1966,7 +1999,12 @@ class ProcessMessageUseCase:
             total_tokens += self._estimate_tokens([catalog_msg])
             text_catalog_inserted = True
 
-        while iteration < self._iteration_budget():
+        # Per-request loop ceilings: fast efforts stop early and synthesise
+        # instead of burning the long-horizon budget (see FAST_* constants).
+        iteration_budget = self._iteration_budget(profile)
+        tool_calls_cap = self._tool_calls_per_turn_cap(profile)
+
+        while iteration < iteration_budget:
             iteration += 1
 
             # Token budget: compact old observations if over trigger.
@@ -2186,7 +2224,7 @@ class ProcessMessageUseCase:
                     # continuations run out.
                     if (
                         plan_continuations < self.MAX_PLAN_CONTINUATIONS
-                        and iteration < self._iteration_budget() - 1
+                        and iteration < iteration_budget - 1
                         and (profile.needs_tools or tools_used or tool_catalog)
                         and looks_like_unfinished_plan(candidate)
                     ):
@@ -2229,7 +2267,7 @@ class ProcessMessageUseCase:
                         report.passed
                         or not quality_enabled
                         or repair_attempts_used >= max_repairs
-                        or iteration >= self._iteration_budget()
+                        or iteration >= iteration_budget
                     ):
                         chosen_answer, chosen_report = candidate, report
                         # A repair can make the answer worse (local/NIM models
@@ -2466,13 +2504,13 @@ class ProcessMessageUseCase:
                 # All tools resolved — execute in parallel. Guard against a
                 # model that re-issues the same *turn* (possibly several tools
                 # alternating) forever: a per-call guard misses that pattern.
-                if tool_calls_made + len(resolved_tools) > self._max_tool_calls_per_turn:
+                if tool_calls_made + len(resolved_tools) > tool_calls_cap:
                     # The turn ran out of tool budget. Report what ran instead
                     # of letting the agent keep fishing for an answer that is
                     # not there - the report is what the user gets.
                     fallback = self._synthesize_from_observations(
                         context,
-                        f"the turn reached its tool budget " f"({self._max_tool_calls_per_turn} calls)",
+                        f"the turn reached its tool budget " f"({tool_calls_cap} calls)",
                         paths=profile.brief.referenced_paths,
                     )
                     return fallback, self._assess_candidate(

@@ -110,6 +110,65 @@ class TestBootstrap:
         assert usage["plan"] == "studio"
         assert usage["window"]
 
+    def test_todo_state_is_surfaced_in_bootstrap(self, client, monkeypatch, tmp_path):
+        todo_file = tmp_path / "todos.json"
+        todo_file.write_text(
+            json.dumps(
+                {
+                    "todos": [
+                        {"id": "1", "content": "Ship fast caps", "status": "completed"},
+                        {"id": "2", "content": "Render the todos panel", "status": "in_progress"},
+                        {"id": "3", "content": "Write the docs", "status": "pending"},
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("NEXUS_TODO_FILE", str(todo_file))
+
+        payload = client.get("/api/workspace/bootstrap").json()
+        todos = payload["todos"]
+        assert [todo["content"] for todo in todos["todos"]] == [
+            "Ship fast caps",
+            "Render the todos panel",
+            "Write the docs",
+        ]
+        assert todos["summary"] == {
+            "total": 3,
+            "pending": 1,
+            "in_progress": 1,
+            "completed": 1,
+            "cancelled": 0,
+            "remaining": 2,
+            "all_done": False,
+            "next": "Render the todos panel",
+        }
+        assert todos["progress"] == 0.333
+
+        planning = next(f for f in payload["features"] if f["id"] == "planning")
+        assert planning["metric"] == "1/3 todos done"
+        assert planning["trend"] == "2 remaining"
+        assert 0 < planning["progress"] <= 1
+
+    def test_missing_todo_file_surfaces_an_empty_checklist(self, client, monkeypatch, tmp_path):
+        monkeypatch.setenv("NEXUS_TODO_FILE", str(tmp_path / "does-not-exist.json"))
+
+        payload = client.get("/api/workspace/bootstrap").json()
+        assert payload["todos"]["todos"] == []
+        assert payload["todos"]["summary"]["total"] == 0
+        assert payload["todos"]["progress"] == 0.0
+        planning = next(f for f in payload["features"] if f["id"] == "planning")
+        assert planning["metric"] == "3 priorities pinned"
+
+    def test_malformed_todo_file_never_breaks_bootstrap(self, client, monkeypatch, tmp_path):
+        todo_file = tmp_path / "todos.json"
+        todo_file.write_text("this is not json", encoding="utf-8")
+        monkeypatch.setenv("NEXUS_TODO_FILE", str(todo_file))
+
+        response = client.get("/api/workspace/bootstrap")
+        assert response.status_code == 200
+        assert response.json()["todos"]["todos"] == []
+
 
 class TestPlatformSpaces:
     def test_shared_catalog_is_served(self, client):
@@ -392,6 +451,9 @@ class TestSupportingSurfaces:
             "Make an Image",
             "Create music",
             "Platform Spaces",
+            "Agent checklist",
+            'id="todos-list"',
+            'id="todos-count"',
             "Search the ten Nexus capability spaces",
             'id="spaces-search"',
             'id="spaces-priority"',
@@ -429,6 +491,9 @@ class TestLegacySurfaceContracts:
         assert "signal: state.controller.signal" in script
         assert "event.keyCode !== 229" in script
         assert "safeArtifactUrl" in script
+        assert "function renderTodos" in script
+        assert "renderTodos(data)" in script
+        assert "nx-todo--${status}" in script
         assert "Intl.NumberFormat('en-IN')" in script
         assert "nexus-legacy-workspace-draft" in script
 
