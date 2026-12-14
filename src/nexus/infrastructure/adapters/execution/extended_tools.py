@@ -88,6 +88,9 @@ _DEFAULT_SANDBOX: Any = None
 _SKILL_SERVICE: Any = None
 _TRUST_BOUNDARY: Any = None
 _COMPUTER_USE_SERVICE: Any = None
+_REPO_SEARCH_SERVICE: Any = None
+_GRAPH_INDEX_SERVICE: Any = None
+_MEMORY_SCORING_SERVICE: Any = None
 _CURRENT_EXECUTION_CONTEXT: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
     "nexus_execution_context", default=None
 )
@@ -215,6 +218,40 @@ def set_computer_use_service(service: Any) -> None:
 
 def get_computer_use_service() -> Any:
     return _COMPUTER_USE_SERVICE
+
+
+def set_repo_search_service(service: Any) -> None:
+    """Bind the repository-search service used by the ``repo_search`` tool.
+
+    The ranking lives behind a port, so the implementation can be swapped
+    for a compiled or hosted core without the agent noticing.
+    """
+    global _REPO_SEARCH_SERVICE
+    _REPO_SEARCH_SERVICE = service
+
+
+def get_repo_search_service() -> Any:
+    return _REPO_SEARCH_SERVICE
+
+
+def set_graph_index_service(service: Any) -> None:
+    """Bind the graph-index service used by the ``graph_index`` tool."""
+    global _GRAPH_INDEX_SERVICE
+    _GRAPH_INDEX_SERVICE = service
+
+
+def get_graph_index_service() -> Any:
+    return _GRAPH_INDEX_SERVICE
+
+
+def set_memory_scoring_service(service: Any) -> None:
+    """Bind the memory-scoring service used by the ``memory_score`` tool."""
+    global _MEMORY_SCORING_SERVICE
+    _MEMORY_SCORING_SERVICE = service
+
+
+def get_memory_scoring_service() -> Any:
+    return _MEMORY_SCORING_SERVICE
 
 
 def get_default_sandbox() -> Any:
@@ -2179,6 +2216,84 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "files_scanned": {"type": "integer"},
             "chunks_scanned": {"type": "integer"},
             "mode": {"type": "string"},
+        },
+    },
+    {
+        "id": "repo_search",
+        "name": "repo_search",
+        "description": (
+            "Search the workspace for the passages that answer a question and rank them "
+            "with scores. The ranking runs behind the repo-search port, so the same tool "
+            "works whether the index is TF-IDF, an embedding model or a compiled core. "
+            "Returns the matching file, the line, a snippet and the score."
+        ),
+        "input": {
+            "query": {"type": "string"},
+            "path": {
+                "type": "string",
+                "description": "Directory or file to search (workspace root by default)",
+            },
+            "limit": {"type": "integer", "description": "How many hits to return (default 5)"},
+            "max_files": {"type": "integer"},
+            "extensions": {"type": "array"},
+        },
+        "required": ["query"],
+        "output": {
+            "results": {"type": "array"},
+            "total_matches": {"type": "integer"},
+            "documents_scored": {"type": "integer"},
+            "files_scanned": {"type": "integer"},
+            "implementation": {"type": "object"},
+        },
+    },
+    {
+        "id": "graph_index",
+        "name": "graph_index",
+        "description": (
+            "Index the workspace into a term co-occurrence graph and ask it a question: "
+            "give a label and get back the labels near it, how far away they are and how "
+            "important they are. The graph is rebuilt from the files on every call, so it "
+            "never goes stale."
+        ),
+        "input": {
+            "label": {"type": "string", "description": "The concept to look up"},
+            "path": {"type": "string"},
+            "depth": {"type": "integer", "description": "How many hops to walk (0-3, default 1)"},
+            "limit": {"type": "integer"},
+            "max_files": {"type": "integer"},
+        },
+        "output": {
+            "hits": {"type": "array"},
+            "indexed_documents": {"type": "integer"},
+            "node_count": {"type": "integer"},
+            "edge_count": {"type": "integer"},
+            "implementation": {"type": "object"},
+        },
+    },
+    {
+        "id": "memory_score",
+        "name": "memory_score",
+        "description": (
+            "Rank candidate memories against a question and return their scores. Use it "
+            "to decide which remembered pieces are worth putting in front of the user. "
+            "The scoring runs behind the memory-scoring port, so the implementation can "
+            "be swapped without changing the answer shape."
+        ),
+        "input": {
+            "query": {"type": "string"},
+            "candidates": {
+                "type": "array",
+                "description": "Texts to rank, either plain strings or {'id': ..., 'text': ...}",
+            },
+            "limit": {"type": "integer"},
+            "alpha": {"type": "number", "description": "Weight of the semantic score (0 = lexical only)"},
+        },
+        "required": ["query"],
+        "output": {
+            "scored": {"type": "array"},
+            "total_matches": {"type": "integer"},
+            "candidates_scored": {"type": "integer"},
+            "implementation": {"type": "object"},
         },
     },
     {
@@ -14557,6 +14672,277 @@ async def _code_search_semantic(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# ── Native-ready retrieval: repo search, graph index, memory scoring ───────
+#
+# The three tools below are thin on purpose. They collect the data the agent
+# is allowed to see and hand it to an application service that talks to a
+# port; the ranking itself lives behind that port, so a compiled or hosted
+# core can be swapped in without the agent noticing.
+
+_RETRIEVAL_EXTENSIONS = frozenset(
+    {
+        ".py",
+        ".js",
+        ".jsx",
+        ".ts",
+        ".tsx",
+        ".mjs",
+        ".cjs",
+        ".md",
+        ".json",
+        ".txt",
+        ".toml",
+        ".yaml",
+        ".yml",
+        ".html",
+        ".css",
+        ".sh",
+        ".ps1",
+        ".sql",
+        ".cfg",
+        ".ini",
+    }
+)
+
+
+def _retrieval_extensions(value: Any) -> set[str]:
+    """The file types the retrieval tools read, or the default set.
+
+    A model that writes ``"None"`` (as a string) means "no filter", not
+    "only files ending in .none". The sentinel is honoured rather than
+    silently producing an empty corpus and a confident "0 matches".
+    """
+    if isinstance(value, str):
+        sentinel = value.strip().lower()
+        if sentinel in {"", "none", "null", "nil", "all", "any", "*"}:
+            return set(_RETRIEVAL_EXTENSIONS)
+    return _normalize_extensions(value) or set(_RETRIEVAL_EXTENSIONS)
+
+
+def _collect_retrieval_corpus(
+    root: Path,
+    *,
+    max_files: int,
+    max_documents: int,
+    extensions: set[str],
+    chunk_lines: int | None = 40,
+) -> tuple[list[tuple[str, str, int, str]], int, bool]:
+    """Read the text files under ``root`` into blocks the ports can rank.
+
+    Returns ``(blocks, files_scanned, truncated)`` where a block is
+    ``(path, language, line, text)``. Files are cut into blocks so a search
+    hit can point at a line and not just at a file; ``chunk_lines=None``
+    keeps whole files instead (the graph index wants whole documents).
+    """
+    blocks: list[tuple[str, str, int, str]] = []
+    files_scanned = 0
+    truncated = False
+
+    for candidate in _iter_workspace_files(root, max_files=20_000):
+        if candidate.suffix.lower() not in extensions:
+            continue
+        if _safe_file_size(candidate) > 1_000_000:
+            continue
+        if files_scanned >= max_files:
+            truncated = True
+            break
+        content, _, read_error = _read_text_limited(candidate, max_bytes=1_000_000, errors="strict")
+        if read_error:
+            continue
+        files_scanned += 1
+        relative = _relative_workspace_path(candidate)
+        language = candidate.suffix.lstrip(".").lower()
+        lines = content.splitlines()
+
+        if chunk_lines is None:
+            text = content
+            if text.strip() and len(blocks) < max_documents:
+                blocks.append((relative, language, 1, text))
+            elif text.strip():
+                truncated = True
+                break
+            continue
+
+        for start in range(0, max(1, len(lines)), chunk_lines):
+            block = lines[start : start + chunk_lines]
+            if not block:
+                continue
+            text = "\n".join(block)
+            if not text.strip():
+                continue
+            if len(blocks) >= max_documents:
+                truncated = True
+                break
+            blocks.append((relative, language, start + 1, text))
+        if truncated:
+            break
+
+    return blocks, files_scanned, truncated
+
+
+async def _repo_search(params: dict[str, Any]) -> dict[str, Any]:
+    """Search the workspace for the passages that answer a question.
+
+    The ranking lives behind the repo-search port: this handler only
+    collects the corpus (which files the agent may read) and hands the text
+    over. The implementation can be swapped without the agent noticing.
+    """
+    service = get_repo_search_service()
+    if service is None:
+        return {
+            "results": [],
+            "total_matches": 0,
+            "error": "repository search is not configured on this host",
+        }
+
+    query = str(params.get("query") or "").strip()
+    if not query:
+        return {"results": [], "total_matches": 0, "error": "Missing required parameter: query"}
+
+    root, err = resolve_confined_path(str(params.get("path") or "."), must_exist=True)
+    if not root:
+        return {"results": [], "total_matches": 0, "error": err}
+
+    limit = _clamp_int(params.get("limit", params.get("k")), 5, 1, 50)
+    max_files = _clamp_int(params.get("max_files"), 500, 1, 5000)
+    max_documents = _clamp_int(params.get("max_documents"), 5000, 1, 50_000)
+    extensions = _retrieval_extensions(params.get("extensions"))
+
+    corpus, files_scanned, truncated = _collect_retrieval_corpus(
+        root,
+        max_files=max_files,
+        max_documents=max_documents,
+        extensions=extensions,
+    )
+
+    from nexus.domain.value_objects.repo_search import RepoDocument
+
+    documents = tuple(
+        RepoDocument(
+            document_id=f"{path}:{line}",
+            text=text,
+            path=path,
+            line=line,
+            language=language,
+        )
+        for path, language, line, text in corpus
+    )
+    response = await service.search(query, documents, limit=limit)
+    return {
+        "query": query,
+        "path": _relative_workspace_path(root),
+        "results": [hit.to_dict() for hit in response.hits],
+        "total_matches": response.total_matches,
+        "documents_scored": response.documents_scored,
+        "files_scanned": files_scanned,
+        "truncated": truncated,
+        "implementation": service.describe(),
+    }
+
+
+async def _graph_index(params: dict[str, Any]) -> dict[str, Any]:
+    """Index the workspace into a term graph and ask it a question."""
+    service = get_graph_index_service()
+    if service is None:
+        return {"hits": [], "error": "graph indexing is not configured on this host"}
+
+    label = str(params.get("label") or "").strip()
+    root, err = resolve_confined_path(str(params.get("path") or "."), must_exist=True)
+    if not root:
+        return {"hits": [], "error": err}
+
+    depth = _clamp_int(params.get("depth"), 1, 0, 3)
+    limit = _clamp_int(params.get("limit", params.get("k")), 20, 1, 200)
+    max_files = _clamp_int(params.get("max_files"), 500, 1, 5000)
+    max_documents = _clamp_int(params.get("max_documents"), 5000, 1, 50_000)
+    extensions = _retrieval_extensions(params.get("extensions"))
+
+    corpus, files_scanned, truncated = _collect_retrieval_corpus(
+        root,
+        max_files=max_files,
+        max_documents=max_documents,
+        extensions=extensions,
+        chunk_lines=None,
+    )
+
+    from nexus.domain.value_objects.graph_index import GraphDocument
+
+    documents = tuple(
+        GraphDocument(document_id=path, text=text, path=path) for path, _language, _line, text in corpus
+    )
+    report = await service.index(documents)
+
+    payload: dict[str, Any] = {
+        "path": _relative_workspace_path(root),
+        "indexed_documents": report.indexed_documents,
+        "node_count": len(report.nodes),
+        "edge_count": len(report.edges),
+        "files_scanned": files_scanned,
+        "truncated": truncated,
+        "implementation": service.describe(),
+    }
+    if not label:
+        payload["hits"] = []
+        payload["nodes"] = [node.to_dict() for node in report.nodes[:limit]]
+        return payload
+
+    response = await service.query(label, depth=depth, limit=limit)
+    payload["label"] = label
+    payload["hits"] = [hit.to_dict() for hit in response.hits]
+    return payload
+
+
+async def _memory_score(params: dict[str, Any]) -> dict[str, Any]:
+    """Rank candidate memories against a question."""
+    service = get_memory_scoring_service()
+    if service is None:
+        return {"scored": [], "error": "memory scoring is not configured on this host"}
+
+    query = str(params.get("query") or "").strip()
+    if not query:
+        return {"scored": [], "error": "Missing required parameter: query"}
+
+    raw = params.get("candidates")
+    if raw is None:
+        raw = params.get("memories")
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, (list, tuple)):
+        raw = []
+
+    pairs: list[tuple[str, str]] = []
+    for index, item in enumerate(raw):
+        if isinstance(item, dict):
+            text = str(item.get("text") or item.get("content") or "").strip()
+            memory_id = str(item.get("id") or item.get("memory_id") or "").strip()
+        else:
+            text = str(item or "").strip()
+            memory_id = ""
+        if not text:
+            continue
+        pairs.append((memory_id or f"candidate-{index + 1}", text))
+
+    if not pairs:
+        return {
+            "query": query,
+            "scored": [],
+            "total_matches": 0,
+            "error": "no candidates to score - pass candidates=[...] with the texts to rank",
+        }
+
+    limit = _clamp_int(params.get("limit", params.get("k")), 10, 1, 100)
+    alpha = _clamp_float(params.get("alpha"), 0.0, 0.0, 1.0)
+
+    response = await service.score_texts(query, pairs, limit=limit, alpha=alpha)
+    return {
+        "query": query,
+        "scored": [item.to_dict() for item in response.scored],
+        "total_matches": response.total_matches,
+        "candidates_scored": response.candidates_scored,
+        "implementation": service.describe(),
+    }
+
+
 def _normalize_package_name(value: str) -> str:
     return re.sub(r"[-_.]+", "-", str(value).strip().lower())
 
@@ -16982,6 +17368,9 @@ EXTENDED_HANDLERS: dict[str, Any] = {
     "csv_query": _csv_query,
     "memory_graph_query": _memory_graph_query,
     "code_search_semantic": _code_search_semantic,
+    "repo_search": _repo_search,
+    "graph_index": _graph_index,
+    "memory_score": _memory_score,
     "dependency_audit": _dependency_audit,
     "regex_extract": _regex_extract,
     "blender_create_object": _blender_create_object,

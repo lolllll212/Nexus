@@ -25,7 +25,7 @@ src/nexus/
 import-linter (`.github/workflows/importlinter.toml`) and by
 `tests/unit/test_domain_clean_architecture.py`.
 
-## Ports (19 modules, 40 abstract types)
+## Ports (22 modules, 43 abstract types)
 
 `NEXUS_INFRA_BACKEND` selects a column. Only six ports branch on it.
 
@@ -74,6 +74,9 @@ the `Container` class. See [Ops configuration](#ops-configuration).
 | `ports/autonomy.py` | `AutonomyPolicy` | `DefaultAutonomyPolicy` | same |
 | `ports/swarm.py` | `AgentRepository` | `InMemoryAgentRepository` | same |
 | `ports/swarm.py` | `SwarmRepository` | `InMemorySwarmRepository` | same |
+| `ports/repo_search.py` | `RepoSearchPort` | `TfidfRepoSearch` | same |
+| `ports/graph_index.py` | `GraphIndexPort` | `ConceptGraphIndex` | same |
+| `ports/memory_scoring.py` | `MemoryScoringPort` | `TfidfMemoryScorer` | same |
 | `ports/desktop_controller.py` | `DesktopController` | `WindowsDesktopController` | same |
 
 ### Sandbox wiring and socket profile
@@ -256,7 +259,61 @@ make the gate a suggestion. `GET /v1/computer-use/state` shows the policy,
 the brake and everything waiting for a decision; the chat surface renders
 those pending actions as approval cards.
 
-## Built-in tools (103)
+## Native-ready retrieval ports
+
+Three capabilities are worth swapping out — the search that finds the
+passage, the graph that says what is near what, and the scoring that decides
+which remembered thing matters. Each one sits behind a port whose contract
+is *data in, data out*: the caller hands over plain values and gets plain
+values back, with a `contract_version` that says which shape it is speaking.
+
+That is what makes them native-ready. A compiled core, a hosted service or a
+different model can own any of the three as long as it honours the contract
+— and the parity tests hold two implementations to the *same answers*, so a
+replacement cannot quietly change what the agent sees.
+
+| Port | Reference adapter | What it answers |
+|---|---|---|
+| `RepoSearchPort` | `TfidfRepoSearch` | which documents answer this question, and how strongly |
+| `GraphIndexPort` | `ConceptGraphIndex` | what is near this label, and how far away |
+| `MemoryScoringPort` | `TfidfMemoryScorer` | which of these memories matter for this question |
+
+The application layer never sees an adapter. `application/retrieval/` holds
+one thin service per port (`RepoSearchService`, `GraphIndexService`,
+`MemoryScoringService`), and the DI container is the only place that picks
+the implementation — `NEXUS_REPO_SEARCH_BACKEND`,
+`NEXUS_GRAPH_INDEX_BACKEND` and `NEXUS_MEMORY_SCORING_BACKEND`.
+
+**The contracts**
+
+* *Search* (`domain/ports/repo_search.py`). The caller supplies the query
+  **and** the documents: the port does no I/O, so which files are searched
+  stays the caller's decision and the implementation stays testable without
+  a filesystem. Hits come back ordered by descending score with ties broken
+  by `document_id`, and `total_matches` counts every match rather than only
+  the ones that fit in the limit.
+* *Graph index* (`domain/ports/graph_index.py`). Documents go in, a report
+  comes out: nodes for the terms a document is about, edges for the terms
+  that appear together. The reference semantics are deliberately small — a
+  document's **five** most frequent tokens become its key terms, a node's
+  weight is the number of occurrences of that term, and an edge's weight is
+  the number of documents that hold both terms. A query walks outwards from
+  a label and returns hits ordered by distance, then weight, then label.
+* *Memory scoring* (`domain/ports/memory_scoring.py`). The repository
+  retrieves candidates; this port decides which of them are relevant. The
+  answer is the same shape as search — a ranked list with 1-based ranks.
+
+**The tools**
+
+`repo_search`, `graph_index` and `memory_score` are the agent's way in. They
+collect the data the agent is allowed to see (files inside the workspace
+root, candidate texts it was given) and hand it to the services; the
+ranking itself happens behind the port. `repo_search` returns the matching
+file, the line, a snippet and the score. `graph_index` rebuilds the graph
+from the files on every call, so it never goes stale. `memory_score` ranks
+the candidates it is handed.
+
+## Built-in tools (106)
 
 Registered by `BuiltinToolRegistry(default_builtin_tools())`; handlers live in
 `infrastructure/adapters/execution/extended_tools.py`.
@@ -274,6 +331,7 @@ Registered by `BuiltinToolRegistry(default_builtin_tools())`; handlers live in
 `port_check`, `archive_list`, `env_inspect`,
 `find_databases`, `query_database`, `process_multimodal_media`, `pytest_runner`,
 `csv_query`, `memory_graph_query`, `code_search_semantic`, `dependency_audit`,
+`repo_search`, `graph_index`, `memory_score`,
 `regex_extract`, `screenshot`, `mouse_click`, `keyboard_type`, `computer_use`,
 `blender_create_object`, `blender_set_transform`, `blender_set_material`,
 `blender_physics_sim`, `blender_render_scene`, `blender_inspect_blend`,
@@ -538,6 +596,9 @@ mentions a variable the code never reads.
 | `NEXUS_COMPUTER_USE_AUTO_APPROVE` | Comma-separated action kinds that may run without a human decision (for example `screenshot,list_windows`). Clicks, typing and key presses can never be auto-approved. |
 | `NEXUS_COMPUTER_USE_APPROVAL_TIMEOUT` | How long a pending desktop action waits for a human decision, in seconds (`120`). After that the request expires and the action never runs. |
 | `NEXUS_COMPUTER_USE_BACKEND` | Desktop driver: `windows` (default - `ctypes` + `SendInput`/GDI) or `none` (no desktop at all; every action refuses). |
+| `NEXUS_REPO_SEARCH_BACKEND` | Implementation behind the repo-search port: `tfidf` (default - the in-process reference). An unknown value logs a warning and falls back to the reference. |
+| `NEXUS_GRAPH_INDEX_BACKEND` | Implementation behind the graph-index port: `cooccurrence` (default - the in-process reference). An unknown value logs a warning and falls back to the reference. |
+| `NEXUS_MEMORY_SCORING_BACKEND` | Implementation behind the memory-scoring port: `tfidf` (default - the in-process reference). An unknown value logs a warning and falls back to the reference. |
 | `NEXUS_API_URL` | Base URL of the running NEXUS backend that the MCP server (`scripts/nexus_mcp.py`) proxies its backend tools to (`http://127.0.0.1:8000` by default). Used by `nexus_chat`, `nexus_web_search`, `nexus_memory_search` and `nexus_status`. |
 | `NEXUS_API_KEY` | API key the MCP server sends to that backend (`sk-local-dev` by default - the local development key). It must match one of the keys in `NEXUS_API_KEYS`. |
 | `NEXUS_TENANTS` | Comma-separated tenant ids; each one gets its memory collection pre-created at startup. |

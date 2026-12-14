@@ -218,6 +218,19 @@ class Config:
     computer_use_backend: str = field(
         default_factory=lambda: os.getenv("NEXUS_COMPUTER_USE_BACKEND", "windows").lower()
     )
+    # ---- Native-ready retrieval ports ----
+    # Which implementation backs each retrieval port. The defaults are the
+    # in-process reference implementations; a compiled or hosted core can be
+    # selected here without touching the application layer.
+    repo_search_backend: str = field(
+        default_factory=lambda: os.getenv("NEXUS_REPO_SEARCH_BACKEND", "tfidf").lower()
+    )
+    graph_index_backend: str = field(
+        default_factory=lambda: os.getenv("NEXUS_GRAPH_INDEX_BACKEND", "cooccurrence").lower()
+    )
+    memory_scoring_backend: str = field(
+        default_factory=lambda: os.getenv("NEXUS_MEMORY_SCORING_BACKEND", "tfidf").lower()
+    )
     llm_provider: str = field(default_factory=lambda: os.getenv("NEXUS_LLM_PROVIDER", "openai").lower())
     llm_model: str = field(default_factory=lambda: os.getenv("NEXUS_LLM_MODEL", "gpt-4o"))
     # Curated knowledge files, re-loaded into the memory graph on every
@@ -504,6 +517,9 @@ class Container:
         self.skill_service = self._build_skill_service()
         self.trust_boundary = self._build_trust_boundary()
         self.computer_use = self._build_computer_use()
+        self.repo_search = self._build_repo_search()
+        self.graph_index = self._build_graph_index()
+        self.memory_scoring = self._build_memory_scoring()
         self._mcp_clients = self._build_mcp_clients()
         self.deployer: DeploymentProvider | None = self._build_deployer()
         self.goal_repo: GoalRepository = self._build_goal_repo()
@@ -1378,6 +1394,41 @@ class Container:
 
         return ComputerUseService(controller, policy)
 
+    def _build_repo_search(self):
+        """Repository search behind the RepoSearchPort.
+
+        The backend is chosen here and nowhere else: the application layer
+        only ever sees the port, so swapping the reference TF-IDF adapter
+        for a compiled or hosted core is a one-line change.
+        """
+        from nexus.application.retrieval.repo_search_service import RepoSearchService
+        from nexus.infrastructure.adapters.search.tfidf_repo_search import TfidfRepoSearch
+
+        backend = (self.config.repo_search_backend or "tfidf").strip().lower()
+        if backend != "tfidf":
+            logger.warning("unknown repo-search backend %r - using tfidf", backend)
+        return RepoSearchService(TfidfRepoSearch())
+
+    def _build_graph_index(self):
+        """Graph indexing behind the GraphIndexPort."""
+        from nexus.application.retrieval.graph_index_service import GraphIndexService
+        from nexus.infrastructure.adapters.graph.concept_graph_index import ConceptGraphIndex
+
+        backend = (self.config.graph_index_backend or "cooccurrence").strip().lower()
+        if backend != "cooccurrence":
+            logger.warning("unknown graph-index backend %r - using cooccurrence", backend)
+        return GraphIndexService(ConceptGraphIndex())
+
+    def _build_memory_scoring(self):
+        """Memory scoring behind the MemoryScoringPort."""
+        from nexus.application.retrieval.memory_scoring_service import MemoryScoringService
+        from nexus.infrastructure.adapters.memory.tfidf_memory_scorer import TfidfMemoryScorer
+
+        backend = (self.config.memory_scoring_backend or "tfidf").strip().lower()
+        if backend != "tfidf":
+            logger.warning("unknown memory-scoring backend %r - using tfidf", backend)
+        return MemoryScoringService(TfidfMemoryScorer())
+
     def _build_mcp_clients(self) -> list:
         """Build the transport clients for the operator-declared MCP servers."""
         from nexus.infrastructure.adapters.mcp.client_factory import build_client, parse_specs
@@ -1463,6 +1514,9 @@ class Container:
             set_autonomy_policy,
             set_computer_use_service,
             set_default_sandbox,
+            set_graph_index_service,
+            set_memory_scoring_service,
+            set_repo_search_service,
             set_skill_service,
             set_trust_boundary,
         )
@@ -1474,6 +1528,9 @@ class Container:
         set_skill_service(self.skill_service)
         set_trust_boundary(self.trust_boundary)
         set_computer_use_service(self.computer_use)
+        set_repo_search_service(self.repo_search)
+        set_graph_index_service(self.graph_index)
+        set_memory_scoring_service(self.memory_scoring)
 
         # Start with extended builtin handlers
         all_handlers = dict(EXTENDED_HANDLERS)
