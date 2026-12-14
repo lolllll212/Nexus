@@ -2,6 +2,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { nexusChatStream, nexusJson, type ChatStreamEvent, type CompactionReport, undoFileOperation, editSystemPrompt } from '../api';
 import {
+  decideComputerUseApproval,
+  fetchComputerUseApprovals,
+  setComputerUseKillSwitch,
+  type ComputerUseApproval,
+  type ComputerUseKillSwitch,
+} from '../api';
+import {
   AUTO_MODEL_ID,
   FALLBACK_CATALOG,
   fetchModelCatalog,
@@ -221,6 +228,12 @@ export function useStandaloneChatController() {
   const [animatingTool, setAnimatingTool] = useState<{ toolId: string; toolName: string; target: string | null } | null>(null);
   const [attachments, setAttachments] = useState<MediaAttachment[]>([]);
   const [attachError, setAttachError] = useState<string>('');
+  // Desktop actions waiting for a human decision, and the brake state.
+  // The agent can ask to move the mouse or type; only a person can say yes.
+  const [computerApprovals, setComputerApprovals] = useState<ComputerUseApproval[]>([]);
+  const [computerKillSwitch, setComputerKillSwitch] = useState<ComputerUseKillSwitch | null>(null);
+  const [computerUseEnabled, setComputerUseEnabled] = useState<boolean>(false);
+  const [computerUseError, setComputerUseError] = useState<string>('');
 
   const commandQueueRef = useRef<QueuedChatCommand[]>([]);
   const startTimeRef = useRef<number>(0);
@@ -274,6 +287,66 @@ export function useStandaloneChatController() {
       stopAnySpeaking();
     },
     [],
+  );
+
+  // ---- Computer use: the desktop gate -------------------------------------
+  //
+  // The agent may ask to drive the desktop. Every such request waits for a
+  // human decision, so the surface has to show it. We poll while the turn is
+  // running (and while something is pending) so the approval card appears as
+  // soon as the request exists.
+  const pollComputerUse = useCallback(async () => {
+    try {
+      const payload = await fetchComputerUseApprovals();
+      setComputerApprovals(payload.approvals || []);
+      setComputerKillSwitch(payload.kill_switch || null);
+      setComputerUseEnabled(Boolean(payload.enabled));
+      setComputerUseError('');
+    } catch (err: any) {
+      // A deployment without the gate configured is not an error worth
+      // shouting about - the panel simply stays empty.
+      setComputerUseError(String(err?.message || err));
+    }
+  }, []);
+
+  useEffect(() => {
+    void pollComputerUse();
+  }, [pollComputerUse]);
+
+  useEffect(() => {
+    const streaming = agentStatus === 'thinking';
+    if (!streaming && computerApprovals.length === 0) return;
+    const timer = window.setInterval(() => {
+      void pollComputerUse();
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [agentStatus, computerApprovals.length, pollComputerUse]);
+
+  const handleComputerApproval = useCallback(
+    async (requestId: string, decision: 'approved' | 'denied') => {
+      try {
+        await decideComputerUseApproval(requestId, decision);
+        await pollComputerUse();
+      } catch (err: any) {
+        setComputerUseError(String(err?.message || err));
+      }
+    },
+    [pollComputerUse],
+  );
+
+  const handleComputerKillSwitch = useCallback(
+    async (engaged: boolean) => {
+      try {
+        await setComputerUseKillSwitch(
+          engaged,
+          engaged ? 'pulled from the chat surface' : '',
+        );
+        await pollComputerUse();
+      } catch (err: any) {
+        setComputerUseError(String(err?.message || err));
+      }
+    },
+    [pollComputerUse],
   );
 
   const handleModelChange = useCallback((modelId: string) => {
@@ -1085,5 +1158,11 @@ export function useStandaloneChatController() {
     onAttachFiles: handleAttachFiles,
     onRemoveAttachment: removeAttachment,
     onClearAttachments: clearAttachments,
+    computerApprovals,
+    computerKillSwitch,
+    computerUseEnabled,
+    computerUseError,
+    onComputerApproval: handleComputerApproval,
+    onComputerKillSwitch: handleComputerKillSwitch,
   };
 }

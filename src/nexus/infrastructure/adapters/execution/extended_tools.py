@@ -87,6 +87,7 @@ _AUTONOMY_POLICY: Any = None
 _DEFAULT_SANDBOX: Any = None
 _SKILL_SERVICE: Any = None
 _TRUST_BOUNDARY: Any = None
+_COMPUTER_USE_SERVICE: Any = None
 _CURRENT_EXECUTION_CONTEXT: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
     "nexus_execution_context", default=None
 )
@@ -198,6 +199,22 @@ def set_trust_boundary(boundary: Any) -> None:
 
 def get_trust_boundary() -> Any:
     return _TRUST_BOUNDARY
+
+
+def set_computer_use_service(service: Any) -> None:
+    """Bind the process-wide computer-use gate used by the desktop tools.
+
+    Every desktop action goes through this gate, so the approval rule and
+    the kill switch apply to *all* of them - the old ``screenshot`` /
+    ``mouse_click`` / ``keyboard_type`` tools included. A tool that could
+    drive the desktop without the gate would make the gate a suggestion.
+    """
+    global _COMPUTER_USE_SERVICE
+    _COMPUTER_USE_SERVICE = service
+
+
+def get_computer_use_service() -> Any:
+    return _COMPUTER_USE_SERVICE
 
 
 def get_default_sandbox() -> Any:
@@ -1470,9 +1487,72 @@ TOOL_DEFS: list[dict[str, Any]] = [
         "output": {"created": {"type": "boolean"}, "path": {"type": "string"}},
     },
     {
+        "id": "computer_use",
+        "name": "computer_use",
+        "description": (
+            "Drive the operator's desktop: move the pointer, click, scroll, type, press keys or "
+            "hotkeys, focus a window, list the open windows and capture the screen. action is one "
+            "of screenshot, move, click, double_click, right_click, scroll, type, key, hotkey, "
+            "focus_window, list_windows, wait. Every action goes through the computer-use gate: "
+            "unless the operator allowed that kind of action to run unattended, the action is shown "
+            "as a pending approval and only runs after a human approves it, and the kill switch "
+            "stops everything immediately. If an action is denied, say so plainly instead of "
+            "claiming the desktop was used."
+        ),
+        "input": {
+            "action": {
+                "type": "string",
+                "enum": [
+                    "screenshot",
+                    "move",
+                    "click",
+                    "double_click",
+                    "right_click",
+                    "scroll",
+                    "type",
+                    "key",
+                    "hotkey",
+                    "focus_window",
+                    "list_windows",
+                    "wait",
+                ],
+            },
+            "x": {"type": "integer", "description": "Screen x for mouse actions"},
+            "y": {"type": "integer", "description": "Screen y for mouse actions"},
+            "button": {"type": "string", "enum": ["left", "right", "middle"]},
+            "text": {"type": "string", "description": "Text to type"},
+            "keys": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Key names, e.g. ['ctrl','s']",
+            },
+            "amount": {"type": "integer", "description": "Scroll amount or wait milliseconds"},
+            "window_title": {"type": "string", "description": "Substring of the window title to focus"},
+            "reason": {"type": "string", "description": "Why the action is needed"},
+        },
+        "required": ["action"],
+        "output": {
+            "ok": {"type": "boolean"},
+            "denied": {"type": "boolean"},
+            "error": {"type": "string"},
+            "action": {"type": "object"},
+            "kill_switch": {"type": "object"},
+            "screenshot": {"type": "object"},
+            "windows": {"type": "array"},
+            "x": {"type": "integer"},
+            "y": {"type": "integer"},
+            "typed": {"type": "integer"},
+            "keys": {"type": "array"},
+            "focused": {"type": "object"},
+        },
+    },
+    {
         "id": "screenshot",
         "name": "screenshot",
-        "description": "Capture the primary screen as a base64-encoded PNG image (computer use).",
+        "description": (
+            "Capture the primary screen as a base64-encoded PNG image (computer use). The capture "
+            "goes through the computer-use approval gate and the kill switch."
+        ),
         "input": {},
         "required": [],
         "output": {
@@ -1480,12 +1560,16 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "width": {"type": "integer"},
             "height": {"type": "integer"},
             "format": {"type": "string"},
+            "error": {"type": "string"},
         },
     },
     {
         "id": "mouse_click",
         "name": "mouse_click",
-        "description": "Click the mouse at screen coordinates (computer use).",
+        "description": (
+            "Click the mouse at screen coordinates (computer use). The click goes through the "
+            "computer-use approval gate and the kill switch."
+        ),
         "input": {
             "x": {"type": "integer"},
             "y": {"type": "integer"},
@@ -1493,15 +1577,23 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "clicks": {"type": "integer"},
         },
         "required": ["x", "y"],
-        "output": {"clicked": {"type": "boolean"}, "x": {"type": "integer"}, "y": {"type": "integer"}},
+        "output": {
+            "clicked": {"type": "boolean"},
+            "x": {"type": "integer"},
+            "y": {"type": "integer"},
+            "error": {"type": "string"},
+        },
     },
     {
         "id": "keyboard_type",
         "name": "keyboard_type",
-        "description": "Type text into the active window (computer use).",
+        "description": (
+            "Type text into the active window (computer use). The typing goes through the "
+            "computer-use approval gate and the kill switch."
+        ),
         "input": {"text": {"type": "string"}},
         "required": ["text"],
-        "output": {"typed": {"type": "boolean"}, "text": {"type": "string"}},
+        "output": {"typed": {"type": "boolean"}, "text": {"type": "string"}, "error": {"type": "string"}},
     },
     {
         "id": "create_repository",
@@ -5732,41 +5824,76 @@ async def _create_directory(params: dict[str, Any]) -> dict[str, Any]:
     return {"created": True, "exists": True, "path": str(resolved)}
 
 
-async def _screenshot(params: dict[str, Any]) -> dict[str, Any]:
-    """Capture the primary screen as a base64-encoded PNG (computer use)."""
+def _computer_action_from_params(params: dict[str, Any], default_reason: str = "") -> Any:
+    """Build a validated :class:`ComputerAction` from tool arguments."""
+    from nexus.domain.value_objects.computer_use import ComputerAction, ComputerActionKind, ComputerUseError
+
+    raw_kind = str(params.get("action") or params.get("kind") or "").strip().lower()
+    if not raw_kind:
+        raise ComputerUseError("computer_use needs an 'action' (one of the computer action kinds)")
     try:
-        import base64
-        import io
+        kind = ComputerActionKind(raw_kind)
+    except ValueError as exc:
+        allowed = ", ".join(item.value for item in ComputerActionKind)
+        raise ComputerUseError(f"unknown computer action {raw_kind!r}; allowed: {allowed}") from exc
 
-        from PIL import ImageGrab
+    keys_raw = params.get("keys") or []
+    if isinstance(keys_raw, str):
+        keys = tuple(part.strip() for part in keys_raw.split("+") if part.strip())
+    else:
+        keys = tuple(str(part).strip() for part in keys_raw if str(part).strip())
 
-        image = ImageGrab.grab()
-        width, height = image.size
-        buffer = io.BytesIO()
-        image.save(buffer, format="PNG")
-        image_base64 = base64.b64encode(buffer.getvalue()).decode("ascii")
+    return ComputerAction(
+        kind=kind,
+        x=int(params.get("x", 0) or 0),
+        y=int(params.get("y", 0) or 0),
+        button=str(params.get("button", "left") or "left").lower(),
+        text=str(params.get("text", "") or ""),
+        keys=keys,
+        amount=int(params.get("amount", 0) or 0),
+        window_title=str(params.get("window_title", "") or ""),
+        reason=str(params.get("reason", "") or default_reason),
+    )
+
+
+async def _run_computer_action(action: Any) -> dict[str, Any]:
+    """Run one desktop action through the gate (approval + kill switch)."""
+    from nexus.application.computer_use.computer_use_service import ComputerUseDenied
+    from nexus.domain.value_objects.computer_use import ComputerUseError
+
+    service = get_computer_use_service()
+    if service is None:
         return {
-            "image_base64": image_base64,
-            "width": width,
-            "height": height,
-            "format": "png",
+            "ok": False,
+            "error": "computer use is not configured on this host",
+            "action": action.to_dict(),
         }
-    except ImportError:
-        return {"error": "PIL/Pillow is required for screenshot capture"}
-    except Exception as exc:
-        return {"error": f"Screenshot failed: {exc}"}
+    try:
+        result = await service.perform(action)
+    except ComputerUseDenied as exc:
+        return {
+            "ok": False,
+            "denied": True,
+            "error": str(exc),
+            "action": action.to_dict(),
+            "kill_switch": service.kill_switch.to_dict(),
+        }
+    except ComputerUseError as exc:
+        return {"ok": False, "error": str(exc), "action": action.to_dict()}
+    return result
 
 
-async def _mouse_click(params: dict[str, Any]) -> dict[str, Any]:
-    """Click the mouse at screen coordinates (computer use, Windows only)."""
-    x = int(params.get("x", 0))
-    y = int(params.get("y", 0))
-    button = str(params.get("button", "left")).lower()
-    clicks = int(params.get("clicks", 1))
+async def _computer_use(params: dict[str, Any]) -> dict[str, Any]:
+    """Drive the desktop: move the mouse, click, type, press keys, capture the screen.
 
-    if os.name != "nt":
-        return {"error": "mouse_click is only supported on Windows"}
+    Every action goes through the computer-use gate. Unless the operator
+    allowed that kind of action to run unattended, the action is shown as a
+    pending approval and only runs once a human approves it. The kill switch
+    stops everything, immediately.
+    """
+    from nexus.domain.value_objects.computer_use import ComputerUseError
 
+    ctx = get_execution_context()
     try:
         action = _computer_action_from_params(
             params,
@@ -5775,43 +5902,65 @@ async def _mouse_click(params: dict[str, Any]) -> dict[str, Any]:
     except ComputerUseError as exc:
         return {"ok": False, "error": str(exc)}
 
-        for _ in range(max(1, clicks)):
-            user32.SetCursorPos(x, y)
-            user32.mouse_event(down_flag, x, y, 0, 0)
-            user32.mouse_event(up_flag, x, y, 0, 0)
+    return await _run_computer_action(action)
 
-        return {"clicked": True, "x": x, "y": y}
-    except Exception as exc:
-        return {"error": f"Mouse click failed: {exc}"}
+
+async def _screenshot(params: dict[str, Any]) -> dict[str, Any]:
+    """Capture the primary screen as a base64-encoded PNG (computer use, gated)."""
+    from nexus.domain.value_objects.computer_use import ComputerAction, ComputerActionKind
+
+    result = await _run_computer_action(ComputerAction(kind=ComputerActionKind.SCREENSHOT))
+    if not result.get("ok"):
+        return result
+    shot = result.get("screenshot") or {}
+    png = shot.get("png")
+    if not png:
+        return {"ok": True, "error": "screenshot capture returned no image"}
+    import base64
+
+    return {
+        "ok": True,
+        "image_base64": base64.b64encode(png).decode("ascii"),
+        "width": shot.get("width", 0),
+        "height": shot.get("height", 0),
+        "format": "png",
+    }
+
+
+async def _mouse_click(params: dict[str, Any]) -> dict[str, Any]:
+    """Click the mouse at screen coordinates (computer use, gated)."""
+    from nexus.domain.value_objects.computer_use import ComputerAction, ComputerActionKind
+
+    x = int(params.get("x", 0))
+    y = int(params.get("y", 0))
+    button = str(params.get("button", "left")).lower()
+    clicks = int(params.get("clicks", 1))
+    if button not in {"left", "right", "middle"}:
+        return {"ok": False, "error": f"Unknown button: {button}"}
+    if clicks >= 2:
+        kind = ComputerActionKind.DOUBLE_CLICK
+    elif button == "right":
+        kind = ComputerActionKind.RIGHT_CLICK
+    else:
+        kind = ComputerActionKind.CLICK
+
+    action = ComputerAction(kind=kind, x=x, y=y, button=button)
+    result = await _run_computer_action(action)
+    if not result.get("ok"):
+        return result
+    return {"ok": True, "clicked": True, "x": x, "y": y, "button": button, "clicks": clicks}
 
 
 async def _keyboard_type(params: dict[str, Any]) -> dict[str, Any]:
-    """Type text into the active window (computer use, Windows only)."""
+    """Type text into the active window (computer use, gated)."""
+    from nexus.domain.value_objects.computer_use import ComputerAction, ComputerActionKind
+
     text = str(params.get("text", ""))
-
-    if os.name != "nt":
-        return {"error": "keyboard_type is only supported on Windows"}
-
-    try:
-        import ctypes
-
-        user32 = ctypes.windll.user32
-
-        for char in text:
-            # Use SendInput for each character
-            vk = user32.VkKeyScanW(ord(char))
-            if vk == -1:
-                continue
-            scan_code = user32.MapVirtualKeyW(vk & 0xFF, 0)
-
-            # Key down
-            ctypes.windll.user32.keybd_event(vk & 0xFF, scan_code, 0, 0)
-            # Key up
-            ctypes.windll.user32.keybd_event(vk & 0xFF, scan_code, 0x0002, 0)
-
-        return {"typed": True, "text": text}
-    except Exception as exc:
-        return {"error": f"Keyboard type failed: {exc}"}
+    action = ComputerAction(kind=ComputerActionKind.TYPE, text=text)
+    result = await _run_computer_action(action)
+    if not result.get("ok"):
+        return result
+    return {"ok": True, "typed": True, "text": text}
 
 
 async def _project_scan(params: dict[str, Any]) -> dict[str, Any]:
@@ -16794,6 +16943,7 @@ EXTENDED_HANDLERS: dict[str, Any] = {
     "screenshot": _screenshot,
     "mouse_click": _mouse_click,
     "keyboard_type": _keyboard_type,
+    "computer_use": _computer_use,
     "create_repository": _create_repository,
     "project_scan": _project_scan,
     "find_files": _find_files,

@@ -41,6 +41,7 @@ from nexus.infrastructure.api.routes import (
     chat,
     coding,
     coding_assistant,
+    computer_use,
     costs,
     goals,
     graph,
@@ -167,6 +168,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     app.include_router(tools.router)
     app.include_router(system.router)
     app.include_router(coding.router)
+    app.include_router(computer_use.router)
     app.include_router(graph.router)
     app.include_router(analyze.router)
     app.include_router(nim.router)

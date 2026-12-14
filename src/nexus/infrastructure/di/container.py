@@ -51,6 +51,35 @@ def _env_int(name: str, default: int) -> int:
         return int(default)
 
 
+class _NullDesktopController:
+    """A desktop that does not exist.
+
+    Chosen when the operator sets ``NEXUS_COMPUTER_USE_BACKEND=none``. The
+    gate still exists (so the approval list and the kill switch still work),
+    but every action refuses instead of pretending to have run.
+    """
+
+    def screen_size(self) -> tuple[int, int]:
+        from nexus.domain.ports.desktop_controller import DesktopUnavailableError
+
+        raise DesktopUnavailableError("no desktop backend is configured")
+
+    def list_windows(self) -> list:
+        from nexus.domain.ports.desktop_controller import DesktopUnavailableError
+
+        raise DesktopUnavailableError("no desktop backend is configured")
+
+    def capture_screen(self) -> dict:
+        from nexus.domain.ports.desktop_controller import DesktopUnavailableError
+
+        raise DesktopUnavailableError("no desktop backend is configured")
+
+    def perform(self, action) -> dict:
+        from nexus.domain.ports.desktop_controller import DesktopUnavailableError
+
+        raise DesktopUnavailableError("no desktop backend is configured")
+
+
 from nexus.application.autonomy.goal_generator import (
     AutonomousGoalCycleUseCase,
     GoalEvaluatorUseCase,
@@ -171,6 +200,24 @@ class Config:
     )
     # External MCP servers NEXUS imports tools from: {name: {command, args, ...}}.
     mcp_servers: dict = field(default_factory=lambda: _parse_json_env("NEXUS_MCP_SERVERS"))
+    # ---- Computer use (fail closed) ----
+    # Desktop control is off unless an operator turns it on. Even then every
+    # action needs a human approval unless its kind is explicitly allow-listed.
+    computer_use_enabled: bool = field(
+        default_factory=lambda: os.getenv("NEXUS_COMPUTER_USE_ENABLED", "false").lower() == "true"
+    )
+    # Action kinds that may run without a human decision (comma separated).
+    # Clicks, typing and key presses can never be auto-approved.
+    computer_use_auto_approve: str = field(
+        default_factory=lambda: os.getenv("NEXUS_COMPUTER_USE_AUTO_APPROVE", "")
+    )
+    computer_use_approval_timeout: float = field(
+        default_factory=lambda: float(os.getenv("NEXUS_COMPUTER_USE_APPROVAL_TIMEOUT", "120"))
+    )
+    # Desktop driver to use: "windows" (ctypes) or "none" (no desktop at all).
+    computer_use_backend: str = field(
+        default_factory=lambda: os.getenv("NEXUS_COMPUTER_USE_BACKEND", "windows").lower()
+    )
     llm_provider: str = field(default_factory=lambda: os.getenv("NEXUS_LLM_PROVIDER", "openai").lower())
     llm_model: str = field(default_factory=lambda: os.getenv("NEXUS_LLM_MODEL", "gpt-4o"))
     # Curated knowledge files, re-loaded into the memory graph on every
@@ -456,6 +503,7 @@ class Container:
         self.agent_card_service = self._build_agent_card_service()
         self.skill_service = self._build_skill_service()
         self.trust_boundary = self._build_trust_boundary()
+        self.computer_use = self._build_computer_use()
         self._mcp_clients = self._build_mcp_clients()
         self.deployer: DeploymentProvider | None = self._build_deployer()
         self.goal_repo: GoalRepository = self._build_goal_repo()
@@ -1291,6 +1339,45 @@ class Container:
 
         return TrustBoundaryService(self.plugin_registry)
 
+    def _build_computer_use(self):
+        """The computer-use gate: desktop control, an approval, and a brake.
+
+        The policy is fail-closed. ``NEXUS_COMPUTER_USE_ENABLED`` defaults to
+        false, so out of the box the agent cannot touch the desktop at all,
+        and even when it is enabled every action needs a human decision
+        unless its kind is explicitly allow-listed.
+        """
+        from nexus.application.computer_use.computer_use_service import ComputerUseService
+        from nexus.domain.value_objects.computer_use import ComputerActionKind, ComputerUsePolicy
+
+        allowed: set[ComputerActionKind] = set()
+        for raw in (self.config.computer_use_auto_approve or "").split(","):
+            name = raw.strip().lower()
+            if not name:
+                continue
+            try:
+                allowed.add(ComputerActionKind(name))
+            except ValueError:
+                logger.warning("ignoring unknown computer-use auto-approve kind %r", raw)
+
+        policy = ComputerUsePolicy(
+            enabled=self.config.computer_use_enabled,
+            auto_approve_kinds=frozenset(allowed),
+            approval_timeout_seconds=self.config.computer_use_approval_timeout,
+        )
+
+        backend = (self.config.computer_use_backend or "windows").strip().lower()
+        if backend in {"none", "off", "disabled"}:
+            controller = _NullDesktopController()
+        else:
+            from nexus.infrastructure.adapters.desktop.windows_desktop_controller import (
+                WindowsDesktopController,
+            )
+
+            controller = WindowsDesktopController()
+
+        return ComputerUseService(controller, policy)
+
     def _build_mcp_clients(self) -> list:
         """Build the transport clients for the operator-declared MCP servers."""
         from nexus.infrastructure.adapters.mcp.client_factory import build_client, parse_specs
@@ -1374,6 +1461,7 @@ class Container:
         from nexus.infrastructure.adapters.execution.extended_tools import (
             EXTENDED_HANDLERS,
             set_autonomy_policy,
+            set_computer_use_service,
             set_default_sandbox,
             set_skill_service,
             set_trust_boundary,
@@ -1385,6 +1473,7 @@ class Container:
         set_default_sandbox(self.sandbox)
         set_skill_service(self.skill_service)
         set_trust_boundary(self.trust_boundary)
+        set_computer_use_service(self.computer_use)
 
         # Start with extended builtin handlers
         all_handlers = dict(EXTENDED_HANDLERS)

@@ -25,7 +25,7 @@ src/nexus/
 import-linter (`.github/workflows/importlinter.toml`) and by
 `tests/unit/test_domain_clean_architecture.py`.
 
-## Ports (18 modules, 39 abstract types)
+## Ports (19 modules, 40 abstract types)
 
 `NEXUS_INFRA_BACKEND` selects a column. Only six ports branch on it.
 
@@ -74,6 +74,7 @@ the `Container` class. See [Ops configuration](#ops-configuration).
 | `ports/autonomy.py` | `AutonomyPolicy` | `DefaultAutonomyPolicy` | same |
 | `ports/swarm.py` | `AgentRepository` | `InMemoryAgentRepository` | same |
 | `ports/swarm.py` | `SwarmRepository` | `InMemorySwarmRepository` | same |
+| `ports/desktop_controller.py` | `DesktopController` | `WindowsDesktopController` | same |
 
 ### Sandbox wiring and socket profile
 
@@ -182,11 +183,13 @@ through the output guardrail, and computes personal/admin-tenant quality
 summaries from `domain/value_objects/ai_feedback.py`. See
 [Modern AI Platform](ai-platform.md) for the API and operator contract.
 
-## Trust boundary
+## Trust boundary and computer use
 
-One boundary decides what the host will still believe about a plugin, skill or
-peer: the **trust boundary**. It lives in the application layer, not in the
-adapters, so a loader bug cannot route around it.
+Two boundaries decide what an actor may do: the **trust boundary** decides
+what the host will still believe about a plugin, skill or peer, and the
+**computer-use gate** decides what the agent may do to the operator's
+screen. Both live in the application layer, not in the adapters, so a driver
+bug cannot route around them.
 
 ### The trust boundary
 
@@ -219,7 +222,41 @@ behind the same line: `AutoLearner` only ingests sessions whose verdict is
 PROVED (`POST /v1/coding/learn` takes `verdict=`), because a training example
 is a claim that the solution is good.
 
-## Built-in tools (102)
+### Computer use
+
+Computer use (`application/computer_use/computer_use_service.py`) is the
+agent's ability to drive a real desktop: move the pointer, click, scroll, type,
+press keys and hotkeys, focus a window, list windows and capture the screen.
+The driver is a port (`domain/ports/desktop_controller.py`) with one adapter
+(`infrastructure/adapters/desktop/windows_desktop_controller.py`) that talks to
+Win32 through `ctypes` alone — `SendInput` for mouse and keyboard, GDI
+`BitBlt` for the screen, `zlib` for the PNG — so no new dependency is needed
+and the whole surface is auditable in one file.
+
+Two rules sit between the agent and the operator's screen, and both live in
+the application layer, not in the driver:
+
+* **Approval.** `ComputerUsePolicy` decides whether an action may run on its
+  own. It is fail-closed (`NEXUS_COMPUTER_USE_ENABLED` defaults to `false`),
+  and clicks, typing and key presses can *never* be auto-approved — the
+  allow-list only ever covers harmless kinds such as `screenshot` and
+  `list_windows`. Anything else becomes a pending `ApprovalRequest` that a
+  human answers through `POST /v1/computer-use/approvals/{id}`.
+* **The kill switch.** `KillSwitch` is one brake for every desktop action.
+  It is checked *before* the approval gate (so a pending approval cannot
+  survive it) and again immediately before dispatch (so pulling it stops the
+  next action, not the one after it). Engaging it denies every pending
+  approval too; only an explicit `POST /v1/computer-use/kill-switch` with
+  `engaged=false` releases it.
+
+`computer_use` is the single tool the agent uses for the desktop, and the
+older `screenshot` / `mouse_click` / `keyboard_type` tools now route through
+the same gate — a tool that could drive the screen without the gate would
+make the gate a suggestion. `GET /v1/computer-use/state` shows the policy,
+the brake and everything waiting for a decision; the chat surface renders
+those pending actions as approval cards.
+
+## Built-in tools (103)
 
 Registered by `BuiltinToolRegistry(default_builtin_tools())`; handlers live in
 `infrastructure/adapters/execution/extended_tools.py`.
@@ -237,7 +274,7 @@ Registered by `BuiltinToolRegistry(default_builtin_tools())`; handlers live in
 `port_check`, `archive_list`, `env_inspect`,
 `find_databases`, `query_database`, `process_multimodal_media`, `pytest_runner`,
 `csv_query`, `memory_graph_query`, `code_search_semantic`, `dependency_audit`,
-`regex_extract`, `screenshot`, `mouse_click`, `keyboard_type`,
+`regex_extract`, `screenshot`, `mouse_click`, `keyboard_type`, `computer_use`,
 `blender_create_object`, `blender_set_transform`, `blender_set_material`,
 `blender_physics_sim`, `blender_render_scene`, `blender_inspect_blend`,
 # Math Engine
@@ -280,7 +317,7 @@ bytes plus a digest, signable through the CertificateSigner protocol, and
 committable only when the whole set is PROVED (a clean scan without test
 evidence stays UNKNOWN, which is not a pass). What that verdict is allowed to
 change is decided by the trust boundary — see
-[Trust boundary](#trust-boundary).
+[Trust boundary and computer use](#trust-boundary-and-computer-use).
 
 `ledger_append` and `ledger_recall`
 read and write the append-only, content-addressed ledger
@@ -335,13 +372,14 @@ non-empty targets unless overwrite is explicit; and returns the actual files,
 Git status, and next commands. It can configure an existing GitHub remote but
 never creates or pushes a remote repository by itself.
 
-## API route modules (31)
+## API route modules (32)
 
 `infrastructure/api/routes/`: `chat`, `memory`, `tools`, `coding`, `goals`,
 `swarm`, `graph`, `system`, `telemetry`, `research`, `analyze`, `workflows`,
 `mcp`, `multimodal`, `audio`, `nim`, `integrations`, `coding_assistant`,
 `workspace`, `history`, `models`, `ai_feedback`, `costs`, `llm`, `prompts`,
-`projects`, `rea`, `process_supervisor`, `openai_compat`, `a2a`, `trust`.
+`projects`, `rea`, `process_supervisor`, `openai_compat`, `a2a`, `trust`,
+`computer_use`.
 
 ### OpenAI-compatible surface
 
@@ -497,7 +535,9 @@ mentions a variable the code never reads.
 | `NEXUS_SKILLS_DIR` | Directory of `<skill-name>/SKILL.md` packages advertised to the ReAct loop and loaded through `use_skill` (default `.opencode/skills`). Empty, `none`, `off`, or `disabled` turns discovery off. |
 | `NEXUS_MCP_SERVERS` | JSON map of external MCP servers to import tools from: `{name: {command, args, env, cwd, tool_prefix, allowed_tools, timeout}}`. Tools are namespaced `mcp_<server>_<tool>` and imported at startup; a server that fails to start is skipped, never fatal. |
 | `NEXUS_COMPUTER_USE_ENABLED` | Turns desktop control on (`false` by default - fail closed). When it is off, every computer action is refused before it can reach the screen. |
+| `NEXUS_COMPUTER_USE_AUTO_APPROVE` | Comma-separated action kinds that may run without a human decision (for example `screenshot,list_windows`). Clicks, typing and key presses can never be auto-approved. |
 | `NEXUS_COMPUTER_USE_APPROVAL_TIMEOUT` | How long a pending desktop action waits for a human decision, in seconds (`120`). After that the request expires and the action never runs. |
+| `NEXUS_COMPUTER_USE_BACKEND` | Desktop driver: `windows` (default - `ctypes` + `SendInput`/GDI) or `none` (no desktop at all; every action refuses). |
 | `NEXUS_API_URL` | Base URL of the running NEXUS backend that the MCP server (`scripts/nexus_mcp.py`) proxies its backend tools to (`http://127.0.0.1:8000` by default). Used by `nexus_chat`, `nexus_web_search`, `nexus_memory_search` and `nexus_status`. |
 | `NEXUS_API_KEY` | API key the MCP server sends to that backend (`sk-local-dev` by default - the local development key). It must match one of the keys in `NEXUS_API_KEYS`. |
 | `NEXUS_TENANTS` | Comma-separated tenant ids; each one gets its memory collection pre-created at startup. |

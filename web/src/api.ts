@@ -151,6 +151,101 @@ export async function fetchUpgradeSpaces(signal?: AbortSignal): Promise<UpgradeS
   return nexusJson<UpgradeSpacesResponse>('/api/system/upgrade-spaces', { signal });
 }
 
+// ── Computer use: the desktop gate ─────────────────────────────────────────
+//
+// The agent can drive the operator's desktop, but only through the gate:
+// every action waits for a human decision unless the operator allowed that
+// kind of action to run unattended, and one kill switch stops everything.
+// These helpers let the chat surface show the pending actions and pull the
+// brake.
+
+export interface ComputerUseAction {
+  kind: string;
+  x: number;
+  y: number;
+  button: string;
+  text: string;
+  keys: string[];
+  amount: number;
+  window_title: string;
+  reason: string;
+  summary: string;
+}
+
+export interface ComputerUseApproval {
+  request_id: string;
+  action: ComputerUseAction;
+  actor: string;
+  tenant_id: string;
+  created_at: number;
+  expires_at: number;
+  decision: 'approved' | 'denied' | 'expired' | null;
+  decided_by: string;
+  note: string;
+  expired: boolean;
+}
+
+export interface ComputerUseKillSwitch {
+  engaged: boolean;
+  reason: string;
+  engaged_at: number;
+  engaged_by: string;
+}
+
+export interface ComputerUsePolicy {
+  enabled: boolean;
+  auto_approve_kinds: string[];
+  approval_timeout_seconds: number;
+  max_actions_per_request: number;
+}
+
+export interface ComputerUseState {
+  enabled: boolean;
+  policy: ComputerUsePolicy;
+  kill_switch: ComputerUseKillSwitch;
+  pending: ComputerUseApproval[];
+}
+
+export interface ComputerUseApprovals {
+  approvals: ComputerUseApproval[];
+  kill_switch: ComputerUseKillSwitch;
+  enabled: boolean;
+}
+
+export async function fetchComputerUseState(signal?: AbortSignal): Promise<ComputerUseState> {
+  return nexusJson<ComputerUseState>('/v1/computer-use/state', { signal });
+}
+
+export async function fetchComputerUseApprovals(
+  signal?: AbortSignal,
+): Promise<ComputerUseApprovals> {
+  return nexusJson<ComputerUseApprovals>('/v1/computer-use/approvals', { signal });
+}
+
+export async function decideComputerUseApproval(
+  requestId: string,
+  decision: 'approved' | 'denied',
+  note = '',
+): Promise<ComputerUseApproval> {
+  return nexusJson<ComputerUseApproval>(
+    `/v1/computer-use/approvals/${encodeURIComponent(requestId)}`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ decision, note, by: 'operator' }),
+    },
+  );
+}
+
+export async function setComputerUseKillSwitch(
+  engaged: boolean,
+  reason = '',
+): Promise<ComputerUseKillSwitch> {
+  return nexusJson<ComputerUseKillSwitch>('/v1/computer-use/kill-switch', {
+    method: 'POST',
+    body: JSON.stringify({ engaged, reason, by: 'operator' }),
+  });
+}
+
 /** Reinforcement-learning telemetry the chat status bar renders. */
 export interface RlMetrics {
   window_hours: number;
