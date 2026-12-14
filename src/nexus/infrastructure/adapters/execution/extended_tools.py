@@ -1416,7 +1416,7 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "repaired automatically and re-applied to the replacement, and the response reports "
             "which strategy fired. If the snippet is not found the response includes "
             "close_matches - the real file text with line numbers - so the snippet can be "
-            "corrected without a full re-read. For line mode pass old_text=\"\" together with "
+            'corrected without a full re-read. For line mode pass old_text="" together with '
             "start_line/end_line to replace whole lines. Use dry_run=true to preview the diff."
         ),
         "input": {
@@ -2254,7 +2254,10 @@ TOOL_DEFS: list[dict[str, Any]] = [
         "name": "supervisor_health",
         "description": "Check the health of the Nexus Process Supervisor service.",
         "input": {
-            "base_url": {"type": "string", "description": "Supervisor base URL (default: http://127.0.0.1:8765)"},
+            "base_url": {
+                "type": "string",
+                "description": "Supervisor base URL (default: http://127.0.0.1:8765)",
+            },
         },
         "required": [],
         "output": {
@@ -2279,7 +2282,10 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "tags": {"type": "object"},
             "capture_logs": {"type": "boolean"},
             "log_buffer_lines": {"type": "integer"},
-            "base_url": {"type": "string", "description": "Supervisor base URL (default: http://127.0.0.1:8765)"},
+            "base_url": {
+                "type": "string",
+                "description": "Supervisor base URL (default: http://127.0.0.1:8765)",
+            },
         },
         "required": ["command", "session_id"],
         "output": {
@@ -2294,7 +2300,10 @@ TOOL_DEFS: list[dict[str, Any]] = [
         "description": "List all managed processes, optionally filtered by session.",
         "input": {
             "session_id": {"type": "string"},
-            "base_url": {"type": "string", "description": "Supervisor base URL (default: http://127.0.0.1:8765)"},
+            "base_url": {
+                "type": "string",
+                "description": "Supervisor base URL (default: http://127.0.0.1:8765)",
+            },
         },
         "required": [],
         "output": {
@@ -2307,7 +2316,10 @@ TOOL_DEFS: list[dict[str, Any]] = [
         "description": "Get process info by PID.",
         "input": {
             "pid": {"type": "integer"},
-            "base_url": {"type": "string", "description": "Supervisor base URL (default: http://127.0.0.1:8765)"},
+            "base_url": {
+                "type": "string",
+                "description": "Supervisor base URL (default: http://127.0.0.1:8765)",
+            },
         },
         "required": ["pid"],
         "output": {
@@ -2329,7 +2341,10 @@ TOOL_DEFS: list[dict[str, Any]] = [
         "input": {
             "pid": {"type": "integer"},
             "max_lines": {"type": "integer"},
-            "base_url": {"type": "string", "description": "Supervisor base URL (default: http://127.0.0.1:8765)"},
+            "base_url": {
+                "type": "string",
+                "description": "Supervisor base URL (default: http://127.0.0.1:8765)",
+            },
         },
         "required": ["pid"],
         "output": {
@@ -2347,7 +2362,10 @@ TOOL_DEFS: list[dict[str, Any]] = [
         "input": {
             "pid": {"type": "integer"},
             "force": {"type": "boolean"},
-            "base_url": {"type": "string", "description": "Supervisor base URL (default: http://127.0.0.1:8765)"},
+            "base_url": {
+                "type": "string",
+                "description": "Supervisor base URL (default: http://127.0.0.1:8765)",
+            },
         },
         "required": ["pid"],
         "output": {
@@ -2361,7 +2379,10 @@ TOOL_DEFS: list[dict[str, Any]] = [
         "input": {
             "session_id": {"type": "string"},
             "force": {"type": "boolean"},
-            "base_url": {"type": "string", "description": "Supervisor base URL (default: http://127.0.0.1:8765)"},
+            "base_url": {
+                "type": "string",
+                "description": "Supervisor base URL (default: http://127.0.0.1:8765)",
+            },
         },
         "required": ["session_id"],
         "output": {
@@ -2375,7 +2396,10 @@ TOOL_DEFS: list[dict[str, Any]] = [
         "description": "Terminate all managed processes.",
         "input": {
             "force": {"type": "boolean"},
-            "base_url": {"type": "string", "description": "Supervisor base URL (default: http://127.0.0.1:8765)"},
+            "base_url": {
+                "type": "string",
+                "description": "Supervisor base URL (default: http://127.0.0.1:8765)",
+            },
         },
         "required": [],
         "output": {
@@ -2388,7 +2412,10 @@ TOOL_DEFS: list[dict[str, Any]] = [
         "description": "Get session metadata.",
         "input": {
             "session_id": {"type": "string"},
-            "base_url": {"type": "string", "description": "Supervisor base URL (default: http://127.0.0.1:8765)"},
+            "base_url": {
+                "type": "string",
+                "description": "Supervisor base URL (default: http://127.0.0.1:8765)",
+            },
         },
         "required": ["session_id"],
         "output": {
@@ -2571,7 +2598,10 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "grad/hessian need a scalar function such as '(x**2).sum()'."
         ),
         "input": {
-            "operation": {"type": "string", "enum": ["grad", "value_and_grad", "jacobian", "hessian", "vmap", "jit"]},
+            "operation": {
+                "type": "string",
+                "enum": ["grad", "value_and_grad", "jacobian", "hessian", "vmap", "jit"],
+            },
             "function": {"type": "string", "description": "Expression in x"},
             "x": {"type": "array", "description": "Evaluation point"},
             "xs": {"type": "array", "description": "Batch for vmap"},
@@ -2633,7 +2663,10 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "dqdt/dpdt are expressions in q and p."
         ),
         "input": {
-            "method": {"type": "string", "enum": ["symplectic_euler", "verlet", "leapfrog", "rk4", "rk45", "symplectic_rk"]},
+            "method": {
+                "type": "string",
+                "enum": ["symplectic_euler", "verlet", "leapfrog", "rk4", "rk45", "symplectic_rk"],
+            },
             "dqdt": {"type": "string", "description": "Expression for dq/dt (default: p)"},
             "dpdt": {"type": "string", "description": "Expression for dp/dt (default: -q)"},
             "initial": {"type": "array", "description": "[q..., p...] state vector"},
@@ -2655,7 +2688,12 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "extents": {"type": "array", "description": "Box extents [x, y, z]"},
         },
         "required": [],
-        "output": {"mass": {"type": "number"}, "shape": {"type": "string"}, "inertia": {"type": "object"}, "error": {"type": "string"}},
+        "output": {
+            "mass": {"type": "number"},
+            "shape": {"type": "string"},
+            "inertia": {"type": "object"},
+            "error": {"type": "string"},
+        },
     },
     {
         "id": "physics_diff",
@@ -2678,7 +2716,11 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "a": {"type": "array"},
         },
         "required": [],
-        "output": {"trajectory": {"type": "array"}, "final_state": {"type": "object"}, "error": {"type": "string"}},
+        "output": {
+            "trajectory": {"type": "array"},
+            "final_state": {"type": "object"},
+            "error": {"type": "string"},
+        },
     },
     # ---------------------------------------------------------------------
     # Reasoning engine
@@ -2790,7 +2832,12 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "max_steps": {"type": "integer"},
         },
         "required": [],
-        "output": {"result": {"type": "string"}, "steps": {"type": "array"}, "proved": {"type": "boolean"}, "error": {"type": "string"}},
+        "output": {
+            "result": {"type": "string"},
+            "steps": {"type": "array"},
+            "proved": {"type": "boolean"},
+            "error": {"type": "string"},
+        },
     },
     {
         "id": "rea",
@@ -3192,6 +3239,7 @@ class _DuckDuckGoAPIParser:
 
     def parse(self, body: str, max_results: int) -> list[dict[str, str]]:
         import json as _json
+
         results: list[dict[str, str]] = []
         seen: set[str] = set()
 
@@ -3207,11 +3255,13 @@ class _DuckDuckGoAPIParser:
             key = abstract_url or abstract
             if key not in seen:
                 seen.add(key)
-                results.append({
-                    "title": _clean_extracted_text(abstract[:200]),
-                    "url": abstract_url,
-                    "snippet": _clean_extracted_text(abstract[:300]),
-                })
+                results.append(
+                    {
+                        "title": _clean_extracted_text(abstract[:200]),
+                        "url": abstract_url,
+                        "snippet": _clean_extracted_text(abstract[:300]),
+                    }
+                )
 
         # Parse RelatedTopics
         for topic in data.get("RelatedTopics", []):
@@ -3226,11 +3276,13 @@ class _DuckDuckGoAPIParser:
                     # Extract title from Text (before " - " or " -> ")
                     title = text.split(" - ")[0].split(" -> ")[0].strip()
                     snippet = text[:300]
-                    results.append({
-                        "title": _clean_extracted_text(title),
-                        "url": url,
-                        "snippet": _clean_extracted_text(snippet),
-                    })
+                    results.append(
+                        {
+                            "title": _clean_extracted_text(title),
+                            "url": url,
+                            "snippet": _clean_extracted_text(snippet),
+                        }
+                    )
                     if len(results) >= max_results:
                         break
 
@@ -3245,11 +3297,13 @@ class _DuckDuckGoAPIParser:
                 if key not in seen:
                     seen.add(key)
                     title = text.split(" - ")[0].split(" -> ")[0].strip()
-                    results.append({
-                        "title": _clean_extracted_text(title),
-                        "url": url,
-                        "snippet": _clean_extracted_text(text[:300]),
-                    })
+                    results.append(
+                        {
+                            "title": _clean_extracted_text(title),
+                            "url": url,
+                            "snippet": _clean_extracted_text(text[:300]),
+                        }
+                    )
                     if len(results) >= max_results:
                         break
 
@@ -3471,6 +3525,7 @@ def _categorize_searxng_error(status: int, body: str) -> dict[str, Any]:
 # on what counts as a public mirror.
 _PUBLIC_SEARXNG_INSTANCES = PUBLIC_SEARXNG_INSTANCES
 
+
 async def _fetch_searxng(
     query: str,
     max_results: int,
@@ -3505,7 +3560,9 @@ async def _fetch_searxng(
 
     last_error = None
     for base_url, api_key, instance_type in instances_to_try:
-        url = f"{base_url.rstrip('/')}/search?q={quote_plus(query)}&format=json&language=en&categories=general"
+        url = (
+            f"{base_url.rstrip('/')}/search?q={quote_plus(query)}&format=json&language=en&categories=general"
+        )
         headers: dict[str, str] = {"Accept": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
@@ -3580,7 +3637,8 @@ async def _fetch_searxng(
     return {
         "response": None,
         "source": "searxng",
-        "error": last_error or {
+        "error": last_error
+        or {
             "category": "all_instances_failed",
             "recoverable": False,
             "suggested_fix": "All SearXNG instances failed (public instances serve CAPTCHA challenges). Configure a private SEARXNG_URL for reliable access, or use a paid search API (SerpAPI, Bing, Google).",
@@ -3774,12 +3832,17 @@ async def _fetch_duckduckgo(
                 return searxng_result
         if searxng_result.get("error") and searxng_result["error"].get("category") != "not_configured":
             # SearXNG is configured but failed with a non-config error
-            return {"response": None, "error": searxng_result["error"], "endpoint": searxng_result.get("endpoint")}
+            return {
+                "response": None,
+                "error": searxng_result["error"],
+                "endpoint": searxng_result.get("endpoint"),
+            }
 
     # All endpoints failed - return the last error with context
     return {
         "response": None,
-        "error": last_error or {
+        "error": last_error
+        or {
             "category": "all_failed",
             "recoverable": False,
             "suggested_fix": "All search endpoints failed. Search engines (DuckDuckGo, public SearXNG) serve CAPTCHA challenges when accessed via pinned IP. Configure SEARXNG_URL for a private SearXNG instance, or use a paid search API (SerpAPI, Bing, Google).",
@@ -4069,9 +4132,7 @@ async def _web_markdown(params: dict[str, Any]) -> dict[str, Any]:
             "source": found.get("source", "none"),
             "results": results,
             "pages": pages,
-            "markdown": render_search_markdown(
-                dork, results, pages, source=str(found.get("source") or "")
-            ),
+            "markdown": render_search_markdown(dork, results, pages, source=str(found.get("source") or "")),
             "truncated": any(bool(page.get("truncated")) for page in pages),
         }
         if found.get("error"):
@@ -4402,9 +4463,7 @@ async def _todo_write(params: dict[str, Any]) -> dict[str, Any]:
 
     store = TodoStore(_todo_path())
     try:
-        stored = await asyncio.to_thread(
-            store.write, todos, mode=str(params.get("mode") or "replace")
-        )
+        stored = await asyncio.to_thread(store.write, todos, mode=str(params.get("mode") or "replace"))
     except ValueError as exc:
         return {"error": str(exc)}
     summary = summarize_todos(stored)
@@ -4507,8 +4566,7 @@ async def _hash_file(params: dict[str, Any]) -> dict[str, Any]:
     factory = _HASH_ALGORITHMS.get(algorithm)
     if factory is None:
         return {
-            "error": f"unsupported algorithm: {algorithm} "
-            f"(use {', '.join(sorted(_HASH_ALGORITHMS))})"
+            "error": f"unsupported algorithm: {algorithm} " f"(use {', '.join(sorted(_HASH_ALGORITHMS))})"
         }
 
     def _digest() -> str:
@@ -4728,6 +4786,7 @@ async def _web_fetch(params: dict[str, Any]) -> dict[str, Any]:
 
 
 # ── Process Supervisor Handlers ──────────────────────────────────────────
+
 
 async def _supervisor_request(
     method: str,
@@ -5496,9 +5555,7 @@ async def _edit_file(params: dict[str, Any]) -> dict[str, Any]:
         return {"error": f"Could not read file as UTF-8 text: {exc}", "replacements": 0}
 
     old_text = params.get("old_text")
-    line_mode = mode == "lines" or (
-        mode == "auto" and params.get("start_line") is not None and not old_text
-    )
+    line_mode = mode == "lines" or (mode == "auto" and params.get("start_line") is not None and not old_text)
 
     if line_mode:
         lines = original.splitlines(keepends=True)
@@ -5514,9 +5571,7 @@ async def _edit_file(params: dict[str, Any]) -> dict[str, Any]:
         replacement = new_text
         if replacement and not replacement.endswith(("\n", "\r")):
             replacement += detect_newline(original)
-        updated = (
-            "".join(lines[: start_line - 1]) + replacement + "".join(lines[end_line:])
-        )
+        updated = "".join(lines[: start_line - 1]) + replacement + "".join(lines[end_line:])
         strategy = "lines"
         start_report, end_report, similarity = start_line, end_line, 1.0
         indentation_repaired = False
@@ -5565,9 +5620,7 @@ async def _edit_file(params: dict[str, Any]) -> dict[str, Any]:
 
     if updated == original:
         return {
-            "error": (
-                "The edit produced no change: new_text is identical to the text it replaces."
-            ),
+            "error": ("The edit produced no change: new_text is identical to the text it replaces."),
             "replacements": 0,
             "strategy": strategy,
         }
@@ -9635,8 +9688,7 @@ async def _batch_edit_files(params: dict[str, Any]) -> dict[str, Any]:
                 "files": [],
                 "replacements": 0,
                 "error": (
-                    f"edits[{index}] produced no change in {requested}; "
-                    "new_text equals the matched text."
+                    f"edits[{index}] produced no change in {requested}; " "new_text equals the matched text."
                 ),
                 "edit_index": index,
             }
@@ -11520,7 +11572,8 @@ fn cli_rejects_missing_arguments() {
                     # the package name verbatim ("demo-tool"), not the crate
                     # name ("demo_tool"). Using the crate name here made every
                     # generated rust-cli project fail its own cargo test.
-                    "__NAME__", name
+                    "__NAME__",
+                    name,
                 ),
             }
         )
@@ -15214,6 +15267,7 @@ print(json.dumps({{
 
 # Math Engine Handlers
 
+
 def _plain(value: Any) -> Any:
     """Convert numpy scalars/arrays into JSON-serialisable Python values."""
     if isinstance(value, dict):
@@ -15422,14 +15476,14 @@ async def _math_geometry(params: dict[str, Any]) -> dict[str, Any]:
 async def _math_theorem(params: dict[str, Any]) -> dict[str, Any]:
     """Theorem proving with Lean 4, Z3, or Coq backends."""
     from nexus.math import TheoremProver, prove
-    
+
     theorem_stmt = str(params.get("theorem", ""))
     backend = str(params.get("backend", "lean4"))
     tactics = params.get("tactics")
-    
+
     if not theorem_stmt:
         return {"error": "theorem statement is required"}
-    
+
     try:
         prover = TheoremProver()
         result = prover.prove(theorem_stmt, tactics=tactics)
@@ -15437,7 +15491,7 @@ async def _math_theorem(params: dict[str, Any]) -> dict[str, Any]:
             "success": result.success,
             "proof": result.proof,
             "error": result.error,
-            "time_elapsed": result.time_elapsed
+            "time_elapsed": result.time_elapsed,
         }
     except Exception as e:
         return {"error": str(e)}
@@ -15497,12 +15551,8 @@ async def _math_autodiff(params: dict[str, Any]) -> dict[str, Any]:
     except Exception as e:
         hint = ""
         if "implicitly created" in str(e):
-            hint = (
-                " grad needs a scalar function; use a reduction such as "
-                "(x**2).sum() rather than x**2."
-            )
+            hint = " grad needs a scalar function; use a reduction such as " "(x**2).sum() rather than x**2."
         return {"error": f"{e}.{hint}" if hint else str(e)}
-
 
 
 async def _math_optimize(params: dict[str, Any]) -> dict[str, Any]:
@@ -15555,10 +15605,10 @@ async def _math_optimize(params: dict[str, Any]) -> dict[str, Any]:
         return {"error": str(e)}
 
 
-
 # =============================================================================
 # Physics Engine Handlers
 # =============================================================================
+
 
 async def _physics_classical(params: dict[str, Any]) -> dict[str, Any]:
     """Classical mechanics: simulate a harmonic oscillator or Kepler orbit."""
@@ -15624,24 +15674,32 @@ async def _physics_classical(params: dict[str, Any]) -> dict[str, Any]:
 
 async def _physics_integrate(params: dict[str, Any]) -> dict[str, Any]:
     """Symplectic integrators: Verlet, Leapfrog, RK4, RK45, Symplectic RK."""
-    from nexus.physics.integrators import SymplecticIntegrator, VerletIntegrator, LeapfrogIntegrator, RungeKutta4, RungeKutta45, SymplecticRungeKutta, IntegratorFactory
-    
+    from nexus.physics.integrators import (
+        SymplecticIntegrator,
+        VerletIntegrator,
+        LeapfrogIntegrator,
+        RungeKutta4,
+        RungeKutta45,
+        SymplecticRungeKutta,
+        IntegratorFactory,
+    )
+
     method = str(params.get("method", "leapfrog"))
     dt = float(params.get("dt", 0.01))
-    
+
     system_str = str(params.get("system", ""))
-    
+
     def system(q, p):
         local_vars = {"q": q, "p": p, "np": np}
         dqdt = eval(params.get("dqdt", "p"), {"__builtins__": {}}, local_vars)
         dpdt = eval(params.get("dpdt", "-q"), {"__builtins__": {}}, local_vars)
         return dqdt, dpdt
-    
+
     try:
         integrator = IntegratorFactory.create(method, system, dt)
         initial = np.array(params.get("initial", [1.0, 0.0]))
         steps = int(params.get("steps", 100))
-        
+
         trajectory = integrator.integrate(initial, 0.0, steps)
         return {"trajectory": [s.tolist() for s in trajectory]}
     except Exception as e:
@@ -15705,9 +15763,9 @@ async def _physics_rigid_body(params: dict[str, Any]) -> dict[str, Any]:
 async def _physics_diff(params: dict[str, Any]) -> dict[str, Any]:
     """Differentiable physics: DiffSim, trajectory optimization, inverse dynamics."""
     from nexus.physics import DiffSim, DifferentiablePhysics
-    
+
     operation = str(params.get("operation", "simulate"))
-    
+
     try:
         if operation == "simulate":
             q0 = np.array(params.get("q0", [0.0]), dtype=float)
@@ -15735,8 +15793,7 @@ async def _physics_diff(params: dict[str, Any]) -> dict[str, Any]:
             result = sim.simulate(q0, v0, steps)
             return {
                 "trajectory": [
-                    {"q": np.asarray(q).tolist(), "v": np.asarray(v).tolist()}
-                    for q, v in result.trajectory
+                    {"q": np.asarray(q).tolist(), "v": np.asarray(v).tolist()} for q, v in result.trajectory
                 ],
                 "final_state": {
                     "q": np.asarray(result.final_state[0]).tolist(),
@@ -15771,8 +15828,7 @@ async def _physics_diff(params: dict[str, Any]) -> dict[str, Any]:
             )
             return {
                 "optimized_trajectory": [
-                    {"q": np.asarray(q).tolist(), "v": np.asarray(v).tolist()}
-                    for q, v in result.trajectory
+                    {"q": np.asarray(q).tolist(), "v": np.asarray(v).tolist()} for q, v in result.trajectory
                 ],
             }
 
@@ -15798,6 +15854,7 @@ async def _physics_diff(params: dict[str, Any]) -> dict[str, Any]:
 # =============================================================================
 # Reasoning Engine Handlers
 # =============================================================================
+
 
 async def _reasoning_logic(params: dict[str, Any]) -> dict[str, Any]:
     """Formal logic: Lean 4, Z3, Coq backends with tactic automation."""
@@ -15915,9 +15972,7 @@ def _bn_sample_once(
             key = _bn_condition_key(parents, assignment)
             table = probs.get(key) if isinstance(probs, dict) else None
             if table is None:
-                raise ValueError(
-                    f"node '{node}' needs probs['{key}'] for parents {parents}"
-                )
+                raise ValueError(f"node '{node}' needs probs['{key}'] for parents {parents}")
             p_true = float(table[1])
         else:
             if isinstance(probs, dict):
@@ -15966,7 +16021,12 @@ async def _reasoning_probabilistic(params: dict[str, Any]) -> dict[str, Any]:
             order = _bn_topological_order(nodes, edges)
         except ValueError as exc:
             return {"error": str(exc)}
-        return {"network_created": True, "nodes": list(nodes), "edges": [list(e) for e in edges], "order": order}
+        return {
+            "network_created": True,
+            "nodes": list(nodes),
+            "edges": [list(e) for e in edges],
+            "order": order,
+        }
 
     if operation not in ("sample", "infer", "query"):
         return {
@@ -15995,9 +16055,7 @@ async def _reasoning_probabilistic(params: dict[str, Any]) -> dict[str, Any]:
     retained = generated
     if evidence:
         retained = [
-            row
-            for row in generated
-            if all(row.get(node) == value for node, value in evidence.items())
+            row for row in generated if all(row.get(node) == value for node, value in evidence.items())
         ]
         if not retained:
             return {
@@ -16112,9 +16170,7 @@ async def _reasoning_causal(params: dict[str, Any]) -> dict[str, Any]:
             graph = engine.create_graph(graph_name, nodes or list(equations_raw), edges)
             noise_raw = params.get("noise") or {}
             equations = {str(node): _causal_equation(str(expr)) for node, expr in equations_raw.items()}
-            noise = {
-                str(node): _causal_noise(noise_raw.get(node, {})) for node in equations
-            }
+            noise = {str(node): _causal_noise(noise_raw.get(node, {})) for node in equations}
             engine.create_model(model_name, graph, equations, noise)
             return {
                 "model": model_name,
@@ -16127,7 +16183,11 @@ async def _reasoning_causal(params: dict[str, Any]) -> dict[str, Any]:
             if not isinstance(interventions, dict) or not interventions:
                 return {"error": "interventions is required", "example": {"interventions": {"x": 1.0}}}
             samples = engine.intervene(model_name, interventions)
-            return {"model": model_name, "interventions": interventions, "summary": _summarize_samples(samples)}
+            return {
+                "model": model_name,
+                "interventions": interventions,
+                "summary": _summarize_samples(samples),
+            }
 
         elif operation == "sample":
             model = engine.models.get(model_name)
@@ -16175,7 +16235,14 @@ async def _reasoning_causal(params: dict[str, Any]) -> dict[str, Any]:
         else:
             return {
                 "error": f"Unknown operation: {operation}",
-                "operations": ["create_graph", "create_model", "intervene", "sample", "mediate", "counterfactual"],
+                "operations": [
+                    "create_graph",
+                    "create_model",
+                    "intervene",
+                    "sample",
+                    "mediate",
+                    "counterfactual",
+                ],
             }
     except Exception as e:
         return {"error": str(e)}
@@ -16228,9 +16295,7 @@ async def _reasoning_symbolic(params: dict[str, Any]) -> dict[str, Any]:
             expr = str(params.get("expression", ""))
             if not expr:
                 return {"error": "expression is required"}
-            chain = reasoner.differentiate(
-                expr, params.get("variable"), int(params.get("order", 1))
-            )
+            chain = reasoner.differentiate(expr, params.get("variable"), int(params.get("order", 1)))
             return _chain_payload(chain)
 
         elif operation == "integrate":
@@ -16238,9 +16303,7 @@ async def _reasoning_symbolic(params: dict[str, Any]) -> dict[str, Any]:
             if not expr:
                 return {"error": "expression is required"}
             limits = params.get("limits")
-            chain = reasoner.integrate(
-                expr, params.get("variable"), tuple(limits) if limits else None
-            )
+            chain = reasoner.integrate(expr, params.get("variable"), tuple(limits) if limits else None)
             return _chain_payload(chain)
 
         elif operation == "prove_identity":
@@ -16275,7 +16338,6 @@ async def _reasoning_symbolic(params: dict[str, Any]) -> dict[str, Any]:
             }
     except Exception as e:
         return {"error": str(e)}
-
 
 
 # ── Trust, ledger and coupling tools (reliability layer) ────────────────

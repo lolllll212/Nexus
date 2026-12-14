@@ -20,6 +20,7 @@ from nexus.infrastructure.api.routes import (
     system,
     telemetry,
     tools,
+    trust,
     workflows,
 )
 

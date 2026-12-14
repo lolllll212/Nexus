@@ -62,6 +62,7 @@ from nexus.infrastructure.api.routes import (
     system,
     telemetry,
     tools,
+    trust,
     workflows,
     workspace,
 )
@@ -179,6 +180,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     app.include_router(multimodal.router)
     app.include_router(mcp.router)
     app.include_router(a2a.router)
+    app.include_router(trust.router)
     app.include_router(workspace.router)
     app.include_router(rea.router)
     app.include_router(costs.router)

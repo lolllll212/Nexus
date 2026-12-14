@@ -256,10 +256,12 @@ class Config:
     goals_max_active: int = field(default_factory=lambda: int(os.getenv("NEXUS_GOALS_MAX_ACTIVE", "10")))
     # ---- Autonomous goal formation (P2+) - REAL implementation ----
     autonomous_goals_enabled: bool = field(
-        default_factory=lambda: os.getenv("NEXUS_AUTONOMOUS_GOALS_ENABLED", "false").lower() not in {"0", "false", "no", "off"}
+        default_factory=lambda: os.getenv("NEXUS_AUTONOMOUS_GOALS_ENABLED", "false").lower()
+        not in {"0", "false", "no", "off"}
     )
     autonomous_goals_shadow_mode: bool = field(
-        default_factory=lambda: os.getenv("NEXUS_AUTONOMOUS_GOALS_SHADOW", "true").lower() not in {"0", "false", "no", "off"}
+        default_factory=lambda: os.getenv("NEXUS_AUTONOMOUS_GOALS_SHADOW", "true").lower()
+        not in {"0", "false", "no", "off"}
     )
     autonomous_goals_budget_share_pct: int = field(
         default_factory=lambda: int(os.getenv("NEXUS_AUTONOMOUS_GOALS_BUDGET_SHARE", "10"))
@@ -272,13 +274,16 @@ class Config:
     )
     # Per-source enable flags
     autonomous_goals_source_patterns: bool = field(
-        default_factory=lambda: os.getenv("NEXUS_AUTONOMOUS_GOALS_SOURCE_PATTERNS", "true").lower() not in {"0", "false", "no", "off"}
+        default_factory=lambda: os.getenv("NEXUS_AUTONOMOUS_GOALS_SOURCE_PATTERNS", "true").lower()
+        not in {"0", "false", "no", "off"}
     )
     autonomous_goals_source_dreams: bool = field(
-        default_factory=lambda: os.getenv("NEXUS_AUTONOMOUS_GOALS_SOURCE_DREAMS", "false").lower() not in {"0", "false", "no", "off"}
+        default_factory=lambda: os.getenv("NEXUS_AUTONOMOUS_GOALS_SOURCE_DREAMS", "false").lower()
+        not in {"0", "false", "no", "off"}
     )
     autonomous_goals_source_synthesis: bool = field(
-        default_factory=lambda: os.getenv("NEXUS_AUTONOMOUS_GOALS_SOURCE_SYNTHESIS", "false").lower() not in {"0", "false", "no", "off"}
+        default_factory=lambda: os.getenv("NEXUS_AUTONOMOUS_GOALS_SOURCE_SYNTHESIS", "false").lower()
+        not in {"0", "false", "no", "off"}
     )
     # Screening thresholds
     autonomous_goals_similarity_threshold: float = field(
@@ -344,12 +349,8 @@ class Config:
     # How many tools the model sees in one turn, how many of them may be
     # picked because the request named their capability, and how many tool
     # calls one turn may make before it has to report.
-    max_tools_per_turn: int = field(
-        default_factory=lambda: max(1, _env_int("NEXUS_MAX_TOOLS_PER_TURN", 48))
-    )
-    max_matched_tools: int = field(
-        default_factory=lambda: max(1, _env_int("NEXUS_MAX_MATCHED_TOOLS", 16))
-    )
+    max_tools_per_turn: int = field(default_factory=lambda: max(1, _env_int("NEXUS_MAX_TOOLS_PER_TURN", 48)))
+    max_matched_tools: int = field(default_factory=lambda: max(1, _env_int("NEXUS_MAX_MATCHED_TOOLS", 16)))
     max_tool_calls_per_turn: int = field(
         default_factory=lambda: max(1, _env_int("NEXUS_MAX_TOOL_CALLS_PER_TURN", 600))
     )
@@ -364,7 +365,9 @@ class Config:
     )
     ai_thinking_effort_levels: list = field(
         default_factory=lambda: [
-            e.strip() for e in os.getenv("NEXUS_AI_THINKING_EFFORT_LEVELS", "low,medium,high").split(",") if e.strip()
+            e.strip()
+            for e in os.getenv("NEXUS_AI_THINKING_EFFORT_LEVELS", "low,medium,high").split(",")
+            if e.strip()
         ]
     )
     ai_thinking_max_tokens: int = field(
@@ -599,7 +602,9 @@ class Container:
         )
 
         self.create_goal = CreateGoalUseCase(self.goal_repo, max_active=self.config.goals_max_active)
-        self.create_goal_from_proposal = CreateGoalFromProposalUseCase(self.goal_repo, max_active=self.config.goals_max_active)
+        self.create_goal_from_proposal = CreateGoalFromProposalUseCase(
+            self.goal_repo, max_active=self.config.goals_max_active
+        )
         self.approve_goal = ApproveGoalUseCase(self.goal_repo)
         self.cancel_goal = CancelGoalUseCase(self.goal_repo)
         self.list_goals = ListGoalsUseCase(self.goal_repo)
@@ -658,6 +663,7 @@ class Container:
             # Pattern-based goal generator (only source enabled by default)
             if self.config.autonomous_goals_source_patterns:
                 from nexus.application.autonomy.goal_generator import GoalGeneratorUseCase
+
                 self.goal_generator = GoalGeneratorUseCase(
                     llm=self.background_llm,
                     pattern_detection=self.pattern_detection,
@@ -672,6 +678,7 @@ class Container:
             # Autonomous cycle with budget share enforcement
             if self.goal_generator:
                 from nexus.application.autonomy.goal_generator import AutonomousGoalCycleUseCase
+
                 self.autonomous_goal_cycle = AutonomousGoalCycleUseCase(
                     goal_generator=self.goal_generator,
                     create_goal_use_case=self.create_goal,
@@ -733,6 +740,7 @@ class Container:
 
         # Cycle store for idempotent autonomous cycles
         from nexus.infrastructure.adapters.autonomy.cycle_store import InMemoryCycleStore
+
         self.cycle_store = InMemoryCycleStore()
 
         self.subconscious = SubconsciousCoordinator(
@@ -794,10 +802,12 @@ class Container:
 
     def _build_token_service_hs256(self) -> HS256TokenService:
         from nexus.infrastructure.auth.token_service import HS256TokenService
+
         return HS256TokenService()
 
     def _build_token_service_jwt(self) -> JWTTokenService:
         from nexus.infrastructure.auth.token_service import JWTTokenService
+
         return JWTTokenService()
 
     def _build_auth_provider(self) -> AuthProvider:
@@ -1069,9 +1079,7 @@ class Container:
 
         configured = os.getenv("NEXUS_WORKTREE_ROOT", "").strip()
         root = (
-            Path(configured).expanduser()
-            if configured
-            else Path(tempfile.gettempdir()) / "nexus-worktrees"
+            Path(configured).expanduser() if configured else Path(tempfile.gettempdir()) / "nexus-worktrees"
         )
         return GitWorktreeSandbox(root)
 
