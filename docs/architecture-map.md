@@ -25,7 +25,7 @@ src/nexus/
 import-linter (`.github/workflows/importlinter.toml`) and by
 `tests/unit/test_domain_clean_architecture.py`.
 
-## Ports (18 modules, 28 abstract types)
+## Ports (18 modules, 39 abstract types)
 
 `NEXUS_INFRA_BACKEND` selects a column. Only six ports branch on it.
 
@@ -182,6 +182,43 @@ through the output guardrail, and computes personal/admin-tenant quality
 summaries from `domain/value_objects/ai_feedback.py`. See
 [Modern AI Platform](ai-platform.md) for the API and operator contract.
 
+## Trust boundary
+
+One boundary decides what the host will still believe about a plugin, skill or
+peer: the **trust boundary**. It lives in the application layer, not in the
+adapters, so a loader bug cannot route around it.
+
+### The trust boundary
+
+`trust_gate` runs the V0 static cheat filter
+(`domain/value_objects/cheat_filter.py`) over the before/after source — deleted
+asserts, weakened guards, constant returns, skip markers and edits to
+tests/conftest/workflows are refuted from the AST in microseconds — hands every
+division to the V2 SMT stage (`application/analysis/smt.py`, z3), which either
+proves the divisor nonzero under the guards on that path or returns a concrete
+input that makes it zero, and, with
+`run_tests=true`, attaches the V6 pytest-full oracle. V2 is deliberately
+one-sided: an unprovable divisor is UNKNOWN with its counterexample rather than
+REFUTED, because `sum(xs) / len(xs)` is correct code when the caller guarantees
+a non-empty list, and a gate that cries wolf is a gate everyone learns to
+ignore. The result is an
+immutable `domain/value_objects/trust_certificate.py` certificate: canonical
+bytes plus a digest, signable through the CertificateSigner protocol, and
+committable only when the whole set is PROVED (a clean scan without test
+evidence stays UNKNOWN, which is not a pass).
+
+`TrustState` (`domain/value_objects/trust.py`) has two terminal rungs besides
+the ladder — `REFUTED` (the host disproved the actor) and `UNKNOWN` (the host
+could not prove it) — and both carry routing weight `0.0`. A pinned actor is
+never advanced by evidence, never advanced by
+`POST /v1/trust/actors/{id}/promote`, and never resurrected by a reload; only
+an explicit operator `set_trust` changes it. `trust_gate` writes the verdict
+when it is given `actor=<plugin id>`, and `GET /v1/trust/ledger` shows every
+actor with its rung, its verdict and whether it is pinned. The learner is
+behind the same line: `AutoLearner` only ingests sessions whose verdict is
+PROVED (`POST /v1/coding/learn` takes `verdict=`), because a training example
+is a claim that the solution is good.
+
 ## Built-in tools (102)
 
 Registered by `BuiltinToolRegistry(default_builtin_tools())`; handlers live in
@@ -241,7 +278,11 @@ ignore. The result is an
 immutable `domain/value_objects/trust_certificate.py` certificate: canonical
 bytes plus a digest, signable through the CertificateSigner protocol, and
 committable only when the whole set is PROVED (a clean scan without test
-evidence stays UNKNOWN, which is not a pass). `ledger_append` and `ledger_recall`
+evidence stays UNKNOWN, which is not a pass). What that verdict is allowed to
+change is decided by the trust boundary — see
+[Trust boundary](#trust-boundary).
+
+`ledger_append` and `ledger_recall`
 read and write the append-only, content-addressed ledger
 (`infrastructure/adapters/persistence/sqlite_cold_sink.py` behind the
 `domain/ports/ledger.py` port) so an agent recalls what it already tried instead
@@ -294,13 +335,13 @@ non-empty targets unless overwrite is explicit; and returns the actual files,
 Git status, and next commands. It can configure an existing GitHub remote but
 never creates or pushes a remote repository by itself.
 
-## API route modules (29)
+## API route modules (31)
 
 `infrastructure/api/routes/`: `chat`, `memory`, `tools`, `coding`, `goals`,
 `swarm`, `graph`, `system`, `telemetry`, `research`, `analyze`, `workflows`,
 `mcp`, `multimodal`, `audio`, `nim`, `integrations`, `coding_assistant`,
 `workspace`, `history`, `models`, `ai_feedback`, `costs`, `llm`, `prompts`,
-`projects`, `rea`, `process_supervisor`, `openai_compat`.
+`projects`, `rea`, `process_supervisor`, `openai_compat`, `a2a`, `trust`.
 
 ### OpenAI-compatible surface
 
@@ -450,10 +491,13 @@ mentions a variable the code never reads.
 | `NEXUS_OTEL_ENABLED` | `true` binds `OTELTracer` + `OTELMetrics`; otherwise the logging / in-memory pair. |
 | `NEXUS_LLM_PROVIDER` | `openai` (default), or `nvidia`/`nim` for `NvidiaNimProvider`. |
 | `NEXUS_LLM_BASE_URL` | Points the OpenAI-compatible adapters at a local server (LM Studio, Ollama). |
+| `NEXUS_NIM_TIMEOUT` | Per-request timeout in seconds for the NVIDIA NIM client (`600`). Hard turns on the large hosted models need more than the default client timeout. |
 | `NEXUS_API_KEYS` | JSON map of key to `{user_id, tenant_id, role}`. Empty means fail-closed: every request gets 401. |
 | `NEXUS_AGENT_CARD_KEY` | Shared HMAC key (at least 32 bytes) for signing A2A agent-card JWS tokens; unset means the card is served unsigned. |
 | `NEXUS_SKILLS_DIR` | Directory of `<skill-name>/SKILL.md` packages advertised to the ReAct loop and loaded through `use_skill` (default `.opencode/skills`). Empty, `none`, `off`, or `disabled` turns discovery off. |
 | `NEXUS_MCP_SERVERS` | JSON map of external MCP servers to import tools from: `{name: {command, args, env, cwd, tool_prefix, allowed_tools, timeout}}`. Tools are namespaced `mcp_<server>_<tool>` and imported at startup; a server that fails to start is skipped, never fatal. |
+| `NEXUS_COMPUTER_USE_ENABLED` | Turns desktop control on (`false` by default - fail closed). When it is off, every computer action is refused before it can reach the screen. |
+| `NEXUS_COMPUTER_USE_APPROVAL_TIMEOUT` | How long a pending desktop action waits for a human decision, in seconds (`120`). After that the request expires and the action never runs. |
 | `NEXUS_API_URL` | Base URL of the running NEXUS backend that the MCP server (`scripts/nexus_mcp.py`) proxies its backend tools to (`http://127.0.0.1:8000` by default). Used by `nexus_chat`, `nexus_web_search`, `nexus_memory_search` and `nexus_status`. |
 | `NEXUS_API_KEY` | API key the MCP server sends to that backend (`sk-local-dev` by default - the local development key). It must match one of the keys in `NEXUS_API_KEYS`. |
 | `NEXUS_TENANTS` | Comma-separated tenant ids; each one gets its memory collection pre-created at startup. |

@@ -46,6 +46,10 @@ class PluginRecord:
     source: str = ""
     tool_ids: tuple[str, ...] = ()
     metadata: Mapping[str, Any] = field(default_factory=dict)
+    #: The host's verification verdict: "", "PROVED", "REFUTED" or "UNKNOWN".
+    #: A REFUTED/UNKNOWN verdict pins the actor - see
+    #: :func:`nexus.domain.value_objects.trust.is_pinned`.
+    verdict: str = ""
 
     def __post_init__(self) -> None:
         if not self.plugin_id:
@@ -57,8 +61,13 @@ class PluginRecord:
 
     @property
     def is_routable(self) -> bool:
-        """Quarantined plugins are never routable."""
+        """Quarantined, refuted and unproved plugins are never routable."""
         return self.routing_weight > 0.0
+
+    @property
+    def is_pinned(self) -> bool:
+        """True when a host verdict has pinned this actor's trust."""
+        return self.trust in {TrustState.REFUTED, TrustState.UNKNOWN}
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -71,6 +80,7 @@ class PluginRecord:
             "source": self.source,
             "tool_ids": list(self.tool_ids),
             "metadata": dict(self.metadata),
+            "verdict": self.verdict,
         }
 
 
@@ -94,11 +104,31 @@ class PluginRegistry(ABC):
 
     @abstractmethod
     def set_trust(self, plugin_id: str, state: TrustState) -> PluginRecord:
-        """Explicit trust transition (host/operator action)."""
+        """Explicit trust transition (host/operator action).
+
+        This is the only way off a pinned rung, and it is an operator action:
+        evidence, self-reports and learners cannot call their way out.
+        """
 
     @abstractmethod
     def apply_evidence(self, plugin_id: str, evidence: TrustEvidence) -> PluginRecord:
-        """Advance (or demote) trust from host-collected evidence."""
+        """Advance (or demote) trust from host-collected evidence.
+
+        A pinned actor is never advanced by evidence.
+        """
+
+    @abstractmethod
+    def apply_verdict(
+        self,
+        plugin_id: str,
+        verdict: str,
+        reason: str | None = None,
+    ) -> PluginRecord:
+        """Pin the actor to the host's verification verdict.
+
+        ``REFUTED`` and ``UNKNOWN`` pin the actor immediately; ``PROVED`` only
+        records the verdict and leaves the evidence ladder in charge.
+        """
 
     @abstractmethod
     def quarantine(self, plugin_id: str, reason: str | None = None) -> PluginRecord:

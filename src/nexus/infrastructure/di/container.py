@@ -455,6 +455,7 @@ class Container:
         self.mcp_server = self._build_mcp_server()
         self.agent_card_service = self._build_agent_card_service()
         self.skill_service = self._build_skill_service()
+        self.trust_boundary = self._build_trust_boundary()
         self._mcp_clients = self._build_mcp_clients()
         self.deployer: DeploymentProvider | None = self._build_deployer()
         self.goal_repo: GoalRepository = self._build_goal_repo()
@@ -1284,6 +1285,12 @@ class Container:
             return SkillService(InMemorySkillRegistry())
         return SkillService(FileSystemSkillRegistry(root))
 
+    def _build_trust_boundary(self):
+        """The trust boundary: host verdicts pin actors, evidence cannot undo them."""
+        from nexus.application.trust.trust_boundary import TrustBoundaryService
+
+        return TrustBoundaryService(self.plugin_registry)
+
     def _build_mcp_clients(self) -> list:
         """Build the transport clients for the operator-declared MCP servers."""
         from nexus.infrastructure.adapters.mcp.client_factory import build_client, parse_specs
@@ -1369,6 +1376,7 @@ class Container:
             set_autonomy_policy,
             set_default_sandbox,
             set_skill_service,
+            set_trust_boundary,
         )
         from nexus.infrastructure.adapters.execution.registry_tool_executor import RegistryBackedToolExecutor
         from nexus.infrastructure.adapters.plugins.loader import PluginLoader
@@ -1376,6 +1384,7 @@ class Container:
         set_autonomy_policy(self.autonomy_policy)
         set_default_sandbox(self.sandbox)
         set_skill_service(self.skill_service)
+        set_trust_boundary(self.trust_boundary)
 
         # Start with extended builtin handlers
         all_handlers = dict(EXTENDED_HANDLERS)

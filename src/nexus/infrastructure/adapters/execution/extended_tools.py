@@ -86,6 +86,7 @@ from nexus.infrastructure.adapters.security.ssrf import safe_http_fetch_detailed
 _AUTONOMY_POLICY: Any = None
 _DEFAULT_SANDBOX: Any = None
 _SKILL_SERVICE: Any = None
+_TRUST_BOUNDARY: Any = None
 _CURRENT_EXECUTION_CONTEXT: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
     "nexus_execution_context", default=None
 )
@@ -183,6 +184,20 @@ def set_skill_service(service: Any) -> None:
     """Bind the process-wide skill catalog used by the use_skill handler."""
     global _SKILL_SERVICE
     _SKILL_SERVICE = service
+
+
+def set_trust_boundary(boundary: Any) -> None:
+    """Bind the process-wide trust boundary used by the trust_gate tool.
+
+    The trust gate is the host's verification path, so its verdict is what
+    pins an actor: the boundary makes REFUTED and UNKNOWN immutable.
+    """
+    global _TRUST_BOUNDARY
+    _TRUST_BOUNDARY = boundary
+
+
+def get_trust_boundary() -> Any:
+    return _TRUST_BOUNDARY
 
 
 def get_default_sandbox() -> Any:
@@ -2955,7 +2970,9 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "proves the divisor nonzero under the guards on that path or returns a concrete input that "
             "makes it zero; run_tests adds the V6 pytest oracle. Returns a canonical, digest-addressed "
             "certificate that either commits (PROVED) or names exactly what refuted it. Call it before "
-            "claiming a change is done, and quote the digest as the evidence."
+            "claiming a change is done, and quote the digest as the evidence. Pass actor=<plugin id> to "
+            "pin that plugin to the verdict: a REFUTED or UNKNOWN result then sticks and cannot be "
+            "promoted away by evidence, by the plugin, or by a learner."
         ),
         "input": {
             "path": {"type": "string"},
@@ -2966,6 +2983,7 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "prove": {"type": "boolean"},
             "sign": {"type": "boolean"},
             "signed": {"type": "string"},
+            "actor": {"type": "string"},
         },
         "required": ["path"],
         "output": {
@@ -2978,6 +2996,7 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "certificate": {"type": "object"},
             "smt": {"type": "object"},
             "signed": {"type": "object"},
+            "trust": {"type": "object"},
             "verified": {"type": "boolean"},
             "tests": {"type": "object"},
             "summary": {"type": "string"},
@@ -5749,22 +5768,12 @@ async def _mouse_click(params: dict[str, Any]) -> dict[str, Any]:
         return {"error": "mouse_click is only supported on Windows"}
 
     try:
-        import ctypes
-
-        user32 = ctypes.windll.user32
-
-        # Map button to Windows MOUSEEVENTF flags
-        if button == "left":
-            down_flag = 0x0002  # MOUSEEVENTF_LEFTDOWN
-            up_flag = 0x0004  # MOUSEEVENTF_LEFTUP
-        elif button == "right":
-            down_flag = 0x0008  # MOUSEEVENTF_RIGHTDOWN
-            up_flag = 0x0010  # MOUSEEVENTF_RIGHTUP
-        elif button == "middle":
-            down_flag = 0x0020  # MOUSEEVENTF_MIDDLEDOWN
-            up_flag = 0x0040  # MOUSEEVENTF_MIDDLEUP
-        else:
-            return {"error": f"Unknown button: {button}"}
+        action = _computer_action_from_params(
+            params,
+            default_reason=f"requested by {ctx.get('actor', 'agent')}",
+        )
+    except ComputerUseError as exc:
+        return {"ok": False, "error": str(exc)}
 
         for _ in range(max(1, clicks)):
             user32.SetCursorPos(x, y)
@@ -16518,6 +16527,33 @@ async def _trust_gate(params: dict[str, Any]) -> dict[str, Any]:
         response["tests"] = tests
     if smt_report is not None:
         response["smt"] = smt_report.as_dict()
+
+    # The host's verdict pins the actor it is about: a REFUTED or UNKNOWN
+    # result cannot be overturned by the actor, by a learner, or by evidence.
+    actor = str(params.get("actor") or params.get("plugin_id") or "").strip()
+    if actor:
+        boundary = get_trust_boundary()
+        if boundary is None:
+            response["trust"] = {
+                "actor": actor,
+                "recorded": False,
+                "reason": "no trust boundary is configured",
+            }
+        else:
+            try:
+                decision = boundary.record_verdict(
+                    actor,
+                    certificate.status.value,
+                    f"{relative} ({certificate.digest[:10]})",
+                )
+                response["trust"] = {"recorded": True, "actor": actor, **decision.to_dict()}
+            except Exception as exc:
+                response["trust"] = {
+                    "actor": actor,
+                    "recorded": False,
+                    "reason": str(exc),
+                }
+
     if bool(params.get("sign")):
         response["signed"] = sign_certificate(certificate, _trust_signer()).as_dict()
     return response

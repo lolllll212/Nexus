@@ -34,7 +34,12 @@ from nexus.domain.entities.tool import Tool, ToolStatus
 from nexus.domain.ports.plugin_registry import PluginKind, PluginRecord, PluginRegistry
 from nexus.domain.ports.tool_registry import ToolRegistry
 from nexus.domain.value_objects.capability import CapabilityScope, Effect
-from nexus.domain.value_objects.trust import TrustEvidence, TrustState, evaluate_promotion
+from nexus.domain.value_objects.trust import (
+    TrustEvidence,
+    TrustState,
+    apply_verdict,
+    evaluate_promotion,
+)
 
 
 class PluginInfo:
@@ -235,6 +240,10 @@ class InMemoryPluginRegistry(PluginRegistry):
         existing = self._records.get(record.plugin_id)
         if existing is not None and existing.trust is not record.trust:
             record = replace(record, trust=existing.trust)
+        if existing is not None and existing.verdict and not record.verdict:
+            # A pinned verdict survives a reload: the host's word is not
+            # undone by the actor re-registering itself.
+            record = replace(record, verdict=existing.verdict)
         self._records[record.plugin_id] = record
         return record
 
@@ -261,6 +270,27 @@ class InMemoryPluginRegistry(PluginRegistry):
     def apply_evidence(self, plugin_id: str, evidence: TrustEvidence) -> PluginRecord:
         record = self._require(plugin_id)
         return self.set_trust(plugin_id, evaluate_promotion(record.trust, evidence))
+
+    def apply_verdict(
+        self,
+        plugin_id: str,
+        verdict: str,
+        reason: str | None = None,
+    ) -> PluginRecord:
+        """Pin the actor to the host's verdict (REFUTED/UNKNOWN are terminal)."""
+        record = self._require(plugin_id)
+        state = apply_verdict(record.trust, verdict)
+        metadata = dict(record.metadata)
+        if reason:
+            metadata["verdict_reason"] = reason
+        updated = replace(
+            record,
+            trust=state,
+            verdict=str(verdict).strip().upper(),
+            metadata=metadata,
+        )
+        self._records[plugin_id] = updated
+        return updated
 
     def quarantine(self, plugin_id: str, reason: str | None = None) -> PluginRecord:
         del reason

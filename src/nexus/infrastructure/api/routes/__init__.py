@@ -44,5 +44,6 @@ __all__ = [
     "system",
     "telemetry",
     "tools",
+    "trust",
     "workflows",
 ]

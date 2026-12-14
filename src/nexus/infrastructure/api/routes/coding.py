@@ -259,17 +259,41 @@ async def auto_learn(
     language: str = "python",
     succeeded: bool = True,
     rating: float = 0.0,
+    verdict: str = "UNKNOWN",
     identity: Identity = Depends(require_identity),
 ) -> dict:
+    """Capture a verified session as a training example.
+
+    The learner sits behind the trust boundary: only a session the host
+    **proved** may become a training example. An absent verdict is UNKNOWN,
+    which is not a proof, so the caller has to state it.
+    """
     from nexus.application.training.auto_learner import AutoLearner
 
     learner = AutoLearner(_get_store())
     example = learner.learn(
-        task=task, solution=solution, language=language, succeeded=succeeded, rating=rating
+        task=task,
+        solution=solution,
+        language=language,
+        succeeded=succeeded,
+        rating=rating,
+        verdict=verdict,
     )
     if example:
-        return {"id": example.id, "message": "Learned from session"}
-    return {"message": "Not suitable for learning"}
+        return {
+            "id": example.id,
+            "message": "Learned from session",
+            "verdict": verdict.strip().upper(),
+        }
+    normalized = verdict.strip().upper()
+    if normalized != "PROVED":
+        reason = (
+            f"session verdict {normalized} is not a proof - the trust boundary only "
+            "learns from PROVED sessions"
+        )
+    else:
+        reason = "session is too short, used no coding tool, or duplicates a strong example"
+    return {"message": "Not suitable for learning", "reason": reason}
 
 
 # ── Import/Export ─────────────────────────────────────────────────────────

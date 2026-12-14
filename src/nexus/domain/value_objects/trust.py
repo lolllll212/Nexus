@@ -14,6 +14,14 @@ Promotion is one step at a time and a single failure sends the actor back to
 quarantine. Evidence is passed *in*; a plugin cannot promote itself, and this
 module never reads runtime quality verdicts - so a plugin can never overturn a
 ``REFUTED``/``UNKNOWN`` result produced by the host's verification path.
+
+The ladder has two terminal rungs, :attr:`TrustState.REFUTED` and
+:attr:`TrustState.UNKNOWN`. They are what the host's verification path writes
+when it produced a verdict, and they are **pinned**: no amount of evidence -
+evidence supplied by the plugin itself, by a learner, or by a self-report -
+moves an actor off them. Only an explicit operator action can. That is the
+boundary: an actor that the host refuted, or that the host could not prove,
+never becomes routable on its own say-so.
 """
 
 from __future__ import annotations
@@ -29,18 +37,35 @@ class TrustState(str, Enum):
     QUARANTINED = "quarantined"
     PROBATION = "probation"
     TRUSTED = "trusted"
+    # Terminal rungs written by the host's verification path. REFUTED means the
+    # host actively disproved the actor; UNKNOWN means it could not prove it.
+    # Both are pinned - see is_pinned().
+    REFUTED = "refuted"
+    UNKNOWN = "unknown"
 
 
 ROUTING_WEIGHTS: dict[TrustState, float] = {
     TrustState.QUARANTINED: 0.0,
     TrustState.PROBATION: 0.5,
     TrustState.TRUSTED: 1.0,
+    # A refuted or unproved actor carries no routing influence at all.
+    TrustState.REFUTED: 0.0,
+    TrustState.UNKNOWN: 0.0,
 }
+
+#: Rungs that no evidence can move an actor off. The only way out is an
+#: explicit operator decision, which is a different, auditable action.
+PINNED_STATES: frozenset[TrustState] = frozenset({TrustState.REFUTED, TrustState.UNKNOWN})
 
 
 def routing_weight(state: TrustState) -> float:
     """How much routing influence a state carries (quarantine = 0.0)."""
     return ROUTING_WEIGHTS[state]
+
+
+def is_pinned(state: TrustState) -> bool:
+    """True when the state is terminal for promotion purposes."""
+    return state in PINNED_STATES
 
 
 @dataclass(frozen=True)
@@ -78,7 +103,12 @@ def evaluate_promotion(current: TrustState, evidence: TrustEvidence) -> TrustSta
 
     Any recorded failure demotes straight to quarantine. Missing or failed
     evidence leaves the current state untouched (no accidental promotion).
+    A **pinned** state (:attr:`TrustState.REFUTED`, :attr:`TrustState.UNKNOWN`)
+    is never promoted and never demoted by evidence: the host's verification
+    result stands until an operator explicitly changes it.
     """
+    if is_pinned(current):
+        return current
     if evidence.failures > 0:
         return TrustState.QUARANTINED
     if not evidence.clean:
@@ -88,6 +118,24 @@ def evaluate_promotion(current: TrustState, evidence: TrustEvidence) -> TrustSta
     if current is TrustState.PROBATION and evidence.trials >= TRUSTED_TRIALS:
         return TrustState.TRUSTED
     return current
+
+
+def apply_verdict(current: TrustState, verdict: str) -> TrustState:
+    """Fold a host verification verdict into the ladder.
+
+    ``PROVED`` changes nothing by itself - a proof is the *evidence*, and the
+    evidence ladder still decides how far the actor may climb. ``REFUTED`` and
+    ``UNKNOWN`` pin the actor immediately: they are the host's word, and no
+    plugin, learner, or self-report can overturn them.
+    """
+    normalized = str(verdict or "").strip().upper()
+    if normalized == "PROVED":
+        return current
+    if normalized == "REFUTED":
+        return TrustState.REFUTED
+    if normalized == "UNKNOWN":
+        return TrustState.UNKNOWN
+    raise ValueError(f"invalid verdict {verdict!r}; expected PROVED, REFUTED, or UNKNOWN")
 
 
 def demote(reason: str | None = None) -> TrustState:
