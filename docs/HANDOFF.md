@@ -1653,3 +1653,31 @@ HANDOFF
 **Status:** done
 **Next:** awaiting review
 **Needs:** none
+
+### 2026-12-14 15:18 UTC - xenom
+**Task:** Hybrid programmatic tool calling. One `run_tool_script` turn runs a bounded Python script that calls the workspace tools through a host-side loopback bridge, so a multi-step coding loop costs one ReAct turn instead of one completion per tool call. Plan-first gate `plan-67e5001e917b` (9 steps) covers every edit.
+**What shipped:**
+- `programmatic_tool_runner.py` (new): `127.0.0.1` ephemeral RPC bridge with a random per-run token; host-enforced allowlist of 15 workspace read/write/verify tools; at most 20 sub-calls; `timeout_s` clamped to 30 s; stdout truncated to 6000 chars; result `{output, duration_ms, sub_calls}` plus `error` only on non-zero exit, timeout, exception or hard bridge error - so a successful run whose stdout prints an expected `ValueError:` stays a success.
+- `run_tool_script` tool and handler (`extended_tools.py`), bound to `executor.execute` in `container.py`. `RegistryBackedToolExecutor` carries the turn's SSE sink into the runner, so every sub-call emits live `tool_script` start/end frames.
+- Quality gate reads `sub_calls`: latest outcome per sub-call tool, a failure cleared only by a later success of the same tool (or verification), an outer script error marks the wrapper failed; injection disarm and approval withholding unchanged. Approval-required results still fail exactly as on a direct call.
+- `process_message.py`: the tool is selected for work turns only, sub-call names are appended to `tools_used`, a compact sub-call observation survives observation truncation for the gate, and the textual `TOOL_CALL` parser now uses a real JSON decoder (`strict=False`, `raw_decode`). Before that, a valid script's raw newlines and dict/set/f-string braces made it an "unparseable reply" three times, and the turn fell back to a synthesized report.
+- Prompt: a batching rule (direct tools for 1-2 lookups; one script for a dependent edit -> run -> fix loop; `read_files` for plain reads) plus the tool section and example. The 4 bridge env vars are documented in the ops table, so the env-var guard stays green.
+**Files:** new `src/nexus/infrastructure/adapters/sandbox/programmatic_tool_runner.py`, `tests/unit/test_programmatic_tool_runner.py` (12 tests); modified `application/cortex/process_message.py`, `application/cortex/react_prompt.py`, `domain/value_objects/execution_quality.py`, `infrastructure/adapters/execution/extended_tools.py`, `infrastructure/adapters/execution/registry_tool_executor.py`, `infrastructure/di/container.py`, `tests/unit/test_execution_quality.py` (+4), `tests/unit/test_tool_selection.py` (+2), `docs/architecture-map.md`, `docs/HANDOFF.md`
+**Status:** done
+**Verify:** `python -m pytest tests/unit tests/eval -q` = **2133 passed, 4 skipped, 1 xfailed** (497.00 s). Runner suite 12 passed; parser regressions cover raw newlines/braces, an unbalanced brace inside a string, and two markers after a script payload. ruff: zero new findings vs `HEAD` - identical counts on every touched file (process_message 1, react_prompt 1, extended_tools 18, container 10; quality/executor/tests clean). All config read by the code is documented (`tests/eval/test_docs_env_vars.py` 21 passed).
+**Live (same 5-turn stm-demo session, workspace `projects/nexus-training-coding-result`, Nemotron 3 Ultra, :8000 restarted):**
+- Before the parser fix: 108.9 / 96.5 / 362.0 / 154.4 / 9.0 s, 12/7/26/7/0 tool calls, 13/9/31/9/1 thoughts; a repeat run degraded on T2 with "unparseable reply 3 times".
+- Final run after the parser fix: **171.9 / 132.8 / 334.8 / 25.1 / 26.2 s**, 11/7/9/1/0 tool calls, 12/8/10/2/1 thoughts, **0 degraded, 0 marker leaks, 0 quality repairs, 5/5 HTTP 200**. T3/T4 dropped from 26 to 9 calls and 154 to 25 s.
+- `run_tool_script` was chosen 0/5 times on its own: Ultra prefers direct tools and `read_files` on these prompts. An explicit "use run_tool_script" request does run it end to end (bridge, sub-call events, `tools_used`). Provider latency dominates (10-30 s per completion), so wall time did not reach the 2026-11-23 14.9/35.0/11.4/8.1/5.5 s baseline; the tool-call count is what improved.
+- Factual: "Who is the physics teacher at DAV School Jaddupur Bhabua?" -> correct Arvind Prajapati, 11.0 s, 0 tools, 1 thought. Memory: teach "BlueFin-42 / 2027-03-09" -> restart -> new session recalled both with the memory date (44.0 s, 7 memories).
+**Next:** the honest gap is adoption - static guidance is not enough on Ultra. A follow-up should add a deterministic one-line nudge after the second direct call in a dependent work loop (a hint, never a force) and re-measure. Do not widen the host allowlist to shell or network tools.
+**Needs:** none
+
+```
+HANDOFF
+  task: hybrid programmatic tool calling (run_tool_script) with a host-mediated bridge, sub-call quality evidence and live SSE events
+  branch: work/opencode-claude-theme-toolcalling
+  files: programmatic_tool_runner.py + test_programmatic_tool_runner.py (new); process_message.py, react_prompt.py, execution_quality.py, extended_tools.py, registry_tool_executor.py, container.py, test_execution_quality.py, test_tool_selection.py, docs/architecture-map.md (+ this entry)
+  verify: full suite 2133 passed / 4 skipped / 1 xfailed; ruff zero new findings vs HEAD; live 5-turn session 5/5 non-degraded, 0 leaks, 0 repairs; explicit script call runs end to end; memory survives a restart
+  notes: the bridge is fail-closed (host allowlist, approvals, 20-call cap, 30s clamp) and sub-calls are judged by the quality gate. Adoption is the open item: Ultra did not choose the script on its own, so the next change is a bounded nudge, not a wider tool surface.
+```

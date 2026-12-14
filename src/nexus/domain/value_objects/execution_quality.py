@@ -1097,7 +1097,7 @@ def _observation_texts(observations: Sequence[Any]) -> list[str]:
 def _latest_observations_by_tool(observations: Sequence[str]) -> list[tuple[int, str]]:
     """The latest observation of each tool, in the order those observations happened."""
     latest: dict[str, tuple[int, str]] = {}
-    for index, text in enumerate(observations):
+    for index, text in enumerate(_with_sub_calls(observations)):
         match = _TOOL_OUTPUT_NAME_RE.search(text)
         key = match.group(1) if match else f"__unframed_{index}"
         latest[key] = (index, text)
@@ -1108,6 +1108,50 @@ def _observation_tool_name(text: str) -> str:
     """The tool an observation came from ("" when it is not framed)."""
     match = _TOOL_OUTPUT_NAME_RE.search(text)
     return match.group(1) if match else ""
+
+
+def _sub_calls_of(text: str) -> list[dict[str, Any]]:
+    """The sub-calls recorded inside a ``run_tool_script`` observation.
+
+    The outer script is one tool call, but the work it did is the list of
+    workspace tools it actually ran. The quality gate has to judge those, not
+    the wrapper: a script can exit 0 after a failed edit that was never fixed.
+    """
+    if _observation_tool_name(text) != "run_tool_script":
+        return []
+    data = _payload_mapping(_observation_payload(text))
+    if data is None:
+        return []
+    calls = data.get("sub_calls")
+    if not isinstance(calls, list):
+        return []
+    return [
+        entry
+        for entry in calls
+        if isinstance(entry, Mapping) and str(entry.get("tool") or "").strip()
+    ]
+
+
+def _sub_call_observations(text: str) -> list[str]:
+    """Frame each sub-call as its own observation so per-tool outcomes work."""
+    framed: list[str] = []
+    for entry in _sub_calls_of(text):
+        tool = str(entry.get("tool") or "").strip()
+        body: dict[str, Any] = {"ok": entry.get("ok") is not False, "nexus_sub_call": True}
+        error = str(entry.get("error") or "").strip()
+        if error:
+            body["error"] = error[:500]
+        framed.append(f'<tool_output name="{tool}">\n{json.dumps(body)}\n</tool_output>')
+    return framed
+
+
+def _with_sub_calls(observations: Sequence[str]) -> list[str]:
+    """Expand programmatic-tool observations before per-tool bookkeeping."""
+    expanded: list[str] = []
+    for text in observations:
+        expanded.extend(_sub_call_observations(text))
+        expanded.append(text)
+    return expanded
 
 
 def _contradicting_failure(observations: Sequence[str]) -> str | None:
@@ -1128,6 +1172,13 @@ def _contradicting_failure(observations: Sequence[str]) -> str | None:
             continue
         failed_tool = _observation_tool_name(text)
         failed_is_verification = failed_tool in _VERIFICATION_TOOLS
+        payload_data = _payload_mapping(_observation_payload(text))
+        # A failed sub-call inside a script is only resolved by a later
+        # success of that same tool (or verification). An unrelated read that
+        # happened afterwards did not fix the failed edit.
+        strict_sub_call = bool(
+            isinstance(payload_data, dict) and payload_data.get("nexus_sub_call")
+        )
         superseded = False
         for later_index, later_text in entries:
             if later_index <= index:
@@ -1136,6 +1187,8 @@ def _contradicting_failure(observations: Sequence[str]) -> str | None:
                 continue
             later_tool = _observation_tool_name(later_text)
             if failed_is_verification and later_tool not in _VERIFICATION_TOOLS:
+                continue
+            if strict_sub_call and not failed_is_verification and later_tool != failed_tool:
                 continue
             superseded = True
             break
@@ -1192,7 +1245,7 @@ def _latest_observation_per_tool(observations: Sequence[str]) -> list[str]:
     """
     latest: dict[str, str] = {}
     order: list[str] = []
-    for index, text in enumerate(observations):
+    for index, text in enumerate(_with_sub_calls(observations)):
         match = _TOOL_OUTPUT_NAME_RE.search(text)
         key = match.group(1) if match else f"__unframed_{index}"
         if key not in latest:
@@ -1658,9 +1711,18 @@ def assess_response_quality(
     candidate = str(answer or "").strip()
     lower = candidate.lower()
     brief = profile.brief
-    tools = tuple(dict.fromkeys(str(tool) for tool in tools_used if str(tool)))
-    tool_set = set(tools)
     observation_texts = _observation_texts(observations)
+    sub_call_tools = [
+        str(entry.get("tool"))
+        for text in observation_texts
+        for entry in _sub_calls_of(text)
+    ]
+    tools = tuple(
+        dict.fromkeys(
+            [str(tool) for tool in tools_used if str(tool)] + sub_call_tools
+        )
+    )
+    tool_set = set(tools)
     word_count = len(re.findall(r"\S+", candidate))
     issues: list[QualityIssue] = []
     checks: list[str] = []

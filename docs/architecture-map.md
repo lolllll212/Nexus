@@ -313,13 +313,13 @@ file, the line, a snippet and the score. `graph_index` rebuilds the graph
 from the files on every call, so it never goes stale. `memory_score` ranks
 the candidates it is handed.
 
-## Built-in tools (106)
+## Built-in tools (107)
 
 Registered by `BuiltinToolRegistry(default_builtin_tools())`; handlers live in
 `infrastructure/adapters/execution/extended_tools.py`.
 
 `todo_write`, `todo_read`, `use_skill`, `web_search`, `web_fetch`, `web_markdown`, `deep_research`, `inspect_local_web`, `calculator`, `run_python`,
-`run_shell`, `read_file`,
+`run_tool_script`, `run_shell`, `read_file`,
 `write_file`, `list_directory`, `edit_file`, `delete_file`, `create_directory`,
 `create_repository`, `project_scan`, `find_files`, `directory_tree`,
 `read_files`, `file_outline`, `find_symbol`, `code_diagnostics`, `git_diff`,
@@ -678,6 +678,10 @@ fact, restart. The file is the record; the database is a cache of it.
 | `NEXUS_PATTERN_INTERVAL_SECONDS` | Seconds between pattern-detection runs (`1800`). |
 | `NEXUS_PLUGINS_DIR` | Directory scanned by `PluginLoader` (`plugins`). |
 | `NEXUS_WORKSPACE_ROOT` | Root directory the file tools are confined to (`.`). |
+| `NEXUS_TOOL_BRIDGE_HOST` | Set by `programmatic_tool_runner.py` for the `run_tool_script` child process: the loopback host of the host-side tool bridge (`127.0.0.1`). Not an operator knob. |
+| `NEXUS_TOOL_BRIDGE_PORT` | Set alongside it: the ephemeral port the bridge bound for this one script run. |
+| `NEXUS_TOOL_BRIDGE_TOKEN` | Set alongside it: the random per-run token the bridge requires on every sub-call. Never log it. |
+| `NEXUS_TOOL_BRIDGE_TIMEOUT` | Set alongside it: the script's remaining wall-clock budget plus slack, used as the child's socket timeout. |
 | `NEXUS_WEBHOOK_URL` | Resolved into `config.webhook_url`, consumed by `scripts/notify.py` webhook delivery (daemon-thread, 5s socket timeout, 10s hard join). |
 | `NEXUS_LOG_BUFFER_LINES` | Per-process ring buffer of captured stdout/stderr lines (`1000`), served by `GET /api/v1/processes/{id}/logs`. |
 | `NEXUS_REAP_ON_SHUTDOWN` | Terminate supervised children when the API process exits (`true`). `false` leaves long-running jobs alive across restarts. |

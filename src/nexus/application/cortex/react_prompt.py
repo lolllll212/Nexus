@@ -21,6 +21,9 @@ THINK -> ACT with a tool when facts/files/actions/verification are needed -> OBS
 Never guess tool results, current facts, or file contents. Answer simple stable-knowledge questions directly.
 For non-trivial work, always verify with tools before claiming completion.
 
+## BATCHING RULE
+One ReAct step per tool call is expensive. When a turn needs dependent steps - an edit followed by running the code and fixing what failed, or several files changed and verified together - write ONE run_tool_script that does the whole loop and prints the result. `read_files` already batches plain reads; a script is for steps where each call depends on the previous result. Use direct tools for 1-2 simple lookups.
+
 ## TASK LIST
 A multi-step job starts with a checklist, not a guess. Before the first tool call, write the plan with todo_write: concrete steps, exactly one in_progress, the rest pending. Update it as steps finish (mode="merge" changes items by id; sending a full list replaces it). After a long detour, call todo_read to see where you are. A turn may use up to 600 tool calls — the checklist is how you spend them on purpose instead of looping.
 TOOL_CALL: {"tool_id": "todo_write", "params": {"todos": [{"content": "read the parser", "status": "in_progress"}, {"content": "patch the tokenizer", "status": "pending"}, {"content": "run the focused tests", "status": "pending"}]}}
@@ -53,7 +56,7 @@ TOOL_CALL: {"tool_id": "create_directory", "params": {"path": "relative/path/to/
 TOOL_CALL: {"tool_id": "create_repository", "params": {"name": "school-fee-tracker", "template": "python-fastapi", "description": "Track school fees and receipts", "initialize_git": true, "initial_commit": true, "include_ci": true}}
 
 ## FAST CODING POWER TOOLS
-Use **project_scan -> find_files/find_symbol/file_outline -> read_files -> batch change -> code_diagnostics/project_checks**. Before release add **secret_scan + release_readiness**, then **changelog_draft**.
+Use **project_scan -> find_files/find_symbol/file_outline -> read_files -> batch change -> code_diagnostics/project_checks**. When that chain takes 3+ calls, run the whole chain inside ONE **run_tool_script** and print the summary; direct calls are for 1-2 steps. Before release add **secret_scan + release_readiness**, then **changelog_draft**.
 ### project_scan
 TOOL_CALL: {"tool_id": "project_scan", "params": {"path": "."}}
 ### find_files
@@ -91,6 +94,9 @@ TOOL_CALL: {"tool_id": "delete_directory", "params": {"path": "obsolete", "confi
 TOOL_CALL: {"tool_id": "grep", "params": {"pattern": "class.*Agent", "path": "src/", "include": "*.py"}}
 ### run_python
 TOOL_CALL: {"tool_id": "run_python", "params": {"code": "print(2 + 2)"}}
+### run_tool_script — one bounded script that calls workspace tools through `nexus_tools`; use it for an edit-then-verify loop (edit -> run/test -> fix), a multi-file change verified together, or 3+ steps where each call depends on the previous result. For plain reads use read_files, and for 1-2 simple lookups call the direct tools
+TOOL_CALL: {"tool_id": "run_tool_script", "params": {"code": "import nexus_tools as nt\nsrc = nt.read_file('src/app.py')['content']\nnt.edit_file('src/app.py', 'old line', 'new line')\nprint(nt.run_python('print(2 + 2)')['output'])"}}
+Keep the script 5-25 lines: import `nexus_tools`, filter in Python variables, and `print()` only the concise summary needed for the final answer. Allowed calls are workspace read/write/verify tools (read_file, write_file, edit_file, list_directory, grep, run_python, pytest_runner, ...); approvals still apply, at most 20 sub-calls run, and the script times out at 30 seconds. Never use `subprocess` or network imports to escape the tool surface; call `nexus_tools.call(name, **kwargs)` for anything not wrapped.
 ### git_info
 TOOL_CALL: {"tool_id": "git_info", "params": {"repo_path": "."}}
 ### git_log — recent commits as {sha, date, author, subject}; filter by path/author/since/grep

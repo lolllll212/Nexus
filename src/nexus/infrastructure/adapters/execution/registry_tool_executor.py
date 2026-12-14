@@ -8,6 +8,7 @@ at their deployed endpoint. If a tool has no endpoint, it runs in the sandbox.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 from typing import Any
 
@@ -43,6 +44,13 @@ _APPROVAL_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 _DRY_RUN_APPROVAL_EXEMPT = {"write_files", "batch_edit_files"}
+
+# Per-turn live-event sink for programmatic tool scripts. The chat routes bind
+# it through the executor; the runner emits a start/finish event per sub-call so
+# the UI stays responsive while one script does many tool calls.
+_SCRIPT_EVENT_SINK: contextvars.ContextVar[Any] = contextvars.ContextVar(
+    "nexus_script_event_sink", default=None
+)
 
 
 def _as_json_string(value: Any) -> str:
@@ -382,6 +390,13 @@ class RegistryBackedToolExecutor(ToolExecutor):
         self._file_locks: dict[str, asyncio.Lock] = {}
         self._locks_guard = asyncio.Lock()
 
+    def bind_script_events(self, sink: Any) -> contextvars.Token:
+        """Bind the current turn's SSE sink for ``run_tool_script`` events."""
+        return _SCRIPT_EVENT_SINK.set(sink)
+
+    def reset_script_events(self, token: contextvars.Token) -> None:
+        _SCRIPT_EVENT_SINK.reset(token)
+
     async def _file_lock_for(self, path: str | None) -> asyncio.Lock | None:
         """Return a per-path asyncio lock for mutating file operations."""
         if not path:
@@ -460,6 +475,19 @@ class RegistryBackedToolExecutor(ToolExecutor):
 
         # Built-in or dynamically registered native handler
         if tool_id in self._builtins:
+            if tool_id == "run_tool_script":
+                # Hand the turn's sink to the runner for the duration of this
+                # call; sub-call events stream while the script is running.
+                from nexus.infrastructure.adapters.sandbox.programmatic_tool_runner import (
+                    reset_event_sink,
+                    set_event_sink,
+                )
+
+                token = set_event_sink(_SCRIPT_EVENT_SINK.get())
+                try:
+                    return await self._builtins[tool_id](params)
+                finally:
+                    reset_event_sink(token)
             return await self._builtins[tool_id](params)
 
         # Deployed endpoint

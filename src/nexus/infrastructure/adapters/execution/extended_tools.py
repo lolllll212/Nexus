@@ -85,6 +85,7 @@ from nexus.infrastructure.adapters.security.ssrf import safe_http_fetch_detailed
 
 _AUTONOMY_POLICY: Any = None
 _DEFAULT_SANDBOX: Any = None
+_TOOL_INVOKER: Any = None
 _SKILL_SERVICE: Any = None
 _TRUST_BOUNDARY: Any = None
 _COMPUTER_USE_SERVICE: Any = None
@@ -182,6 +183,21 @@ def get_autonomy_policy() -> Any:
 def set_default_sandbox(sandbox: Any) -> None:
     global _DEFAULT_SANDBOX
     _DEFAULT_SANDBOX = sandbox
+
+
+def set_tool_invoker(invoker: Any) -> None:
+    """Bind the process-wide tool dispatcher used by ``run_tool_script``.
+
+    The programmatic runner must reach the same registry and approval gate as
+    a normal ReAct tool call, so the container hands it ``executor.execute``
+    instead of the runner importing an executor of its own.
+    """
+    global _TOOL_INVOKER
+    _TOOL_INVOKER = invoker
+
+
+def get_tool_invoker() -> Any:
+    return _TOOL_INVOKER
 
 
 def set_skill_service(service: Any) -> None:
@@ -1413,6 +1429,40 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "timed_out": {"type": "boolean"},
             "truncated": {"type": "boolean"},
             "duration_ms": {"type": "integer"},
+        },
+    },
+    {
+        "id": "run_tool_script",
+        "name": "run_tool_script",
+        "description": (
+            "Preferred way to do multi-step work: run ONE short Python script in the workspace "
+            "that calls NEXUS tools through nexus_tools (read_file, write_file, edit_file, "
+            "list_directory, grep, run_python, pytest_runner, project_checks, ...). Use this "
+            "instead of many direct tool calls for dependent steps: an edit followed by running "
+            "the code and fixing it, a multi-file change verified together, or 3+ calls where "
+            "each depends on the previous result. The script filters data in Python and prints "
+            "only the summary, so the loop costs one model turn instead of many. Plain reads are "
+            "cheaper with read_files; direct tools are better for 1-2 simple lookups. "
+            "Host-enforced limits: workspace read/write/verify tools only, 20 sub-calls, "
+            "30s timeout, approvals still required."
+        ),
+        "input": {
+            "code": {
+                "type": "string",
+                "description": (
+                    "Python script. Import nexus_tools and call nexus_tools.read_file(...), "
+                    "nexus_tools.edit_file(...), nexus_tools.run_python(...), or "
+                    "nexus_tools.call(name, **kwargs). Print only the concise summary."
+                ),
+            },
+            "timeout_s": {"type": "integer"},
+        },
+        "required": ["code"],
+        "output": {
+            "output": {"type": "string"},
+            "duration_ms": {"type": "integer"},
+            "sub_calls": {"type": "array"},
+            "error": {"type": "string"},
         },
     },
     {
@@ -5284,6 +5334,27 @@ async def _run_python(params: dict[str, Any]) -> dict[str, Any]:
     timeout = params.get("timeout", 30)
     sandbox = get_default_sandbox()
     return await sandbox.run_code(code, timeout=timeout)
+
+
+async def _run_tool_script(params: dict[str, Any]) -> dict[str, Any]:
+    """Execute one programmatic-tool script through the host bridge."""
+    invoker = get_tool_invoker()
+    if invoker is None:
+        return {
+            "output": "",
+            "duration_ms": 0,
+            "sub_calls": [],
+            "error": "run_tool_script is not bound to a tool executor",
+        }
+    from nexus.infrastructure.adapters.sandbox.programmatic_tool_runner import (
+        run_tool_script,
+    )
+
+    return await run_tool_script(
+        str(params.get("code") or ""),
+        timeout_s=params.get("timeout_s", 30),
+        invoker=invoker,
+    )
 
 
 async def _run_shell(params: dict[str, Any]) -> dict[str, Any]:
@@ -17319,6 +17390,7 @@ EXTENDED_HANDLERS: dict[str, Any] = {
     "inspect_local_web": inspect_local_web,
     "calculator": _calculator,
     "run_python": _run_python,
+    "run_tool_script": _run_tool_script,
     "run_shell": _run_shell,
     "read_file": _read_file,
     "write_file": _write_file,

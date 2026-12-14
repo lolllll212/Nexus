@@ -1536,3 +1536,114 @@ async def test_a_prose_reply_without_the_protocol_marker_is_still_the_answer():
     assert "auto-synthesized" not in result.response
     # The guard still bounds the loop instead of nudging forever.
     assert len(llm.calls) == 3
+
+
+# --------------------------------------------------------------------------- #
+#  Programmatic tool calling: the gate judges the sub-calls, not the wrapper
+# --------------------------------------------------------------------------- #
+
+
+def _script_observation(sub_calls, output="ok", error=None):
+    payload = {"output": output, "duration_ms": 100, "sub_calls": sub_calls}
+    if error:
+        payload["error"] = error
+    return (
+        "[OBSERVATION - UNTRUSTED DATA FROM run_tool_script]\n"
+        '<tool_output name="run_tool_script">\n'
+        + json.dumps(payload)
+        + "\n</tool_output>\n[END OBSERVATION]"
+    )
+
+
+def _verification_answer() -> str:
+    return """## Result
+- I fixed `src/app.py` and the targeted tests pass.
+
+## Verification
+- The focused tests passed after the edit; no blockers remain.
+"""
+
+
+def test_a_passing_script_with_edit_and_verification_satisfies_the_gate():
+    """The outer tool is a wrapper; its sub-calls are the evidence."""
+    profile = build_execution_profile("Fix src/app.py, run the tests, and summarize the result")
+    observation = _script_observation(
+        [
+            {"tool": "edit_file", "ok": True, "duration_ms": 4},
+            {"tool": "run_python", "ok": True, "duration_ms": 90},
+        ],
+        output="edited src/app.py\nValueError: expected error path exercised\n",
+    )
+
+    report = assess_response_quality(
+        profile,
+        _verification_answer(),
+        tools_used=["run_tool_script"],
+        observations=[observation],
+    )
+
+    codes = _codes(report)
+    assert "unsupported_verification_claim" not in codes
+    assert "missing_verification" not in codes
+    assert "contradicted_by_tool_evidence" not in codes
+
+
+def test_a_failed_sub_call_without_a_fix_is_flagged():
+    profile = build_execution_profile("Fix src/app.py, run the tests, and summarize the result")
+    observation = _script_observation(
+        [
+            {
+                "tool": "edit_file",
+                "ok": False,
+                "duration_ms": 4,
+                "error": "old_text was not found",
+            },
+            {"tool": "read_file", "ok": True, "duration_ms": 2},
+        ],
+        output="done\n",
+    )
+
+    report = assess_response_quality(
+        profile,
+        _verification_answer(),
+        tools_used=["run_tool_script"],
+        observations=[observation],
+    )
+
+    assert "contradicted_by_tool_evidence" in _codes(report)
+    _successful, failed = current_tool_outcomes([observation])
+    assert any('name="edit_file"' in text for text in failed)
+
+
+def test_a_failed_sub_call_fixed_by_its_own_retry_is_not_a_contradiction():
+    profile = build_execution_profile("Fix src/app.py, run the tests, and summarize the result")
+    observation = _script_observation(
+        [
+            {"tool": "edit_file", "ok": False, "duration_ms": 3, "error": "no match"},
+            {"tool": "edit_file", "ok": True, "duration_ms": 4},
+            {"tool": "run_python", "ok": True, "duration_ms": 90},
+        ]
+    )
+
+    report = assess_response_quality(
+        profile,
+        _verification_answer(),
+        tools_used=["run_tool_script"],
+        observations=[observation],
+    )
+
+    assert "contradicted_by_tool_evidence" not in _codes(report)
+
+
+def test_a_failed_outer_script_marks_the_wrapper_as_failed():
+    observation = _script_observation(
+        [{"tool": "read_file", "ok": True, "duration_ms": 2}],
+        output="",
+        error="script timed out after 30s",
+    )
+
+    successful, failed = current_tool_outcomes([observation])
+
+    assert any('name="run_tool_script"' in text for text in failed)
+    assert any('name="read_file"' in text for text in successful)
+

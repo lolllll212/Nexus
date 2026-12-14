@@ -1518,6 +1518,7 @@ class Container:
             set_memory_scoring_service,
             set_repo_search_service,
             set_skill_service,
+            set_tool_invoker,
             set_trust_boundary,
         )
         from nexus.infrastructure.adapters.execution.registry_tool_executor import RegistryBackedToolExecutor
@@ -1549,9 +1550,13 @@ class Container:
                 all_handlers.update(self.plugin_loader.handlers)
         self._plugin_infos = plugin_results
 
-        return RegistryBackedToolExecutor(
+        executor = RegistryBackedToolExecutor(
             self.tool_registry, self.sandbox, all_handlers, autonomy_policy=self.autonomy_policy
         )
+        # Programmatic tool scripts dispatch through the same registry and
+        # approval gate as ordinary ReAct tool calls.
+        set_tool_invoker(executor.execute)
+        return executor
 
     def _build_column_registry(self) -> CorticalColumnRegistry:
         from nexus.infrastructure.adapters.cognition import InMemoryCorticalColumnRegistry

@@ -538,6 +538,7 @@ class ProcessMessageUseCase:
         "list_directory",
         "create_directory",
         "run_python",
+        "run_tool_script",
         "run_shell",
         "grep",
         "project_scan",
@@ -2561,6 +2562,12 @@ class ProcessMessageUseCase:
                             previous_content = None
 
                     result: Any = None
+                    script_events_token: Any = None
+                    if tool_name == "run_tool_script" and on_event is not None:
+                        binder = getattr(self._executor, "bind_script_events", None)
+                        if callable(binder):
+                            # Live sub-call events use this turn's SSE sink.
+                            script_events_token = binder(on_event)
                     attempts = max(1, int(getattr(self, "_tool_retry_attempts", _TOOL_RETRY_ATTEMPTS)))
                     for attempt in range(attempts):
                         try:
@@ -2581,11 +2588,22 @@ class ProcessMessageUseCase:
                                 }
                             )
                         await asyncio.sleep(_TOOL_RETRY_BACKOFF_SECONDS * (attempt + 1))
+                    if script_events_token is not None:
+                        resetter = getattr(self._executor, "reset_script_events", None)
+                        if callable(resetter):
+                            resetter(script_events_token)
                     result_str = str(result)
                     # The gate's definition of failure, not "no error key":
                     # {"ok": false}, {"success": false} and a non-zero exit
                     # code are failures, and the model must be told so.
                     ok = not tool_result_failed(result)
+                    sub_calls = result.get("sub_calls") if isinstance(result, dict) else None
+                    if tool_name == "run_tool_script" and isinstance(sub_calls, list):
+                        # The turn's telemetry reports the work the script did,
+                        # not just the wrapper that did it.
+                        for sub_call in sub_calls:
+                            if isinstance(sub_call, dict) and sub_call.get("tool"):
+                                tools_used.append(str(sub_call["tool"]))
 
                     # Build an observation with an embedded hint when the tool
                     # errored, so the model can self-correct on the next turn.
@@ -2598,6 +2616,23 @@ class ProcessMessageUseCase:
                             result_str + (f"\n[HINT] {hint}" if hint else ""),
                         )
                     observations_for_quality.append(observation)
+                    if (
+                        tool_name == "run_tool_script"
+                        and isinstance(result, dict)
+                        and isinstance(result.get("sub_calls"), list)
+                    ):
+                        # Keep sub_calls visible to the quality gate even when
+                        # the framed observation is truncated: the compact copy
+                        # drops the bulk output and preserves the outcomes and
+                        # any outer error.
+                        compact = {
+                            key: value for key, value in result.items() if key != "output"
+                        }
+                        observations_for_quality.append(
+                            self._frame_observation(
+                                "run_tool_script", json.dumps(compact, default=str)
+                            )
+                        )
                     if on_event is not None:
                         await on_event({"type": "observation", "content": observation})
 
@@ -3848,29 +3883,47 @@ class ProcessMessageUseCase:
             if marker_idx == -1:
                 break
 
-            # Extract the JSON blob — find matching closing brace
+            # Extract the JSON blob. A real JSON decoder finds the end of the
+            # object without counting braces, so a run_tool_script `code`
+            # value may contain dict/set literals and f-string braces; the
+            # legacy brace counter treated those as structure and truncated a
+            # valid call. strict=False also accepts raw newlines inside the
+            # script string, which models routinely emit.
             start = marker_idx + len(marker)
-            snippet = reasoning[start:].strip()
-
-            depth = 0
-            end = 0
-            for i, ch in enumerate(snippet):
-                if ch == "{":
-                    depth += 1
-                elif ch == "}":
-                    depth -= 1
-                    if depth == 0:
-                        end = i + 1
-                        break
-
-            if end == 0:
-                raise InvalidToolCallError("Incomplete TOOL_CALL JSON: missing matching closing brace '}'")
-
-            json_str = snippet[:end]
+            raw_after = reasoning[start:]
+            snippet = raw_after.strip()
+            leading = len(raw_after) - len(raw_after.lstrip())
+            parsed: Any = None
+            consumed = 0
             try:
-                parsed = json.loads(json_str)
-            except json.JSONDecodeError as exc:
-                raise InvalidToolCallError(f"Malformed JSON in TOOL_CALL: {exc}") from exc
+                parsed, consumed = json.JSONDecoder(strict=False).raw_decode(snippet)
+            except json.JSONDecodeError:
+                parsed = None
+
+            if not isinstance(parsed, dict):
+                # Legacy fallback: match the first balanced brace pair.
+                depth = 0
+                end = 0
+                for i, ch in enumerate(snippet):
+                    if ch == "{":
+                        depth += 1
+                    elif ch == "}":
+                        depth -= 1
+                        if depth == 0:
+                            end = i + 1
+                            break
+
+                if end == 0:
+                    raise InvalidToolCallError(
+                        "Incomplete TOOL_CALL JSON: missing matching closing brace '}'"
+                    )
+
+                json_str = snippet[:end]
+                try:
+                    parsed = json.loads(json_str, strict=False)
+                except json.JSONDecodeError as exc:
+                    raise InvalidToolCallError(f"Malformed JSON in TOOL_CALL: {exc}") from exc
+                consumed = end
 
             if not isinstance(parsed, dict):
                 raise InvalidToolCallError("TOOL_CALL content must be a JSON object")
@@ -3881,7 +3934,7 @@ class ProcessMessageUseCase:
             calls.append({"tool_id": tool_id, "params": params})
 
             # Continue searching after this marker
-            search_from = marker_idx + len(marker) + end
+            search_from = start + leading + max(consumed, 1)
 
         return calls
 

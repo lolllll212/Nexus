@@ -114,3 +114,15 @@ def test_a_nonsense_limit_falls_back_to_the_default():
     assert ProcessMessageUseCase._tool_limit(0, 48) == 1
     assert ProcessMessageUseCase._tool_limit(-5, 48) == 1
     assert ProcessMessageUseCase._tool_limit(12, 48) == 12
+
+
+def test_programmatic_tool_script_is_selected_on_a_coding_turn():
+    chosen = _selected("Fix the failing tests in projects/dav-school-fees and verify the fix")
+
+    assert "run_tool_script" in chosen
+
+
+def test_programmatic_tool_script_is_omitted_on_a_factual_turn():
+    chosen = _selected("Which editor does the user prefer, and which day do they deploy?")
+
+    assert "run_tool_script" not in chosen
