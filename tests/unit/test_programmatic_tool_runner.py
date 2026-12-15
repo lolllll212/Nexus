@@ -6,12 +6,18 @@ runner owns the subprocess and the bridge, and the fake owns the tool results.
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import json
 
 import pytest
 
 from nexus.infrastructure.adapters.sandbox.programmatic_tool_runner import (
+    DEFAULT_SCRIPT_TIMEOUT_SECONDS,
+    MAX_SCRIPT_OUTPUT_CHARS,
+    MAX_SCRIPT_TIMEOUT_SECONDS,
     MAX_SUB_CALLS_PER_SCRIPT,
+    _clamp_timeout,
     run_tool_script,
 )
 
@@ -224,6 +230,151 @@ print(json.dumps({"changed": 2, "verified": True}))
     result = await run_tool_script(script, timeout_s=10, invoker=FakeWorkspace())
 
     assert json.loads(result["output"]) == {"changed": 2, "verified": True}
+    assert result["sub_calls"] == []
+
+
+async def test_bulk_output_is_truncated_to_the_context_budget():
+    result = await run_tool_script('print("x" * 7000)', timeout_s=10, invoker=FakeWorkspace())
+
+    assert "error" not in result
+    assert "[truncated" in result["output"]
+    assert len(result["output"]) < MAX_SCRIPT_OUTPUT_CHARS + 200
+    assert result["output"].startswith("x")
+
+
+def test_the_timeout_is_clamped_between_one_and_thirty_seconds():
+    assert _clamp_timeout(0) == 1
+    assert _clamp_timeout(-5) == 1
+    assert _clamp_timeout(5) == 5
+    assert _clamp_timeout(999) == MAX_SCRIPT_TIMEOUT_SECONDS == 30
+    assert _clamp_timeout(None) == DEFAULT_SCRIPT_TIMEOUT_SECONDS
+    assert _clamp_timeout("not-an-int") == DEFAULT_SCRIPT_TIMEOUT_SECONDS
+
+
+async def test_concurrent_sub_calls_cannot_exceed_the_host_cap():
+    class SlowWorkspace(FakeWorkspace):
+        async def __call__(self, tool: str, params: dict) -> dict:
+            self.calls.append((tool, params))
+            await asyncio.sleep(0.05)
+            return {"content": "x", "total_lines": 1}
+
+    workspace = SlowWorkspace()
+    script = """
+import concurrent.futures
+import nexus_tools as nt
+
+def read_one(index):
+    try:
+        nt.read_file(f"f{index}.py")
+        return 1
+    except nt.NexusToolError:
+        return 0
+
+with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
+    done = sum(pool.map(read_one, range(30)))
+print(f"ran {done}")
+"""
+
+    result = await run_tool_script(script, timeout_s=10, invoker=workspace)
+
+    assert len(workspace.calls) == MAX_SUB_CALLS_PER_SCRIPT
+    assert len(result["sub_calls"]) == MAX_SUB_CALLS_PER_SCRIPT
+    assert all(call["tool"] == "read_file" for call in result["sub_calls"])
+    assert f"at most {MAX_SUB_CALLS_PER_SCRIPT}" in result["error"]
+    assert "ran 20" in result["output"]
+
+
+async def test_contextvars_reach_the_invoker_on_the_bridge_task():
+    tenant = contextvars.ContextVar("tenant", default="missing")
+    seen: list[str] = []
+
+    async def invoker(tool: str, params: dict) -> dict:
+        seen.append(tenant.get())
+        return {"content": "ok", "total_lines": 1}
+
+    token = tenant.set("tenant-A")
+    try:
+        result = await run_tool_script(
+            'import nexus_tools as nt\nprint(nt.read_file("demo.py")["content"])',
+            timeout_s=10,
+            invoker=invoker,
+        )
+    finally:
+        tenant.reset(token)
+
+    assert "error" not in result
+    assert seen == ["tenant-A"]
+    assert "ok" in result["output"]
+
+
+async def test_sub_calls_emit_live_start_and_end_events():
+    from nexus.infrastructure.adapters.sandbox.programmatic_tool_runner import (
+        reset_event_sink,
+        set_event_sink,
+    )
+
+    events: list[dict] = []
+
+    async def sink(event: dict) -> None:
+        events.append(dict(event))
+
+    token = set_event_sink(sink)
+    try:
+        result = await run_tool_script(HAPPY_SCRIPT, timeout_s=10, invoker=FakeWorkspace())
+    finally:
+        reset_event_sink(token)
+
+    assert "error" not in result
+    assert [(event["phase"], event["tool"], event.get("index")) for event in events] == [
+        ("start", "write_file", 0),
+        ("end", "write_file", 0),
+        ("start", "edit_file", 1),
+        ("end", "edit_file", 1),
+        ("start", "read_file", 2),
+        ("end", "read_file", 2),
+    ]
+    assert all(event["type"] == "tool_script" for event in events)
+    end_events = [event for event in events if event["phase"] == "end"]
+    assert all(event["ok"] is True and event["duration_ms"] >= 0 for event in end_events)
+
+
+async def test_run_python_helper_is_accepted_by_the_real_tool_schema():
+    from nexus.infrastructure.adapters.execution.builtin_tools import core_builtin_tools
+    from nexus.infrastructure.adapters.execution.registry_tool_executor import (
+        RegistryBackedToolExecutor,
+    )
+    from tests.fakes import FakeSandbox, FakeToolRegistry
+
+    registry = FakeToolRegistry()
+    for tool in core_builtin_tools():
+        await registry.register(tool)
+    executor = RegistryBackedToolExecutor(registry, FakeSandbox(), {})
+    script = """
+import nexus_tools as nt
+
+first = nt.run_python("print(1)")
+second = nt.run_python("print(2)", timeout=5)
+print(first["output"].strip())
+print(second["output"].strip())
+"""
+
+    result = await run_tool_script(script, timeout_s=10, invoker=executor.execute)
+
+    assert "error" not in result
+    assert [call["tool"] for call in result["sub_calls"]] == [
+        "run_python",
+        "run_python",
+    ]
+    assert all(call["ok"] for call in result["sub_calls"])
+    assert "Fake sandbox executed code successfully" in result["output"]
+
+
+async def test_a_missing_workspace_root_returns_a_structured_error(monkeypatch, tmp_path):
+    monkeypatch.setenv("NEXUS_WORKSPACE_ROOT", str(tmp_path / "does-not-exist"))
+
+    result = await run_tool_script("print('hi')", timeout_s=10, invoker=FakeWorkspace())
+
+    assert "workspace root is not a directory" in result["error"]
     assert result["sub_calls"] == []
 
 

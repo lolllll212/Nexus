@@ -1443,6 +1443,10 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "each depends on the previous result. The script filters data in Python and prints "
             "only the summary, so the loop costs one model turn instead of many. Plain reads are "
             "cheaper with read_files; direct tools are better for 1-2 simple lookups. "
+            "Example 3-line script:\n"
+            "import nexus_tools as nt\n"
+            "nt.edit_file('src/app.py', 'old line', 'new line')\n"
+            "print(nt.run_python('python -m pytest -q')['output'][-2000:])\n"
             "Host-enforced limits: workspace read/write/verify tools only, 20 sub-calls, "
             "30s timeout, approvals still required."
         ),

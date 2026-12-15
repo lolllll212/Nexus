@@ -103,7 +103,10 @@ def core_builtin_tools() -> list[Tool]:
             id="run_python",
             name="run_python",
             description="Execute Python code in a sandbox and return stdout/stderr.",
-            input_schema=JSONSchema(properties={"code": {"type": "string"}}, required=["code"]),
+            input_schema=JSONSchema(
+                properties={"code": {"type": "string"}, "timeout": {"type": "integer"}},
+                required=["code"],
+            ),
             output_schema=JSONSchema(properties={"output": {"type": "string"}, "error": {"type": "string"}}),
             status=ToolStatus.READY,
         ),

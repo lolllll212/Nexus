@@ -338,7 +338,11 @@ class _BridgeState:
             )
             return {"ok": False, "error": error}
 
+        # Reserve the slot before the first await: concurrent requests from
+        # script threads must not all pass the cap check and then append.
         index = len(self.sub_calls)
+        entry: dict[str, Any] = {"tool": tool, "ok": False, "duration_ms": 0}
+        self.sub_calls.append(entry)
         await self._emit(
             {
                 "type": "tool_script",
@@ -367,10 +371,9 @@ class _BridgeState:
             error = f"{type(exc).__name__}: {exc}"
 
         duration_ms = int((time.monotonic() - started) * 1000)
-        entry: dict[str, Any] = {"tool": tool, "ok": ok, "duration_ms": duration_ms}
+        entry.update({"tool": tool, "ok": ok, "duration_ms": duration_ms})
         if not ok and error:
             entry["error"] = error[:500]
-        self.sub_calls.append(entry)
         await self._emit(
             {
                 "type": "tool_script",
