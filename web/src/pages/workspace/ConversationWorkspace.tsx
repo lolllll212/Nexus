@@ -65,8 +65,20 @@ import {
   type ChatMessage,
   type Conversation,
   type MessageAttachment,
+  type ModelOption,
   type ToolRun,
 } from './workspaceData';
+import {
+  api,
+  type ChatRequest,
+  type ChatStreamEvent,
+  type HistoryMessageInput,
+  type ModelCatalogResponse,
+} from '../../services/api';
+import {
+  notifyWorkspaceStorageChange,
+  subscribeWorkspaceHydration,
+} from '../../services/workspaceSync';
 import {
   AgentMark,
   Button,
@@ -182,6 +194,108 @@ function buildSideAnswer(question: string): string {
     return 'High-risk tools pause for operator approval: shell.exec, computer.use, file.delete, and MCP mutations. Pending requests live under Approval Records.';
   }
   return 'Short answer: I checked the current context and the main thread is unaffected by this aside. Ask about tools, approvals, or anything in the transcript — the Main agent keeps working on the main task.';
+}
+
+/* ── Live backend bridge (feature-detected; seeded simulation stays fallback) ─ */
+
+interface LiveSessionSummary {
+  id: string;
+  title: string;
+  model?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface LiveSessionMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  created_at: string;
+}
+
+interface LiveWorkspaceApi {
+  getConversations?: (projectId?: string) => Promise<{ conversations: LiveSessionSummary[] }>;
+  getConversation?: (convId: string) => Promise<{
+    conversation: LiveSessionSummary;
+    messages: LiveSessionMessage[];
+  }>;
+  createConversation?: (data: {
+    project_id?: string;
+    title?: string;
+    session_id?: string;
+    model?: string;
+    messages?: HistoryMessageInput[];
+  }) => Promise<LiveSessionSummary>;
+  updateConversation?: (convId: string, data: { title?: string }) => Promise<unknown>;
+  deleteConversation?: (convId: string) => Promise<void>;
+  appendMessages?: (
+    convId: string,
+    messages: HistoryMessageInput[],
+    title?: string,
+  ) => Promise<unknown>;
+  streamChatEvents?: (
+    data: ChatRequest,
+    onEvent: (event: ChatStreamEvent) => void,
+    signal?: AbortSignal,
+  ) => Promise<void>;
+  sendMessage?: (data: ChatRequest) => Promise<Record<string, unknown>>;
+  getModelCatalog?: () => Promise<ModelCatalogResponse>;
+}
+
+function liveWorkspaceApi(): LiveWorkspaceApi {
+  return api as unknown as LiveWorkspaceApi;
+}
+
+const SEEDED_MODEL_IDS = new Set(MODEL_OPTIONS.map((option) => option.id));
+
+function modelOptionsFromCatalog(
+  catalog: ModelCatalogResponse | null | undefined,
+): ModelOption[] {
+  if (!catalog || !Array.isArray(catalog.models)) return [];
+  const mapped: ModelOption[] = [];
+  for (const raw of catalog.models) {
+    if (!raw || typeof raw.id !== 'string' || !raw.id) continue;
+    const contextWindow = typeof raw.context_window === 'number' ? raw.context_window : 0;
+    mapped.push({
+      id: raw.id,
+      name: raw.name || raw.id,
+      provider: raw.provider || 'NEXUS',
+      context:
+        contextWindow > 0
+          ? `${Math.round(contextWindow / 1000)}k context`
+          : raw.best_for || 'Model',
+      contextWindow,
+      description: raw.description || raw.best_for || '',
+    });
+  }
+  if (mapped.length > 0 && !mapped.some((option) => option.id === 'auto')) {
+    mapped.unshift({ ...MODEL_OPTIONS[0], id: 'auto' });
+  }
+  return mapped;
+}
+
+function summarizeToolParams(params: unknown): string {
+  if (params === null || params === undefined) return 'no parameters';
+  try {
+    const serialized = typeof params === 'string' ? params : JSON.stringify(params);
+    const flat = (serialized ?? '').replace(/\s+/g, ' ').trim();
+    return flat.length > 72 ? `${flat.slice(0, 69)}…` : flat || 'no parameters';
+  } catch {
+    return 'parameters';
+  }
+}
+
+function liveHistoryMessageFromChat(msg: ChatMessage, model?: string): HistoryMessageInput {
+  return {
+    id: msg.id,
+    role: msg.role,
+    content: msg.content,
+    timestamp: msg.createdAt,
+    ...(msg.role === 'assistant' && model ? { model } : {}),
+    ...(msg.toolRuns && msg.toolRuns.length > 0
+      ? { tools_used: msg.toolRuns.map((run) => run.tool) }
+      : {}),
+  };
 }
 
 function dateDividerLabel(iso: string): string {
@@ -585,11 +699,24 @@ const ConversationItem: React.FC<ConversationItemProps> = ({
 
 export const ConversationWorkspace: React.FC = () => {
   const toast = useToast();
+  const liveApi = liveWorkspaceApi();
+  const hasLiveHistory =
+    typeof liveApi.getConversations === 'function' && typeof liveApi.getConversation === 'function';
+  const hasLiveCreate = typeof liveApi.createConversation === 'function';
+  const hasLiveStream = typeof liveApi.streamChatEvents === 'function';
+  const liveHistoryMode =
+    hasLiveHistory || hasLiveCreate || typeof liveApi.deleteConversation === 'function';
   const [agents] = useStoredState<AgentConfig[]>(STORAGE_KEYS.agents, SEED_AGENTS);
   const [conversations, setConversations] = useStoredState<Conversation[]>(
     STORAGE_KEYS.conversations,
     () => SEED_CONVERSATIONS,
   );
+  const conversationsRef = useRef(conversations);
+  const localMutationRef = useRef(false);
+  const deletedConversationIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    conversationsRef.current = conversations;
+  }, [conversations]);
   const [selectedId, setSelectedId] = useState<string>(() => {
     if (typeof window === 'undefined') return SEED_CONVERSATIONS[0].id;
     try {
@@ -603,14 +730,31 @@ export const ConversationWorkspace: React.FC = () => {
     }
     return SEED_CONVERSATIONS[0].id;
   });
+  const selectedIdRef = useRef(selectedId);
 
   useEffect(() => {
+    selectedIdRef.current = selectedId;
+    const raw = JSON.stringify(selectedId);
     try {
-      window.localStorage.setItem(SELECTED_KEY, JSON.stringify(selectedId));
+      window.localStorage.setItem(SELECTED_KEY, raw);
     } catch {
       /* storage unavailable */
     }
+    notifyWorkspaceStorageChange(SELECTED_KEY, raw);
   }, [selectedId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    return subscribeWorkspaceHydration((key, raw) => {
+      if (key !== SELECTED_KEY || raw === null) return;
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (typeof parsed === 'string') setSelectedId(parsed);
+      } catch {
+        /* ignore malformed hydrated selection */
+      }
+    });
+  }, []);
 
   /* Repair persisted state from an interrupted stream on mount. */
   useEffect(() => {
@@ -644,6 +788,70 @@ export const ConversationWorkspace: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /* Hydrate conversations from the backend's durable history store. */
+  useEffect(() => {
+    if (!hasLiveHistory) return undefined;
+    const live = liveWorkspaceApi();
+    let alive = true;
+    const hydrate = async () => {
+      try {
+        const listed = await live.getConversations!();
+        if (!alive) return;
+        const sessions = Array.isArray(listed?.conversations) ? listed.conversations : [];
+        const detailed = await Promise.all(
+          sessions.map(async (session) => {
+            try {
+              const detail = await live.getConversation!(session.id);
+              return { session, messages: detail?.messages ?? [] };
+            } catch {
+              return { session, messages: [] as LiveSessionMessage[] };
+            }
+          }),
+        );
+        if (!alive || localMutationRef.current) return;
+        const known = conversationsRef.current;
+        const mapped: Conversation[] = detailed
+          .map(({ session, messages }) => {
+            const local = known.find((conv) => conv.id === session.id);
+            const agentId: AgentId = local?.agentId ?? 'main';
+            return {
+              id: session.id,
+              title: session.title || 'Untitled conversation',
+              agentId,
+              createdAt: session.created_at || nowIso(),
+              updatedAt: session.updated_at || session.created_at || nowIso(),
+              ...(local?.pinned ? { pinned: true } : {}),
+              messages: messages
+                .filter((msg) => msg.role === 'user' || msg.role === 'assistant')
+                .map((msg) => ({
+                  id: msg.id,
+                  role: msg.role as 'user' | 'assistant',
+                  content: msg.content ?? '',
+                  createdAt: msg.created_at || nowIso(),
+                  ...(msg.role === 'assistant' ? { agentId } : {}),
+                })),
+            };
+          })
+          .sort(
+            (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+          );
+        setConversations(mapped);
+        const current = selectedIdRef.current;
+        if (mapped.length > 0 && !mapped.some((conv) => conv.id === current)) {
+          setSelectedId(mapped[0].id);
+        } else if (mapped.length === 0) {
+          setSelectedId('');
+        }
+      } catch {
+        /* backend unavailable: keep local seeded conversations */
+      }
+    };
+    void hydrate();
+    return () => {
+      alive = false;
+    };
+  }, [hasLiveHistory, setConversations]);
+
   const [agentFilter, setAgentFilter] = useState<'all' | string>('all');
   const [filterOpen, setFilterOpen] = useState(false);
   const filterRef = useDismissable<HTMLDivElement>(filterOpen, () => setFilterOpen(false));
@@ -672,7 +880,27 @@ export const ConversationWorkspace: React.FC = () => {
   const sideScrollRef = useRef<HTMLDivElement | null>(null);
 
   const [modelId, setModelId] = useStoredState<string>(STORAGE_KEYS.model, MODEL_OPTIONS[0].id);
-  const selectedModel = modelById(modelId);
+  const [liveModels, setLiveModels] = useState<ModelOption[] | null>(null);
+  const modelOptions = liveModels ?? MODEL_OPTIONS;
+  const effectiveModelId = useMemo(() => {
+    if (!liveModels || liveModels.length === 0) return modelId;
+    if (modelId === 'nexus-auto' && liveModels.some((option) => option.id === 'auto')) {
+      return 'auto';
+    }
+    if (liveModels.some((option) => option.id === modelId)) return modelId;
+    return liveModels.find((option) => option.id === 'auto')?.id ?? liveModels[0].id;
+  }, [liveModels, modelId]);
+  const selectedModel =
+    modelOptions.find((option) => option.id === effectiveModelId) ??
+    modelById(effectiveModelId);
+  const requestModelForSend = useCallback((): string | undefined => {
+    if (liveModels && liveModels.length > 0) {
+      return liveModels.some((option) => option.id === effectiveModelId)
+        ? effectiveModelId
+        : undefined;
+    }
+    return SEEDED_MODEL_IDS.has(effectiveModelId) ? undefined : effectiveModelId;
+  }, [effectiveModelId, liveModels]);
   const [modelOpen, setModelOpen] = useState(false);
   const modelRef = useDismissable<HTMLDivElement>(modelOpen, () => setModelOpen(false));
 
@@ -682,6 +910,8 @@ export const ConversationWorkspace: React.FC = () => {
     phase: 'thinking' | 'tools' | 'writing';
   } | null>(null);
   const streamRef = useRef<{ convId: string; msgId: string } | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const sideGenerationRef = useRef(0);
   const timersRef = useRef<number[]>([]);
 
   const clearTimers = useCallback(() => {
@@ -698,7 +928,7 @@ export const ConversationWorkspace: React.FC = () => {
   }, []);
 
   const finalizeStream = useCallback(
-    (convId: string, msgId: string, toolStatus: 'success' | 'stopped') => {
+    (convId: string, msgId: string, toolStatus: 'success' | 'stopped' | 'error') => {
       setConversations((prev) =>
         prev.map((conv) => {
           if (conv.id !== convId) return conv;
@@ -731,6 +961,10 @@ export const ConversationWorkspace: React.FC = () => {
       clearTimers();
       const active = streamRef.current;
       streamRef.current = null;
+      if (abortRef.current) {
+        abortRef.current.abort();
+        abortRef.current = null;
+      }
       setStreamState(null);
       if (active) {
         finalizeStream(active.convId, active.msgId, 'stopped');
@@ -740,13 +974,38 @@ export const ConversationWorkspace: React.FC = () => {
     [clearTimers, finalizeStream, toast],
   );
 
+  /* Live model catalog (falls back to seeded options when unavailable). */
+  useEffect(() => {
+    const live = liveWorkspaceApi();
+    if (typeof live.getModelCatalog !== 'function') return undefined;
+    let cancelled = false;
+    void Promise.resolve()
+      .then(() => live.getModelCatalog!())
+      .then((catalog) => {
+        if (cancelled) return;
+        const options = modelOptionsFromCatalog(catalog);
+        if (options.length > 0) setLiveModels(options);
+      })
+      .catch(() => {
+        /* keep seeded model options */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   /* Cleanup on unmount. */
   useEffect(
     () => () => {
       timersRef.current.forEach((id) => window.clearTimeout(id));
       timersRef.current = [];
       if (sideTimerRef.current) window.clearTimeout(sideTimerRef.current);
+      sideGenerationRef.current += 1;
       streamRef.current = null;
+      if (abortRef.current) {
+        abortRef.current.abort();
+        abortRef.current = null;
+      }
     },
     [],
   );
@@ -839,6 +1098,7 @@ export const ConversationWorkspace: React.FC = () => {
   useEffect(() => {
     if (prevActiveRef.current === activeConversationId) return;
     prevActiveRef.current = activeConversationId;
+    sideGenerationRef.current += 1;
     setInput('');
     setAttachments([]);
     setSideMessages([]);
@@ -884,6 +1144,7 @@ export const ConversationWorkspace: React.FC = () => {
       updatedAt: now,
       messages: [],
     };
+    localMutationRef.current = true;
     setConversations((prev) => [conversation, ...prev]);
     setSelectedId(conversation.id);
     setAgentFilter('all');
@@ -893,6 +1154,57 @@ export const ConversationWorkspace: React.FC = () => {
     setMobileListOpen(false);
     pendingFocusRef.current = true;
     toast('New conversation started', 'info');
+
+    const live = liveWorkspaceApi();
+    if (typeof live.createConversation === 'function') {
+      void Promise.resolve()
+        .then(() =>
+          live.createConversation!({
+            title: conversation.title,
+            session_id: conversation.id,
+            model: requestModelForSend(),
+            messages: [],
+          }),
+        )
+        .then((created) => {
+          if (!created || !created.id || created.id === conversation.id) return;
+          if (deletedConversationIdsRef.current.has(conversation.id)) {
+            if (typeof live.deleteConversation === 'function') {
+              void Promise.resolve()
+                .then(() => live.deleteConversation!(created.id))
+                .catch(() => {
+                  /* ignore */
+                });
+            }
+            return;
+          }
+          const nextId = created.id;
+          setConversations((prev) =>
+            prev.map((conv) =>
+              conv.id === conversation.id
+                ? {
+                    ...conv,
+                    id: nextId,
+                    title: created.title || conv.title,
+                    createdAt: created.created_at || conv.createdAt,
+                    updatedAt: created.updated_at || conv.updatedAt,
+                  }
+                : conv,
+            ),
+          );
+          setSelectedId((prev) => (prev === conversation.id ? nextId : prev));
+          if (selectedIdRef.current === conversation.id) selectedIdRef.current = nextId;
+          if (streamRef.current?.convId === conversation.id) {
+            streamRef.current = { ...streamRef.current, convId: nextId };
+          }
+          setStreamState((prev) =>
+            prev && prev.convId === conversation.id ? { ...prev, convId: nextId } : prev,
+          );
+        })
+        .catch(() => {
+          /* keep the optimistic local conversation */
+        });
+    }
   };
 
   const handleTogglePin = (id: string) => {
@@ -911,12 +1223,20 @@ export const ConversationWorkspace: React.FC = () => {
 
   const commitRename = () => {
     if (!renamingId) return;
-    const current = conversations.find((conv) => conv.id === renamingId);
+    const id = renamingId;
+    const current = conversations.find((conv) => conv.id === id);
     const nextTitle = renameDraft.trim();
     if (current && nextTitle && nextTitle !== current.title) {
+      localMutationRef.current = true;
       setConversations((prev) =>
-        prev.map((conv) => (conv.id === renamingId ? { ...conv, title: nextTitle } : conv)),
+        prev.map((conv) => (conv.id === id ? { ...conv, title: nextTitle } : conv)),
       );
+      const live = liveWorkspaceApi();
+      if (typeof live.updateConversation === 'function') {
+        void Promise.resolve()
+          .then(() => live.updateConversation!(id, { title: nextTitle }))
+          .catch(() => toast('Could not sync rename to the server', 'error'));
+      }
       toast('Conversation renamed', 'success');
     }
     setRenamingId(null);
@@ -947,6 +1267,44 @@ export const ConversationWorkspace: React.FC = () => {
     setConversations((prev) => [copy, ...prev]);
     setSelectedId(copy.id);
     toast('Conversation duplicated', 'success');
+
+    const live = liveWorkspaceApi();
+    if (typeof live.createConversation === 'function') {
+      const requestModel = requestModelForSend();
+      void Promise.resolve()
+        .then(() =>
+          live.createConversation!({
+            title: copy.title,
+            session_id: copy.id,
+            model: requestModel,
+            messages: copy.messages.map((msg) =>
+              liveHistoryMessageFromChat(msg, requestModel),
+            ),
+          }),
+        )
+        .then((created) => {
+          if (!created || !created.id || created.id === copy.id) return;
+          const nextId = created.id;
+          setConversations((prev) =>
+            prev.map((item) =>
+              item.id === copy.id
+                ? {
+                    ...item,
+                    id: nextId,
+                    title: created.title || item.title,
+                    createdAt: created.created_at || item.createdAt,
+                    updatedAt: created.updated_at || item.updatedAt,
+                  }
+                : item,
+            ),
+          );
+          setSelectedId((prev) => (prev === copy.id ? nextId : prev));
+          if (selectedIdRef.current === copy.id) selectedIdRef.current = nextId;
+        })
+        .catch(() => {
+          /* keep the optimistic local copy */
+        });
+    }
   };
 
   const requestDelete = (ids: string[]) => {
@@ -957,10 +1315,16 @@ export const ConversationWorkspace: React.FC = () => {
   const confirmDelete = () => {
     if (!deleteRequest) return;
     const ids = deleteRequest.ids;
+    localMutationRef.current = true;
+    ids.forEach((id) => deletedConversationIdsRef.current.add(id));
     const activeStream = streamRef.current;
     if (activeStream && ids.includes(activeStream.convId)) {
       clearTimers();
       streamRef.current = null;
+      if (abortRef.current) {
+        abortRef.current.abort();
+        abortRef.current = null;
+      }
       setStreamState(null);
     }
     const remaining = conversations.filter((conv) => !ids.includes(conv.id));
@@ -976,6 +1340,17 @@ export const ConversationWorkspace: React.FC = () => {
       ids.length === 1 ? 'Conversation deleted' : `${ids.length} conversations deleted`,
       'success',
     );
+
+    const live = liveWorkspaceApi();
+    if (typeof live.deleteConversation === 'function') {
+      ids.forEach((id) => {
+        void Promise.resolve()
+          .then(() => live.deleteConversation!(id))
+          .catch(() => {
+            /* local deletion stands */
+          });
+      });
+    }
   };
 
   const toggleBulk = (id: string) => {
@@ -993,6 +1368,262 @@ export const ConversationWorkspace: React.FC = () => {
   };
 
   /* ── Composer + streaming ──────────────────────────────────────────────── */
+
+  const submitLiveMessage = (
+    convId: string,
+    agentId: AgentId,
+    now: string,
+    userMsg: ChatMessage,
+    userContent: string,
+    autoTitle: string | undefined,
+  ) => {
+    const msgId = uid('msg');
+    const assistantMsg: ChatMessage = {
+      id: msgId,
+      role: 'assistant',
+      agentId,
+      content: '',
+      createdAt: now,
+      streaming: true,
+    };
+    localMutationRef.current = true;
+    setConversations((prev) =>
+      prev.map((conv) => {
+        if (conv.id !== convId) return conv;
+        return {
+          ...conv,
+          title: autoTitle ?? conv.title,
+          updatedAt: now,
+          messages: [...conv.messages, userMsg, assistantMsg],
+        };
+      }),
+    );
+    setInput('');
+    setAttachments([]);
+    setModelOpen(false);
+
+    const requestModel = requestModelForSend();
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    abortRef.current = controller;
+    streamRef.current = { convId, msgId };
+    setStreamState({ convId, msgId, phase: 'thinking' });
+
+    let assistantContent = '';
+    const toolRuns: ToolRun[] = [];
+    const runIdsByKey = new Map<string, string>();
+    const runStartTimes = new Map<string, number>();
+    let streamError: string | null = null;
+    let finished = false;
+
+    const updateAssistant = (updater: (msg: ChatMessage) => ChatMessage) => {
+      setConversations((prev) =>
+        prev.map((conv) =>
+          conv.id === convId
+            ? {
+                ...conv,
+                messages: conv.messages.map((msg) =>
+                  msg.id === msgId ? updater(msg) : msg,
+                ),
+              }
+            : conv,
+        ),
+      );
+    };
+
+    const syncToolRuns = () => {
+      updateAssistant((msg) => ({
+        ...msg,
+        toolRuns: toolRuns.map((run) => ({ ...run })),
+      }));
+    };
+
+    const persistTurn = async () => {
+      if (deletedConversationIdsRef.current.has(convId)) return;
+      const live = liveWorkspaceApi();
+      if (typeof live.appendMessages !== 'function') return;
+      const messages: HistoryMessageInput[] = [
+        {
+          id: userMsg.id,
+          role: 'user',
+          content: userMsg.content,
+          timestamp: userMsg.createdAt,
+        },
+      ];
+      if (assistantContent.trim().length > 0) {
+        messages.push({
+          id: msgId,
+          role: 'assistant',
+          content: assistantContent,
+          timestamp: nowIso(),
+          ...(requestModel ? { model: requestModel } : {}),
+          ...(toolRuns.length > 0 ? { tools_used: toolRuns.map((run) => run.tool) } : {}),
+        });
+      }
+      // A stopped or failed turn with no assistant text persists the operator
+      // prompt only; otherwise both browser-id turns are stored so reloads
+      // keep the browser-minted message ids after server-side dedupe.
+      try {
+        await live.appendMessages(convId, messages, autoTitle);
+      } catch {
+        /* local state stays authoritative when history sync fails */
+      }
+    };
+
+    const finish = (status: 'success' | 'stopped' | 'error') => {
+      if (finished) return;
+      finished = true;
+      if (streamRef.current && streamRef.current.msgId === msgId) {
+        streamRef.current = null;
+        abortRef.current = null;
+        finalizeStream(convId, msgId, status);
+        setStreamState(null);
+      }
+      void persistTurn();
+    };
+
+    const handleEvent = (event: ChatStreamEvent) => {
+      if (finished) return;
+      if (!streamRef.current || streamRef.current.msgId !== msgId) return;
+      const type = event.type;
+      if (type === 'thought' || type === 'thinking') {
+        setStreamState((prev) =>
+          prev && prev.msgId === msgId ? { ...prev, phase: 'thinking' } : prev,
+        );
+        return;
+      }
+      if (type === 'tool_call' || type === 'tool_start') {
+        const toolId =
+          (typeof event.tool_id === 'string' && event.tool_id) ||
+          (typeof event.tool_name === 'string' && event.tool_name) ||
+          (typeof event.name === 'string' && event.name) ||
+          uid('tool');
+        const toolName =
+          (typeof event.tool_name === 'string' && event.tool_name) ||
+          (typeof event.name === 'string' && event.name) ||
+          toolId;
+        const summary = summarizeToolParams(event.params);
+        const existingId = runIdsByKey.get(toolId);
+        if (existingId) {
+          const existing = toolRuns.find((run) => run.id === existingId);
+          if (existing) existing.summary = summary;
+        } else {
+          const run: ToolRun = {
+            id: uid('run'),
+            tool: toolName,
+            summary,
+            status: 'running',
+          };
+          toolRuns.push(run);
+          runIdsByKey.set(toolId, run.id);
+          if (typeof event.tool_id === 'string' && event.tool_id) {
+            runIdsByKey.set(event.tool_id, run.id);
+          }
+          if (typeof event.tool_name === 'string' && event.tool_name) {
+            runIdsByKey.set(event.tool_name, run.id);
+          }
+          runStartTimes.set(run.id, Date.now());
+        }
+        syncToolRuns();
+        setStreamState((prev) =>
+          prev && prev.msgId === msgId ? { ...prev, phase: 'tools' } : prev,
+        );
+        return;
+      }
+      if (type === 'observation') {
+        const output =
+          typeof event.content === 'string' ? event.content : JSON.stringify(event);
+        const target =
+          [...toolRuns].reverse().find((run) => run.status === 'running') ??
+          toolRuns[toolRuns.length - 1];
+        if (target) {
+          target.output = output;
+          syncToolRuns();
+        }
+        return;
+      }
+      if (type === 'tool_end') {
+        const toolId =
+          (typeof event.tool_id === 'string' && event.tool_id) ||
+          (typeof event.tool_name === 'string' && event.tool_name) ||
+          '';
+        const key = runIdsByKey.get(toolId);
+        const target =
+          (key ? toolRuns.find((run) => run.id === key) : undefined) ??
+          [...toolRuns].reverse().find((run) => run.status === 'running') ??
+          toolRuns[toolRuns.length - 1];
+        if (target) {
+          const failed = event.status === 'error' || event.status === 'failed';
+          target.status = failed ? 'error' : 'success';
+          const started = runStartTimes.get(target.id);
+          target.durationMs = started ? Math.max(1, Date.now() - started) : 0;
+          syncToolRuns();
+        }
+        return;
+      }
+      if (type === 'answer') {
+        const chunkRaw = event.content ?? event.token ?? event.delta;
+        const chunk = typeof chunkRaw === 'string' ? chunkRaw : '';
+        if (chunk.length > 0) {
+          if (assistantContent && chunk.startsWith(assistantContent)) {
+            assistantContent = chunk;
+          } else {
+            assistantContent += chunk;
+          }
+          updateAssistant((msg) => ({
+            ...msg,
+            content: assistantContent,
+            streaming: true,
+          }));
+        }
+        setStreamState((prev) =>
+          prev && prev.msgId === msgId ? { ...prev, phase: 'writing' } : prev,
+        );
+        return;
+      }
+      if (type === 'error') {
+        const detail = event.content ?? event.error ?? event.message ?? 'Stream failed';
+        streamError = typeof detail === 'string' ? detail : JSON.stringify(detail);
+        const text = assistantContent
+          ? `${assistantContent}\n\n**Error:** ${streamError}`
+          : `**Error:** ${streamError}`;
+        assistantContent = text;
+        updateAssistant((msg) => ({ ...msg, content: text, streaming: false }));
+        finish('error');
+        controller?.abort();
+        return;
+      }
+      // `start`, `metadata`, `done`, etc. are reflected by stream completion.
+    };
+
+    const live = liveWorkspaceApi();
+    const request: ChatRequest = {
+      message: userContent,
+      session_id: convId,
+      ...(requestModel ? { model: requestModel } : {}),
+    };
+    void Promise.resolve()
+      .then(() => live.streamChatEvents!(request, handleEvent, controller?.signal))
+      .then(() => {
+        if (finished) return;
+        finish(controller?.signal.aborted ? 'stopped' : 'success');
+      })
+      .catch((error: unknown) => {
+        if (finished) return;
+        if (controller?.signal.aborted) {
+          finish('stopped');
+          return;
+        }
+        const detail =
+          error instanceof Error && error.message ? error.message : 'Stream failed';
+        if (!streamError) streamError = detail;
+        const text = assistantContent
+          ? `${assistantContent}\n\n**Error:** ${detail}`
+          : `**Error:** ${detail}`;
+        assistantContent = text;
+        updateAssistant((msg) => ({ ...msg, content: text, streaming: false }));
+        finish('error');
+      });
+  };
 
   const submitMessage = (textOverride?: string) => {
     if (!activeConversation) return;
@@ -1014,6 +1645,19 @@ export const ConversationWorkspace: React.FC = () => {
       createdAt: now,
       attachments: files.length > 0 ? files : undefined,
     };
+    if (hasLiveStream) {
+      const shouldAutoTitle =
+        activeConversation.title === 'New conversation' || !activeConversation.title.trim();
+      submitLiveMessage(
+        convId,
+        activeConversation.agentId,
+        now,
+        userMsg,
+        userContent,
+        shouldAutoTitle ? deriveConversationTitle(userContent) : undefined,
+      );
+      return;
+    }
     const simulated = buildSimulatedTools(activeConversation.agentId, userContent);
     const toolRuns: ToolRun[] = simulated.map((tool) => ({
       id: uid('run'),
@@ -1176,14 +1820,51 @@ export const ConversationWorkspace: React.FC = () => {
     setSideMessages((prev) => [...prev, { id: uid('side'), role: 'user', content: question }]);
     setSideInput('');
     setSideBusy(true);
-    if (sideTimerRef.current) window.clearTimeout(sideTimerRef.current);
+    if (sideTimerRef.current) {
+      window.clearTimeout(sideTimerRef.current);
+      sideTimerRef.current = null;
+    }
+    const generation = sideGenerationRef.current + 1;
+    sideGenerationRef.current = generation;
+    const appendAnswer = (content: string) => {
+      if (sideGenerationRef.current !== generation) return;
+      setSideMessages((prev) => [...prev, { id: uid('side'), role: 'assistant', content }]);
+      setSideBusy(false);
+    };
+    const live = liveWorkspaceApi();
+    if (typeof live.sendMessage === 'function') {
+      const requestModel = requestModelForSend();
+      void Promise.resolve()
+        .then(() =>
+          live.sendMessage!({
+            message: question,
+            ...(requestModel ? { model: requestModel } : {}),
+          }),
+        )
+        .then((response) => {
+          const candidate =
+            response && typeof response.response === 'string'
+              ? response.response
+              : response && typeof response.content === 'string'
+                ? response.content
+                : response && typeof response.answer === 'string'
+                  ? response.answer
+                  : '';
+          appendAnswer(candidate.trim() || buildSideAnswer(question));
+        })
+        .catch(() => {
+          appendAnswer(buildSideAnswer(question));
+        });
+      return;
+    }
     sideTimerRef.current = window.setTimeout(() => {
+      sideTimerRef.current = null;
+      if (sideGenerationRef.current !== generation) return;
       setSideMessages((prev) => [
         ...prev,
         { id: uid('side'), role: 'assistant', content: buildSideAnswer(question) },
       ]);
       setSideBusy(false);
-      sideTimerRef.current = null;
     }, 720);
   };
 
@@ -1591,7 +2272,7 @@ export const ConversationWorkspace: React.FC = () => {
                         {modelOpen ? (
                           <div className="aw-menu aw-model-menu" role="listbox" aria-label="Select model">
                             <p className="aw-menu-label">Model</p>
-                            {MODEL_OPTIONS.map((option) => (
+                            {modelOptions.map((option) => (
                               <button
                                 key={option.id}
                                 type="button"
@@ -1762,9 +2443,13 @@ export const ConversationWorkspace: React.FC = () => {
         open={Boolean(deleteRequest)}
         title={deleteTitle}
         description={
-          deleteCount === 1
-            ? 'This removes the conversation and its messages from this browser. This can’t be undone.'
-            : 'This removes the selected conversations and their messages from this browser. This can’t be undone.'
+          liveHistoryMode
+            ? deleteCount === 1
+              ? "This removes the conversation and its messages from synced workspace history. This can't be undone."
+              : "This removes the selected conversations and their messages from synced workspace history. This can't be undone."
+            : deleteCount === 1
+              ? "This removes the conversation and its messages from this browser. This can't be undone."
+              : "This removes the selected conversations and their messages from this browser. This can't be undone."
         }
         onClose={() => setDeleteRequest(null)}
         size="sm"

@@ -1756,3 +1756,24 @@ HANDOFF
   verify: web typecheck clean; vitest 34 passed (11 dashboard tests); vite build succeeded; Chrome screenshots light/dark desktop+mobile and secondary views captured with 0 console/page/request errors
   notes: plan-51af48a43c94 complete. Only the dashboard files and this handoff entry are staged/committed; root scratch scripts, projects/*, and other pre-existing dirty files were not touched.
 ```
+
+### 2026-12-16 17:14 UTC - xenom (opencode)
+**Task:** Fully wire the workspace dashboard (`/`) to real backend persistence and live NEXUS features (durable state sync, live conversations/SSE chat, live identity/overview, and live LLM/MCP/skill/tool catalogs) while preserving offline fallbacks. Plan `plan-e404ba3e3417` (7 steps) completed.
+**What shipped:**
+- `DashboardStateStore` (`src/nexus/infrastructure/adapters/persistence/dashboard_state_store.py`): atomic JSON persistence under `NEXUS_DASHBOARD_STATE_PATH`, tenant/user-scoped documents, whitelisted sections, per-section and total byte caps, `memory`/empty ephemeral mode. Container wiring plus `_wire_skill_card_source()` advertising installed skills on the A2A card (`/v1/a2a/skills`).
+- `/api/dashboard`: `GET/PUT/DELETE /api/dashboard/state`, `DELETE /api/dashboard/state/{section}`, and `GET /api/dashboard/overview` (live identity, health, tools, MCP, skills, models, projects, conversations, memory, costs), registered in `main.py`; `docs/architecture-map.md` documents the env var and route module.
+- Frontend: feature-detected API client methods and `streamChatEvents`; `workspaceSync.ts` hydration + debounced state PUTs + sync status; `useStoredState` hydration; `WorkspaceChrome` identity + sync pill; `ConversationWorkspace` live history/create/rename/duplicate/delete, SSE assistant streaming with thought/tool/observation mapping, abort, turn persistence, live model catalog, side questions; `SystemViews` live LLM providers/models, MCP runtime card, A2A skills, tool catalog and live playground execution; `AssetViews` Workspace live overview card. Existing offline/seeded fallbacks remain when API methods are absent or fail.
+- Tests: new `tests/unit/test_dashboard_state_api.py` (9 tests) and `web/src/__tests__/workspace-dashboard-live.test.tsx` (3 tests); existing 11 hermetic dashboard tests remain unchanged.
+**Files:** `src/nexus/infrastructure/adapters/persistence/dashboard_state_store.py`, `src/nexus/infrastructure/api/routes/dashboard.py`, `src/nexus/infrastructure/api/main.py`, `src/nexus/infrastructure/di/container.py`, `tests/unit/test_dashboard_state_api.py`, `web/src/services/{api.ts,workspaceSync.ts}`, `web/src/pages/WorkspaceDashboard.tsx`, `web/src/pages/workspace/{ViewPrimitives.tsx,WorkspaceChrome.tsx,ConversationWorkspace.tsx,AssetViews.tsx,SystemViews.tsx,workspace-dashboard.css}`, `web/src/__tests__/workspace-dashboard-live.test.tsx`, `docs/architecture-map.md`, `docs/HANDOFF.md`
+**Status:** done
+**Verify:** backend `pytest tests/unit/test_dashboard_state_api.py tests/unit/test_a2a.py tests/unit/test_skills.py tests/unit/test_mcp_bridge.py tests/unit/test_workspace_cockpit.py tests/eval/test_architecture_map.py tests/eval/test_docs_env_vars.py -q` = **128 passed**; ruff clean on changed/new Python files; black clean on new Python files and container additions. Frontend: `npm run typecheck` clean, `npx vitest run` = **37 passed (6 files)**, `npm run build` succeeded. Repo-wide pre-existing drift remains (full `ruff`/`black`/`mypy` fail on unrelated files; full 2246-test pytest run exceeded 600s baseline).
+**Needs:** none
+
+```
+HANDOFF
+  task: fully wire workspace dashboard to durable backend state, live SSE conversations, live catalogs, identity, and overview
+  branch: work/opencode-claude-theme-toolcalling
+  files: src/nexus/infrastructure/adapters/persistence/dashboard_state_store.py, src/nexus/infrastructure/api/routes/dashboard.py, src/nexus/infrastructure/api/main.py, src/nexus/infrastructure/di/container.py, tests/unit/test_dashboard_state_api.py, web/src/services/api.ts, web/src/services/workspaceSync.ts, web/src/pages/WorkspaceDashboard.tsx, web/src/pages/workspace/{ViewPrimitives.tsx,WorkspaceChrome.tsx,ConversationWorkspace.tsx,AssetViews.tsx,SystemViews.tsx,workspace-dashboard.css}, web/src/__tests__/workspace-dashboard-live.test.tsx, docs/architecture-map.md, docs/HANDOFF.md
+  verify: backend targeted pytest 128 passed; ruff clean on changed/new Python; black clean on new files; web typecheck clean; vitest 37 passed (6 files); vite build succeeded
+  notes: plan-e404ba3e3417 complete (7/7). Full-repo lint/black/mypy errors are pre-existing in unrelated files; full pytest baseline exceeds 600s. Root scratch files, projects/*, and unrelated dirty files were not touched.
+```

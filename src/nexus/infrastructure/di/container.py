@@ -374,6 +374,11 @@ class Config:
     history_path: str = field(
         default_factory=lambda: os.getenv("NEXUS_HISTORY_PATH", "data/chat_history.json")
     )
+    # ---- Dashboard state (workspace UI persistence) ----
+    # Durable per-operator workspace state; empty or "memory" = ephemeral only.
+    dashboard_state_path: str = field(
+        default_factory=lambda: os.getenv("NEXUS_DASHBOARD_STATE_PATH", "data/dashboard_state.json")
+    )
     # ---- Durable brain (the `memory` infra backend) ----
     # Directory that holds the JSON brain (memories + concept graph). Empty,
     # "memory" or "none" keeps the brain purely in-process (tests, ephemeral
@@ -507,6 +512,7 @@ class Container:
         self.project_repository: ProjectRepository = self._build_project_repository()
         self.working_memory: ShortTermMemory = self._build_working_memory()
         self.history_store = self._build_history_store()
+        self.dashboard_state_store = self._build_dashboard_state_store()
         self.ai_feedback_store = self._build_ai_feedback_store()
         self.ai_guardrail_policy = self._build_guardrail_policy()
         self.ai_execution_config = self._build_ai_execution_config()
@@ -515,6 +521,7 @@ class Container:
         self.mcp_server = self._build_mcp_server()
         self.agent_card_service = self._build_agent_card_service()
         self.skill_service = self._build_skill_service()
+        self._wire_skill_card_source()
         self.trust_boundary = self._build_trust_boundary()
         self.computer_use = self._build_computer_use()
         self.repo_search = self._build_repo_search()
@@ -1263,6 +1270,22 @@ class Container:
             return ChatHistoryStore(path=None)
         return ChatHistoryStore(path=history_path)
 
+    def _build_dashboard_state_store(self):
+        """Per-operator workspace dashboard state.
+
+        File-backed under ``NEXUS_DASHBOARD_STATE_PATH`` whenever a real path
+        is configured, so layout and cockpit state follow the operator across
+        restarts. An empty value or ``memory`` selects an ephemeral store.
+        """
+        from nexus.infrastructure.adapters.persistence.dashboard_state_store import (
+            DashboardStateStore,
+        )
+
+        dashboard_path = (self.config.dashboard_state_path or "").strip()
+        if not dashboard_path or dashboard_path.lower() in {"memory", ":memory:", "none"}:
+            return DashboardStateStore(path=None)
+        return DashboardStateStore(path=dashboard_path)
+
     def _build_ai_feedback_store(self):
         """Closed-loop response-quality feedback under ``NEXUS_AI_FEEDBACK_PATH``."""
         from nexus.infrastructure.adapters.persistence.ai_feedback_store import AIFeedbackStore
@@ -1348,6 +1371,31 @@ class Container:
         if not root or root.lower() in {"none", "off", "disabled"}:
             return SkillService(InMemorySkillRegistry())
         return SkillService(FileSystemSkillRegistry(root))
+
+    def _wire_skill_card_source(self) -> None:
+        """Advertise installed skills on the A2A agent card and /v1/a2a/skills."""
+        skills = self.skill_service.list_skills()
+        if not skills:
+            return
+        self.agent_card_service.add_source(
+            {
+                "name": "nexus-skills",
+                "description": "Operator-installed skills from the NEXUS skill service",
+                "url": "/v1/a2a/skills",
+                "skills": [
+                    {
+                        "id": skill.name,
+                        "name": skill.name,
+                        "description": skill.description,
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {tool: {"type": "boolean"} for tool in skill.allowed_tools},
+                        },
+                    }
+                    for skill in skills
+                ],
+            }
+        )
 
     def _build_trust_boundary(self):
         """The trust boundary: host verdicts pin actors, evidence cannot undo them."""

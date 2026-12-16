@@ -30,6 +30,10 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { AGENT_ACCENTS, SEED_AGENTS, type AgentConfig } from './workspaceData';
+import {
+  notifyWorkspaceStorageChange,
+  subscribeWorkspaceHydration,
+} from '../../services/workspaceSync';
 
 /* ── Persistence ──────────────────────────────────────────────────────────── */
 
@@ -56,12 +60,27 @@ export function useStoredState<T>(
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    const serialized = JSON.stringify(value) ?? 'null';
     try {
-      window.localStorage.setItem(key, JSON.stringify(value));
+      window.localStorage.setItem(key, serialized);
     } catch {
       /* storage unavailable or full */
     }
+    notifyWorkspaceStorageChange(key, serialized);
   }, [key, value]);
+
+  useEffect(
+    () =>
+      subscribeWorkspaceHydration((changedKey, raw) => {
+        if (changedKey !== key || raw === null) return;
+        try {
+          setValue(JSON.parse(raw) as T);
+        } catch {
+          /* ignore malformed hydrated state */
+        }
+      }),
+    [key, setValue],
+  );
 
   return [value, setValue];
 }

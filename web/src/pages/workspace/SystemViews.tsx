@@ -90,6 +90,7 @@ import {
   type LlmProvider,
   type LlmSettings,
   type McpServer,
+  type ModelOption,
   type NotificationItem,
   type NotificationPrefs,
   type Priority,
@@ -101,6 +102,15 @@ import {
   type ToolCategory,
   type ToolDef,
 } from './workspaceData';
+import {
+  api,
+  type AgentSkillInfo,
+  type LlmModelsResponse,
+  type McpResourceInfo,
+  type McpToolInfo,
+  type ModelCatalogResponse,
+  type Tool as ApiTool,
+} from '../../services/api';
 import {
   AgentMark,
   Badge,
@@ -161,6 +171,51 @@ const PROVIDER_STATUS_LABEL: Record<LlmProvider['status'], string> = {
   offline: 'Offline',
 };
 
+/* ── Live catalog bridge (feature-detected; seeded data stays fallback) ──── */
+
+interface LiveCatalogApi {
+  getLlmModels?: () => Promise<LlmModelsResponse>;
+  getModelCatalog?: () => Promise<ModelCatalogResponse>;
+  getMcpTools?: () => Promise<McpToolInfo[]>;
+  getMcpResources?: () => Promise<McpResourceInfo[]>;
+  getSkills?: () => Promise<AgentSkillInfo[]>;
+  getTools?: () => Promise<{ tools: ApiTool[] }>;
+  executeTool?: (
+    toolId: string,
+    params: Record<string, unknown>,
+  ) => Promise<{ tool_id?: string; result?: unknown }>;
+}
+
+function liveCatalogApi(): LiveCatalogApi {
+  return api as unknown as LiveCatalogApi;
+}
+
+function modelOptionsFromLiveCatalog(
+  catalog: ModelCatalogResponse | null | undefined,
+): ModelOption[] {
+  if (!catalog || !Array.isArray(catalog.models)) return [];
+  const mapped: ModelOption[] = [];
+  for (const raw of catalog.models) {
+    if (!raw || typeof raw.id !== 'string' || !raw.id) continue;
+    const contextWindow = typeof raw.context_window === 'number' ? raw.context_window : 0;
+    mapped.push({
+      id: raw.id === 'auto' ? 'nexus-auto' : raw.id,
+      name: raw.name || raw.id,
+      provider: raw.provider || 'NEXUS',
+      context:
+        contextWindow > 0
+          ? `${Math.round(contextWindow / 1000)}k context`
+          : raw.best_for || 'Model',
+      contextWindow,
+      description: raw.description || raw.best_for || '',
+    });
+  }
+  if (mapped.length > 0 && !mapped.some((option) => option.id === 'nexus-auto')) {
+    mapped.unshift({ ...MODEL_OPTIONS[0] });
+  }
+  return mapped;
+}
+
 /* ═══════════════════════════════════════════════════════════════════════════
    LLM
    ═══════════════════════════════════════════════════════════════════════════ */
@@ -182,6 +237,97 @@ export const LlmView: React.FC = () => {
   const [draft, setDraft] = useState<LlmSettings>(() => ({ ...normalizedStored }));
   const [testingId, setTestingId] = useState<string | null>(null);
   const timersRef = useRef<number[]>([]);
+  const [liveModels, setLiveModels] = useState<ModelOption[] | null>(null);
+  const modelOptions = liveModels ?? MODEL_OPTIONS;
+
+  useEffect(() => {
+    const liveApi = liveCatalogApi();
+    const canProviders = typeof liveApi.getLlmModels === 'function';
+    const canCatalog = typeof liveApi.getModelCatalog === 'function';
+    if (!canProviders && !canCatalog) return undefined;
+    let cancelled = false;
+
+    if (canProviders) {
+      void Promise.resolve()
+        .then(() => liveApi.getLlmModels!())
+        .then((info) => {
+          if (cancelled || !info) return;
+          const local = info.local ?? { models: [], reachable: false };
+          const nim = info.nim ?? { models: [], has_api_key: false, active_model: null };
+          const active = info.active ?? {};
+          const localModels = Array.isArray(local.models) ? local.models : [];
+          const nimModels = Array.isArray(nim.models) ? nim.models : [];
+          const liveCards: LlmProvider[] = [
+            {
+              id: 'nexus-cortex',
+              name: 'NEXUS Cortex',
+              kind: 'Primary router',
+              endpoint: 'local://nexus-cortex',
+              status: 'healthy',
+              enabled: true,
+              models: localModels.length + nimModels.length,
+              latencyMs: 184,
+              description: `Routes turns across local and cloud tiers — active ${active.provider || 'auto'}/${active.model || 'auto'}.`,
+            },
+            {
+              id: 'lmstudio',
+              name: 'LM Studio',
+              kind: 'Local tier',
+              endpoint: 'http://127.0.0.1:1234/v1',
+              status: local.reachable ? 'healthy' : 'offline',
+              enabled: Boolean(local.reachable),
+              models: localModels.length,
+              latencyMs: local.reachable ? 62 : 0,
+              description:
+                localModels.length > 0
+                  ? `Local runtime serving ${localModels.join(', ')}.`
+                  : 'Local runtime is not serving any models right now.',
+            },
+            {
+              id: 'nvidia-nim',
+              name: 'NVIDIA NIM',
+              kind: 'Cloud tier',
+              endpoint: 'https://integrate.api.nvidia.com/v1',
+              status: !nim.has_api_key ? 'offline' : nimModels.length > 0 ? 'healthy' : 'degraded',
+              enabled: Boolean(nim.has_api_key),
+              models: nimModels.length,
+              latencyMs: nim.has_api_key ? 320 : 0,
+              description: nim.has_api_key
+                ? `${nimModels.length} model${nimModels.length === 1 ? '' : 's'} available via NIM${nim.active_model ? ` · active ${nim.active_model}` : ''}.`
+                : 'NVIDIA NIM API key is not configured.',
+            },
+          ];
+          setProviders((prev) => {
+            const current = Array.isArray(prev) ? prev : SEED_LLM_PROVIDERS;
+            const known = new Map(current.map((provider) => [provider.id, provider]));
+            return liveCards.map((card) => {
+              const existing = known.get(card.id);
+              return existing ? { ...card, enabled: existing.enabled } : card;
+            });
+          });
+        })
+        .catch(() => {
+          /* keep seeded providers */
+        });
+    }
+
+    if (canCatalog) {
+      void Promise.resolve()
+        .then(() => liveApi.getModelCatalog!())
+        .then((catalog) => {
+          if (cancelled) return;
+          const mapped = modelOptionsFromLiveCatalog(catalog);
+          if (mapped.length > 0) setLiveModels(mapped);
+        })
+        .catch(() => {
+          /* keep seeded models */
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [setProviders]);
 
   useEffect(() => {
     setDraft({ ...normalizedStored });
@@ -262,7 +408,9 @@ export const LlmView: React.FC = () => {
     toast('LLM settings reset to defaults', 'info');
   };
 
-  const draftModel = modelById(draft.defaultModelId);
+  const draftModel =
+    modelOptions.find((option) => option.id === draft.defaultModelId) ??
+    modelById(draft.defaultModelId);
 
   return (
     <div className="aw-view">
@@ -386,7 +534,7 @@ export const LlmView: React.FC = () => {
                   setDraft((prev) => ({ ...prev, defaultModelId: event.target.value }))
                 }
               >
-                {MODEL_OPTIONS.map((option) => (
+                {modelOptions.map((option) => (
                   <option key={option.id} value={option.id}>
                     {option.name} — {option.provider}
                   </option>
@@ -952,6 +1100,74 @@ export const McpView: React.FC = () => {
     [],
   );
 
+  useEffect(() => {
+    const liveApi = liveCatalogApi();
+    const canTools = typeof liveApi.getMcpTools === 'function';
+    const canResources = typeof liveApi.getMcpResources === 'function';
+    if (!canTools && !canResources) return undefined;
+    let cancelled = false;
+    void Promise.allSettled([
+      canTools ? liveApi.getMcpTools!() : Promise.resolve([] as McpToolInfo[]),
+      canResources ? liveApi.getMcpResources!() : Promise.resolve([] as McpResourceInfo[]),
+    ]).then(([toolsResult, resourcesResult]) => {
+      if (cancelled) return;
+      const tools =
+        toolsResult.status === 'fulfilled' && Array.isArray(toolsResult.value)
+          ? toolsResult.value
+          : [];
+      const resources =
+        resourcesResult.status === 'fulfilled' && Array.isArray(resourcesResult.value)
+          ? resourcesResult.value
+          : [];
+      if (tools.length === 0 && resources.length === 0) return;
+      const toolNames = Array.from(
+        new Set(
+          tools
+            .map((tool) => (typeof tool?.name === 'string' ? tool.name.trim() : ''))
+            .filter((name) => name.length > 0),
+        ),
+      );
+      const resourceUris = Array.from(
+        new Set(
+          resources
+            .map((resource) => (typeof resource?.uri === 'string' ? resource.uri.trim() : ''))
+            .filter((uri) => uri.length > 0),
+        ),
+      );
+      const liveCard: McpServer = {
+        id: 'mcp-live-backend',
+        name: 'NEXUS MCP runtime',
+        transport: 'stdio',
+        endpoint: '/api/mcp',
+        status: 'connected',
+        enabled: true,
+        description:
+          'Live MCP server backed by the running NEXUS API (/api/mcp/tools and /api/mcp/resources).',
+        tools: toolNames,
+        resources: resourceUris,
+      };
+      setServers((prev) => {
+        const current = Array.isArray(prev) ? prev : SEED_MCP_SERVERS;
+        const seedIds = new Set(SEED_MCP_SERVERS.map((server) => server.id));
+        const custom = current.filter(
+          (server) => !seedIds.has(server.id) && server.id !== liveCard.id,
+        );
+        const priorLive = current.find((server) => server.id === liveCard.id);
+        const merged: McpServer = priorLive
+          ? {
+              ...liveCard,
+              enabled: priorLive.enabled,
+              status: priorLive.enabled ? 'connected' : 'disconnected',
+            }
+          : liveCard;
+        return [merged, ...custom];
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [setServers]);
+
   const safeServers = Array.isArray(servers) ? servers : SEED_MCP_SERVERS;
 
   const stats = useMemo(
@@ -1438,6 +1654,53 @@ export const SkillView: React.FC = () => {
 
   const safeSkills = Array.isArray(skills) ? skills : SEED_SKILLS;
 
+  useEffect(() => {
+    const liveApi = liveCatalogApi();
+    if (typeof liveApi.getSkills !== 'function') return undefined;
+    let cancelled = false;
+    void Promise.resolve()
+      .then(() => liveApi.getSkills!())
+      .then((list) => {
+        if (cancelled || !Array.isArray(list) || list.length === 0) return;
+        const mapped: SkillItem[] = list.map((info, index) => {
+          const name = String(info.name || info.id || `Skill ${index + 1}`).trim();
+          const id =
+            (typeof info.id === 'string' && info.id.trim()) ||
+            name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') ||
+            `skill-${index + 1}`;
+          const description =
+            (typeof info.description === 'string' && info.description.trim()) ||
+            'Workspace skill advertised by the NEXUS backend.';
+          let tools: string[] = [];
+          const schema = info.inputSchema;
+          if (schema && typeof schema === 'object' && !Array.isArray(schema)) {
+            const properties = (schema as { properties?: unknown }).properties;
+            if (properties && typeof properties === 'object' && !Array.isArray(properties)) {
+              tools = Object.keys(properties as Record<string, unknown>);
+            }
+          }
+          const slug = name.toLowerCase().replace(/\s+/g, '-');
+          return {
+            id,
+            name,
+            description,
+            trigger: `/${slug}`,
+            tools,
+            version: typeof info.version === 'string' && info.version.trim() ? info.version : '1.0.0',
+            enabled: true,
+            instructions: description,
+          };
+        });
+        setSkills(mapped);
+      })
+      .catch(() => {
+        /* keep seeded skills */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [setSkills]);
+
   const stats = useMemo(() => {
     const enabled = safeSkills.filter((skill) => skill.enabled).length;
     const toolRefs = safeSkills.reduce((sum, skill) => sum + skill.tools.length, 0);
@@ -1738,6 +2001,28 @@ const TOOL_SOURCE_TONE: Record<ToolDef['source'], BadgeTone> = {
   Custom: 'outline',
 };
 
+const LIVE_TOOL_CATEGORY_RULES: Array<{ category: ToolCategory; pattern: RegExp }> = [
+  { category: 'Web', pattern: /web|search|http|browser|fetch|url|crawl/i },
+  { category: 'Code', pattern: /code|git|test|shell|exec|run_|python|compile|lint|diff/i },
+  { category: 'Memory', pattern: /memory|recall|knowledge|embed|graph|concept/i },
+  { category: 'Files', pattern: /file|filesystem|directory|read|write|path|fs_/i },
+  { category: 'Comms', pattern: /mail|email|slack|notify|message|chat|comms|send/i },
+  { category: 'System', pattern: /system|health|process|env|time|clock|host|docker/i },
+];
+
+function liveToolCategory(rawCategory: string | undefined, name: string): ToolCategory {
+  const raw = (rawCategory ?? '').trim();
+  const exact = TOOL_CATEGORY_ORDER.find(
+    (category) => category.toLowerCase() === raw.toLowerCase(),
+  );
+  if (exact) return exact;
+  const haystack = `${raw} ${name}`;
+  for (const rule of LIVE_TOOL_CATEGORY_RULES) {
+    if (rule.pattern.test(haystack)) return rule.category;
+  }
+  return 'System';
+}
+
 export const ToolsView: React.FC = () => {
   const toast = useToast();
   const [tools, setTools] = useStoredState<ToolDef[]>(STORAGE_KEYS.tools, SEED_TOOLS);
@@ -1750,14 +2035,52 @@ export const ToolsView: React.FC = () => {
   const [playgroundError, setPlaygroundError] = useState<string | null>(null);
   const [playgroundRunning, setPlaygroundRunning] = useState(false);
   const playTimerRef = useRef<number | null>(null);
+  const playRunRef = useRef(0);
 
   useEffect(
     () => () => {
+      playRunRef.current += 1;
       if (playTimerRef.current !== null) window.clearTimeout(playTimerRef.current);
       playTimerRef.current = null;
     },
     [],
   );
+
+  useEffect(() => {
+    const liveApi = liveCatalogApi();
+    if (typeof liveApi.getTools !== 'function') return undefined;
+    let cancelled = false;
+    void Promise.resolve()
+      .then(() => liveApi.getTools!())
+      .then((response) => {
+        if (cancelled) return;
+        const list = Array.isArray(response?.tools) ? response.tools : [];
+        if (list.length === 0) return;
+        setTools(
+          list.map((tool) => ({
+            id: tool.id,
+            name: tool.name,
+            description: tool.description || 'Registered NEXUS tool.',
+            category: liveToolCategory(tool.category, tool.name),
+            source:
+              tool.name.startsWith('mcp_') || tool.id.startsWith('mcp_')
+                ? 'MCP'
+                : tool.is_self_generated
+                  ? 'Custom'
+                  : 'Built-in',
+            enabled: !/(disabled|deprecated|offline)/i.test(tool.status || ''),
+            usageCount: typeof tool.use_count === 'number' ? tool.use_count : 0,
+            lastUsedAt: nowIso(),
+          })),
+        );
+      })
+      .catch(() => {
+        /* keep seeded tools */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [setTools]);
 
   const safeTools = Array.isArray(tools) ? tools : SEED_TOOLS;
 
@@ -1793,6 +2116,7 @@ export const ToolsView: React.FC = () => {
     : null;
 
   const resetPlayground = () => {
+    playRunRef.current += 1;
     if (playTimerRef.current !== null) {
       window.clearTimeout(playTimerRef.current);
       playTimerRef.current = null;
@@ -1843,6 +2167,38 @@ export const ToolsView: React.FC = () => {
     setPlaygroundOutput(null);
     setPlaygroundRunning(true);
     if (playTimerRef.current !== null) window.clearTimeout(playTimerRef.current);
+    const liveApi = liveCatalogApi();
+    if (typeof liveApi.executeTool === 'function') {
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        setPlaygroundRunning(false);
+        setPlaygroundError('Tool parameters must be a JSON object.');
+        return;
+      }
+      playRunRef.current += 1;
+      const token = playRunRef.current;
+      void Promise.resolve()
+        .then(() => liveApi.executeTool!(tool.id, parsed as Record<string, unknown>))
+        .then((response) => {
+          if (playRunRef.current !== token) return;
+          setPlaygroundRunning(false);
+          setPlaygroundOutput(
+            JSON.stringify(
+              { ok: true, tool: tool.name, mode: 'live', response },
+              null,
+              2,
+            ),
+          );
+        })
+        .catch((error: unknown) => {
+          if (playRunRef.current !== token) return;
+          setPlaygroundRunning(false);
+          setPlaygroundOutput(null);
+          setPlaygroundError(
+            error instanceof Error && error.message ? error.message : 'Tool execution failed.',
+          );
+        });
+      return;
+    }
     playTimerRef.current = window.setTimeout(() => {
       playTimerRef.current = null;
       setPlaygroundRunning(false);

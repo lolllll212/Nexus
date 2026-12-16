@@ -549,6 +549,11 @@ body.aw-dashboard-body {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--aw-success) 18%, transparent);
 }
 
+.aw-status-dot.is-error {
+  background: var(--aw-danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--aw-danger) 18%, transparent);
+}
+
 .aw-env-text {
   display: flex;
   flex-direction: column;
@@ -793,6 +798,69 @@ body.aw-dashboard-body {
   gap: 4px;
   margin-left: auto;
   flex-shrink: 0;
+}
+
+.aw-sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  margin-right: 4px;
+  border: 1px solid var(--aw-border);
+  border-radius: 999px;
+  background: var(--aw-surface-2);
+  color: var(--aw-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.aw-sync-pill.is-synced {
+  color: var(--aw-success);
+  border-color: color-mix(in srgb, var(--aw-success) 35%, var(--aw-border));
+  background: var(--aw-success-bg);
+}
+
+.aw-sync-pill.is-syncing,
+.aw-sync-pill.is-hydrating {
+  color: var(--aw-info);
+  border-color: color-mix(in srgb, var(--aw-info) 35%, var(--aw-border));
+  background: var(--aw-info-bg);
+}
+
+.aw-sync-pill.is-error {
+  color: var(--aw-danger);
+  border-color: var(--aw-danger-bd);
+  background: var(--aw-danger-bg);
+}
+
+.aw-sync-pill svg.is-spinning {
+  animation: aw-sync-spin 0.9s linear infinite;
+}
+
+@keyframes aw-sync-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 720px) {
+  .aw-sync-pill span {
+    display: none;
+  }
+
+  .aw-sync-pill {
+    padding: 0 7px;
+    margin-right: 0;
+  }
+}
+
+@media (max-width: 420px) {
+  .aw-sync-pill {
+    display: none;
+  }
 }
 
 .aw-topbar-btn {

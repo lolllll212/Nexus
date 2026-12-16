@@ -430,14 +430,14 @@ non-empty targets unless overwrite is explicit; and returns the actual files,
 Git status, and next commands. It can configure an existing GitHub remote but
 never creates or pushes a remote repository by itself.
 
-## API route modules (32)
+## API route modules (33)
 
 `infrastructure/api/routes/`: `chat`, `memory`, `tools`, `coding`, `goals`,
 `swarm`, `graph`, `system`, `telemetry`, `research`, `analyze`, `workflows`,
 `mcp`, `multimodal`, `audio`, `nim`, `integrations`, `coding_assistant`,
-`workspace`, `history`, `models`, `ai_feedback`, `costs`, `llm`, `prompts`,
-`projects`, `rea`, `process_supervisor`, `openai_compat`, `a2a`, `trust`,
-`computer_use`.
+`workspace`, `history`, `dashboard`, `models`, `ai_feedback`, `costs`, `llm`,
+`prompts`, `projects`, `rea`, `process_supervisor`, `openai_compat`, `a2a`,
+`trust`, `computer_use`.
 
 ### OpenAI-compatible surface
 
@@ -603,6 +603,7 @@ mentions a variable the code never reads.
 | `NEXUS_API_KEY` | API key the MCP server sends to that backend (`sk-local-dev` by default - the local development key). It must match one of the keys in `NEXUS_API_KEYS`. |
 | `NEXUS_TENANTS` | Comma-separated tenant ids; each one gets its memory collection pre-created at startup. |
 | `NEXUS_HISTORY_PATH` | JSON file for the chat history window's server-side conversation sessions (`data/chat_history.json`). Empty or `memory` keeps history process-local and ephemeral. The file is gitignored — it contains transcripts. |
+| `NEXUS_DASHBOARD_STATE_PATH` | Atomic JSON file for tenant/user-scoped workspace dashboard state (view, conversations, tasks, findings, tools, MCP, skills, theme, …) consumed by `GET/PUT/DELETE /api/dashboard/state` (`data/dashboard_state.json`). Empty, `memory`, `:memory:` or `none` keeps dashboard state process-local. The file is gitignored — it holds operator UI state. |
 | `NEXUS_ROUTING_DB_PATH` | SQLite database for the basal-ganglia Q-table and outcome log (`.nexus/routing.db`). WAL mode: writes are durable without stalling the event loop, the hot table is a bounded LRU (4096 states), and the outcome log is pruned to 200k rows. Empty, `memory`, `:memory:` or `none` keeps routing state process-local. pytest always uses an in-memory database. |
 | `NEXUS_WORKTREE_ROOT` | Directory that holds disposable `git worktree` checkouts used for isolated command runs (`<system temp>/nexus-worktrees` by default). Worktrees are created per lease and destroyed on release, so the directory stays empty between tasks. |
 | `NEXUS_WORKSPACE_POOL_SIZE` | Maximum number of workspace leases the warm pool may own at once, idle plus in use (2 by default). Once the ceiling is reached, acquisition waits for a release instead of provisioning another checkout. |

@@ -35,7 +35,7 @@ import {
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
-import { api, type Project } from '../../services/api';
+import { api, type DashboardOverview, type Project } from '../../services/api';
 import {
   DEFAULT_SYSTEM_SETTINGS,
   SEED_ASSETS,
@@ -1137,6 +1137,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onOpenSettings }) 
   );
   const [health, setHealth] = useState<BackendHealth | null>(null);
   const [projects, setProjects] = useState<Project[] | null>(null);
+  const [overview, setOverview] = useState<DashboardOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lastChecked, setLastChecked] = useState<string | null>(null);
@@ -1148,22 +1149,36 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onOpenSettings }) 
     requestRef.current = requestId;
     setLoading(true);
     setError(null);
-    const results = await Promise.allSettled([api.getHealth(), api.getProjects()]);
+    const liveApi = api as unknown as typeof api & {
+      getDashboardOverview?: () => Promise<DashboardOverview>;
+    };
+    const hasOverview = typeof liveApi.getDashboardOverview === 'function';
+    const jobs: Array<Promise<unknown>> = [api.getHealth(), api.getProjects()];
+    if (hasOverview) jobs.push(liveApi.getDashboardOverview!());
+    const results = await Promise.allSettled(jobs);
     if (!aliveRef.current || requestRef.current !== requestId) return;
 
     const errors: string[] = [];
     if (results[0].status === 'fulfilled') {
-      setHealth(results[0].value ?? null);
+      setHealth((results[0].value as BackendHealth) ?? null);
     } else {
       setHealth(null);
       errors.push(describeError(results[0].reason));
     }
 
     if (results[1].status === 'fulfilled') {
-      setProjects(results[1].value?.projects ?? []);
+      setProjects((results[1].value as { projects?: Project[] } | null)?.projects ?? []);
     } else {
       setProjects(null);
       errors.push(describeError(results[1].reason));
+    }
+
+    if (hasOverview && results[2]) {
+      if (results[2].status === 'fulfilled') {
+        setOverview((results[2].value as DashboardOverview) ?? null);
+      } else {
+        setOverview(null);
+      }
     }
 
     setError(errors.length > 0 ? Array.from(new Set(errors)).join(' · ') : null);
@@ -1256,6 +1271,81 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onOpenSettings }) 
           hint={`${titleCase(settings.sandboxBackend)} sandbox · ${settings.maxSteps} max steps`}
         />
       </div>
+
+      {overview ? (
+        <div className="aw-card aw-overview-card">
+          <div className="aw-card-head">
+            <div>
+              <h2 className="aw-card-title">Live workspace overview</h2>
+              <p className="aw-card-desc">
+                Aggregated by <code className="aw-mono">GET /api/dashboard/overview</code> for
+                the active API key.
+              </p>
+            </div>
+            <Badge tone="info" dot>
+              {overview.identity.display_name || overview.identity.user_id}
+            </Badge>
+          </div>
+          <div className="aw-kv">
+            <div className="aw-kv-row">
+              <span className="aw-kv-key">Identity</span>
+              <span className="aw-kv-val">
+                {overview.identity.display_name || overview.identity.user_id} ·{' '}
+                {overview.identity.role} · tenant {overview.identity.tenant_id}
+              </span>
+            </div>
+            <div className="aw-kv-row">
+              <span className="aw-kv-key">Runtime catalog</span>
+              <span className="aw-kv-val">
+                {formatNumber(overview.tools.count)} tools ·{' '}
+                {formatNumber(overview.mcp.tools)} MCP tools ·{' '}
+                {formatNumber(overview.mcp.resources)} resources ·{' '}
+                {formatNumber(overview.skills.count)} skills
+              </span>
+            </div>
+            <div className="aw-kv-row">
+              <span className="aw-kv-key">Models</span>
+              <span className="aw-kv-val">
+                {formatNumber(overview.models.count)} available · active{' '}
+                {overview.models.active_model} · {overview.models.provider_status}
+                {overview.models.has_api_key ? '' : ' · no API key'}
+              </span>
+            </div>
+            <div className="aw-kv-row">
+              <span className="aw-kv-key">Conversations</span>
+              <span className="aw-kv-val">
+                {formatNumber(overview.conversations.count)} stored sessions
+              </span>
+            </div>
+            <div className="aw-kv-row">
+              <span className="aw-kv-key">Memory</span>
+              <span className="aw-kv-val">
+                {overview.memory.memories !== null
+                  ? `${formatNumber(overview.memory.memories)} memories`
+                  : 'Memories unavailable'}{' '}
+                ·{' '}
+                {overview.memory.concepts !== null
+                  ? `${formatNumber(overview.memory.concepts)} concepts`
+                  : 'concepts unavailable'}
+              </span>
+            </div>
+            <div className="aw-kv-row">
+              <span className="aw-kv-key">Usage</span>
+              <span className="aw-kv-val">
+                {formatNumber(overview.costs.requests)} requests ·{' '}
+                {formatNumber(overview.costs.total_tokens)} tokens · $
+                {Number(overview.costs.cost_usd ?? 0).toFixed(4)}
+              </span>
+            </div>
+            <div className="aw-kv-row">
+              <span className="aw-kv-key">Generated</span>
+              <span className="aw-kv-val">
+                {overview.generated_at ? formatFullDateTime(overview.generated_at) : '—'}
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <div className="aw-grid-2">
         <div className="aw-card">

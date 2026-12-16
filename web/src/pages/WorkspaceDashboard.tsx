@@ -16,6 +16,13 @@ import {
 } from './workspace/workspaceData';
 import { ToastProvider, useStoredState } from './workspace/ViewPrimitives';
 import {
+  SIDEBAR_STORAGE_KEY,
+  THEME_STORAGE_KEY,
+  notifyWorkspaceStorageChange,
+  subscribeWorkspaceHydration,
+  useWorkspaceSync,
+} from '../services/workspaceSync';
+import {
   ALL_NAV_ITEMS,
   WorkspaceChrome,
   type ThemeMode,
@@ -47,9 +54,6 @@ import {
   ToolsView,
 } from './workspace/SystemViews';
 import './workspace/workspace-dashboard.css';
-
-const SIDEBAR_STORAGE_KEY = 'nexus_aw_sidebar_collapsed';
-const THEME_STORAGE_KEY = 'nexus_theme';
 
 function isViewId(value: unknown): value is ViewId {
   return (
@@ -102,6 +106,7 @@ function readInitialView(): ViewId {
 }
 
 export const WorkspaceDashboard: React.FC = () => {
+  useWorkspaceSync();
   const [storedView, setStoredView] = useStoredState<ViewId>(
     STORAGE_KEYS.view,
     readInitialView,
@@ -129,7 +134,21 @@ export const WorkspaceDashboard: React.FC = () => {
     } catch {
       /* storage unavailable */
     }
+    notifyWorkspaceStorageChange(THEME_STORAGE_KEY, theme);
   }, [theme]);
+
+  /* Apply server-hydrated theme and presentation settings in place. */
+  useEffect(
+    () =>
+      subscribeWorkspaceHydration((key, raw) => {
+        if (key === THEME_STORAGE_KEY && (raw === 'light' || raw === 'dark')) {
+          setTheme(raw);
+        } else if (key === STORAGE_KEYS.systemSettings) {
+          setSettings(readSystemSettings());
+        }
+      }),
+    [],
+  );
 
   /* Scope dashboard page background/overflow while mounted. */
   useEffect(() => {

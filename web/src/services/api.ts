@@ -168,6 +168,124 @@ interface RawCosts {
   by_model: Record<string, { requests: number; total_tokens: number; cost_usd: number }>;
 }
 
+// Dashboard state + live platform catalog wire types.
+
+export interface DashboardIdentity {
+  user_id: string;
+  tenant_id: string;
+  role: string;
+  display_name: string;
+}
+
+export interface DashboardStateResponse {
+  sections: Record<string, unknown>;
+  updated_at: string | null;
+  tenant_id: string;
+  user_id: string;
+}
+
+export interface DashboardOverview {
+  generated_at: string;
+  identity: DashboardIdentity;
+  health: { status: string; tools_loaded: number };
+  tools: { count: number };
+  mcp: { tools: number; resources: number };
+  skills: { count: number };
+  models: {
+    count: number;
+    active_model: string;
+    provider_status: string;
+    has_api_key: boolean;
+    default_effort: string;
+  };
+  projects: { count: number };
+  conversations: { count: number };
+  memory: { memories: number | null; concepts: number | null };
+  costs: {
+    tenant_id: string;
+    requests: number;
+    prompt_tokens: number;
+    completion_tokens: number;
+    total_tokens: number;
+    priced_requests?: number;
+    unpriced_requests?: number;
+    cost_usd: number;
+  };
+  limits: {
+    default_section_bytes: number;
+    conversations_section_bytes: number;
+    total_bytes: number;
+  };
+}
+
+export interface ModelCatalogEntry {
+  id: string;
+  name?: string;
+  provider?: string;
+  description?: string;
+  tags?: string[];
+  context_window?: number | null;
+  speed?: string;
+  best_for?: string;
+  capabilities?: string[];
+  source?: string;
+  is_active?: boolean;
+}
+
+export interface ModelCatalogResponse {
+  models: ModelCatalogEntry[];
+  active_model?: string | null;
+  default_model?: string;
+  provider_status?: string;
+  has_api_key?: boolean;
+  capability_labels?: Record<string, string>;
+  execution?: Record<string, unknown>;
+}
+
+export interface LlmModelsResponse {
+  active: { provider?: string; model?: string };
+  local: { models: string[]; reachable: boolean };
+  nim: {
+    models: ModelCatalogEntry[];
+    has_api_key: boolean;
+    active_model?: string | null;
+  };
+}
+
+export interface McpToolInfo {
+  name: string;
+  description?: string;
+  category?: string;
+  parameters?: Record<string, unknown>;
+  required?: string[];
+}
+
+export interface McpResourceInfo {
+  name: string;
+  uri: string;
+  description?: string;
+  mimeType?: string;
+}
+
+export interface AgentSkillInfo {
+  id?: string;
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown> | null;
+  [key: string]: unknown;
+}
+
+export interface ChatStreamEvent {
+  type: string;
+  content?: string;
+  token?: string;
+  delta?: string;
+  tool_id?: string;
+  tool_name?: string;
+  params?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
 // ---------------------------------------------------------------------------
 // View types (what the pages consume)
 // ---------------------------------------------------------------------------
@@ -283,6 +401,15 @@ export interface Tool {
   success_rate: number;
   status: string;
   input_schema?: Record<string, unknown>;
+}
+
+export interface HistoryMessageInput {
+  id?: string;
+  role: string;
+  content: string;
+  timestamp?: string;
+  model?: string;
+  tools_used?: string[];
 }
 
 export interface ChatRequest {
@@ -606,11 +733,22 @@ class ApiService {
     return { conversations: (raw.sessions ?? []).map(toConversation) };
   }
 
-  async createConversation(data: { project_id?: string; title?: string }): Promise<Conversation> {
+  async createConversation(data: {
+    project_id?: string;
+    title?: string;
+    session_id?: string;
+    model?: string;
+    messages?: HistoryMessageInput[];
+  }): Promise<Conversation> {
     const raw = await this.request<{ session: RawSession }>({
       method: 'POST',
       url: '/api/history/sessions',
-      data: { title: data.title },
+      data: {
+        title: data.title,
+        session_id: data.session_id,
+        model: data.model,
+        messages: data.messages,
+      },
     });
     return toConversation(raw.session);
   }
@@ -641,7 +779,7 @@ class ApiService {
 
   async appendMessages(
     convId: string,
-    messages: Array<{ id?: string; role: string; content: string }>,
+    messages: HistoryMessageInput[],
     title?: string
   ): Promise<Conversation> {
     const raw = await this.request<{ session: RawSession }>({
@@ -722,6 +860,97 @@ class ApiService {
         boundary = buffer.indexOf('\n\n');
       }
     }
+  }
+
+  /**
+   * Typed SSE stream for the workspace chat: every server frame is parsed and
+   * delivered as a `ChatStreamEvent` (`start`, `thought`, `tool_call`,
+   * `observation`, `tool_end`, `answer`, `metadata`, `done`, `error`, …).
+   */
+  async streamChatEvents(
+    data: ChatRequest,
+    onEvent: (event: ChatStreamEvent) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const response = await fetch('/v1/chat/stream', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        Authorization: `Bearer ${getApiKey()}`,
+        'X-API-Key': getApiKey(),
+      },
+      body: JSON.stringify({ ...data, stream: true }),
+      signal,
+    });
+
+    if (!response.ok) {
+      let detail = `Stream failed with ${response.status}`;
+      try {
+        const body = await response.json();
+        if (body?.detail) detail = String(body.detail);
+      } catch {
+        /* non-JSON error body */
+      }
+      throw new ApiError(response.status, detail);
+    }
+    if (!response.body) throw new ApiError(0, 'Streaming is not supported by this browser.');
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let sawDone = false;
+
+    const emitFrame = (frame: string) => {
+      const dataLines: string[] = [];
+      for (const line of frame.split(/\r?\n/)) {
+        if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+      }
+      if (dataLines.length === 0) return;
+      const payload = dataLines.join('\n').trim();
+      if (!payload) return;
+      if (payload === '[DONE]') {
+        if (!sawDone) {
+          sawDone = true;
+          onEvent({ type: 'done' });
+        }
+        return;
+      }
+      try {
+        const parsed = JSON.parse(payload) as unknown;
+        if (parsed && typeof parsed === 'object') {
+          const record = parsed as Record<string, unknown>;
+          if (typeof record.type === 'string') {
+            if (record.type === 'done') sawDone = true;
+            onEvent(record as ChatStreamEvent);
+            return;
+          }
+          const token = record.token ?? record.delta ?? record.content;
+          if (typeof token === 'string') {
+            onEvent({ type: 'answer', content: token });
+          }
+          return;
+        }
+      } catch {
+        /* non-JSON payload: pass through as answer text */
+      }
+      onEvent({ type: 'answer', content: payload });
+    };
+
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      for (;;) {
+        const match = /\r?\n\r?\n/.exec(buffer);
+        if (!match || match.index === undefined) break;
+        const frame = buffer.slice(0, match.index);
+        buffer = buffer.slice(match.index + match[0].length);
+        emitFrame(frame);
+      }
+    }
+    if (buffer.trim()) emitFrame(buffer);
+    if (!sawDone) onEvent({ type: 'done' });
   }
 
   // â”€â”€ Memory â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -893,6 +1122,82 @@ class ApiService {
       method: 'GET',
       url: '/api/system/upgrade-spaces',
     });
+  }
+
+  // ── Workspace dashboard state + live overview ────────────────────────────
+
+  /** Persisted per-operator dashboard sections (`GET /api/dashboard/state`). */
+  async getDashboardState(): Promise<DashboardStateResponse> {
+    return this.request<DashboardStateResponse>({
+      method: 'GET',
+      url: '/api/dashboard/state',
+      timeout: 8000,
+    });
+  }
+
+  /** Merge a partial section update (`PUT /api/dashboard/state`). */
+  async putDashboardState(sections: Record<string, unknown>): Promise<DashboardStateResponse> {
+    return this.request<DashboardStateResponse>({
+      method: 'PUT',
+      url: '/api/dashboard/state',
+      data: { sections },
+      timeout: 8000,
+    });
+  }
+
+  async deleteDashboardState(): Promise<{ cleared: boolean }> {
+    return this.request<{ cleared: boolean }>({
+      method: 'DELETE',
+      url: '/api/dashboard/state',
+      timeout: 8000,
+    });
+  }
+
+  async deleteDashboardSection(
+    section: string
+  ): Promise<{ section: string; deleted: boolean; updated_at: string | null }> {
+    return this.request<{ section: string; deleted: boolean; updated_at: string | null }>({
+      method: 'DELETE',
+      url: `/api/dashboard/state/sections/${encodeURIComponent(section)}`,
+      timeout: 8000,
+    });
+  }
+
+  /** Live aggregate snapshot for the Workspace dashboard cards. */
+  async getDashboardOverview(): Promise<DashboardOverview> {
+    return this.request<DashboardOverview>({
+      method: 'GET',
+      url: '/api/dashboard/overview',
+      timeout: 10000,
+    });
+  }
+
+  /** Verified operator identity derived from the caller's API key. */
+  async getOperatorIdentity(): Promise<DashboardIdentity> {
+    const overview = await this.getDashboardOverview();
+    return overview.identity;
+  }
+
+  // ── Live catalogs (models / MCP / skills) ─────────────────────────────────
+
+  async getModelCatalog(): Promise<ModelCatalogResponse> {
+    return this.request<ModelCatalogResponse>({ method: 'GET', url: '/api/models' });
+  }
+
+  async getLlmModels(): Promise<LlmModelsResponse> {
+    return this.request<LlmModelsResponse>({ method: 'GET', url: '/api/llm/models' });
+  }
+
+  async getMcpTools(): Promise<McpToolInfo[]> {
+    return this.request<McpToolInfo[]>({ method: 'GET', url: '/api/mcp/tools' });
+  }
+
+  async getMcpResources(): Promise<McpResourceInfo[]> {
+    return this.request<McpResourceInfo[]>({ method: 'GET', url: '/api/mcp/resources' });
+  }
+
+  async getSkills(): Promise<AgentSkillInfo[]> {
+    return this.request<AgentSkillInfo[]>({ method: 'GET', url: '/v1/a2a/skills' });
   }
 }
 

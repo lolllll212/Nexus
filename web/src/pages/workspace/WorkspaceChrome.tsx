@@ -13,7 +13,10 @@ import {
   BrainCircuit,
   ChevronDown,
   ClipboardCheck,
+  Cloud,
+  CloudOff,
   CornerDownLeft,
+  HardDrive,
   LayoutDashboard,
   Lightbulb,
   ListChecks,
@@ -49,6 +52,11 @@ import {
   type ViewId,
 } from './workspaceData';
 import { Toggle, useDismissable } from './ViewPrimitives';
+import { api, type DashboardIdentity } from '../../services/api';
+import {
+  useWorkspaceSyncStatus,
+  type WorkspaceSyncStatus,
+} from '../../services/workspaceSync';
 
 export interface NavItem {
   id: ViewId;
@@ -213,6 +221,22 @@ function useSearchResults(query: string): Array<{ kind: SearchEntry['kind']; ite
 
 export type ThemeMode = 'light' | 'dark';
 
+const SYNC_COPY: Record<
+  WorkspaceSyncStatus,
+  { label: string; detail: string; icon: LucideIcon; busy: boolean }
+> = {
+  local: { label: 'Local', detail: 'Connected · local mode', icon: HardDrive, busy: false },
+  hydrating: {
+    label: 'Restoring',
+    detail: 'Restoring saved workspace…',
+    icon: RefreshCw,
+    busy: true,
+  },
+  syncing: { label: 'Syncing', detail: 'Saving workspace state…', icon: RefreshCw, busy: true },
+  synced: { label: 'Synced', detail: 'Synced · workspace state', icon: Cloud, busy: false },
+  error: { label: 'Offline', detail: 'Offline · local cache', icon: CloudOff, busy: false },
+};
+
 interface WorkspaceChromeProps {
   activeView: ViewId;
   onNavigate: (view: ViewId) => void;
@@ -235,6 +259,26 @@ export const WorkspaceChrome: React.FC<WorkspaceChromeProps> = ({
   const [mobileOpen, setMobileOpen] = useState(false);
   // On small screens the sidebar is an off-canvas drawer: always show full labels there.
   const navCollapsed = collapsed && !mobileOpen;
+  const syncStatus = useWorkspaceSyncStatus();
+  const sync = SYNC_COPY[syncStatus];
+  const SyncIcon = sync.busy ? RefreshCw : sync.icon;
+  const [identity, setIdentity] = useState<DashboardIdentity | null>(null);
+  const operatorName = identity?.display_name?.trim() || 'Local operator';
+  const operatorRole =
+    identity?.role === 'admin'
+      ? 'Administrator'
+      : identity?.role
+        ? titleCase(identity.role)
+        : 'Administrator';
+  const operatorMeta = identity
+    ? `${identity.user_id}@${identity.tenant_id}`
+    : 'local@nexus';
+  const operatorInitials = useMemo(() => {
+    const parts = operatorName.split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return 'LO';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  }, [operatorName]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [highlight, setHighlight] = useState(0);
@@ -268,6 +312,25 @@ export const WorkspaceChrome: React.FC<WorkspaceChromeProps> = ({
     };
     document.addEventListener('keydown', handleKey);
     return () => document.removeEventListener('keydown', handleKey);
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    const client = api as unknown as {
+      getOperatorIdentity?: () => Promise<DashboardIdentity>;
+    };
+    if (typeof client.getOperatorIdentity !== 'function') return undefined;
+    client
+      .getOperatorIdentity()
+      .then((next) => {
+        if (alive && next && typeof next === 'object') setIdentity(next);
+      })
+      .catch(() => {
+        /* keep the local operator fallback */
+      });
+    return () => {
+      alive = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -404,15 +467,21 @@ export const WorkspaceChrome: React.FC<WorkspaceChromeProps> = ({
           <div className="aw-sidebar-foot">
             {!navCollapsed ? (
               <div className="aw-env-card">
-                <span className="aw-status-dot is-online" aria-hidden="true" />
+                <span
+                  className={`aw-status-dot${syncStatus === 'error' ? ' is-error' : ' is-online'}`}
+                  aria-hidden="true"
+                />
                 <div className="aw-env-text">
                   <strong>Local workspace</strong>
-                  <span>Connected · local mode</span>
+                  <span>{sync.detail}</span>
                 </div>
               </div>
             ) : (
-              <div className="aw-env-dot" title="Local workspace · connected">
-                <span className="aw-status-dot is-online" aria-hidden="true" />
+              <div className="aw-env-dot" title={`Local workspace · ${sync.detail}`}>
+                <span
+                  className={`aw-status-dot${syncStatus === 'error' ? ' is-error' : ' is-online'}`}
+                  aria-hidden="true"
+                />
               </div>
             )}
             <button
@@ -528,6 +597,19 @@ export const WorkspaceChrome: React.FC<WorkspaceChromeProps> = ({
             </div>
 
             <div className="aw-topbar-actions">
+              <span
+                className={`aw-sync-pill is-${syncStatus}`}
+                role="status"
+                aria-live="polite"
+                title={sync.detail}
+              >
+                <SyncIcon
+                  size={13}
+                  className={sync.busy ? 'is-spinning' : undefined}
+                  aria-hidden="true"
+                />
+                <span>{sync.label}</span>
+              </span>
               <button
                 type="button"
                 className="aw-icon-btn aw-topbar-btn"
@@ -562,11 +644,11 @@ export const WorkspaceChrome: React.FC<WorkspaceChromeProps> = ({
                   aria-label="Open operator menu"
                 >
                   <span className="aw-avatar" aria-hidden="true">
-                    LO
+                    {operatorInitials}
                   </span>
                   <span className="aw-avatar-meta">
-                    <strong>Local operator</strong>
-                    <span>Administrator</span>
+                    <strong>{operatorName}</strong>
+                    <span>{operatorRole}</span>
                   </span>
                   <ChevronDown size={14} aria-hidden="true" />
                 </button>
@@ -575,11 +657,13 @@ export const WorkspaceChrome: React.FC<WorkspaceChromeProps> = ({
                   <div className="aw-menu aw-profile-menu" role="menu">
                     <div className="aw-profile-head">
                       <span className="aw-avatar aw-avatar-lg" aria-hidden="true">
-                        LO
+                        {operatorInitials}
                       </span>
                       <div>
-                        <strong>Local operator</strong>
-                        <span>local@nexus · Administrator</span>
+                        <strong>{operatorName}</strong>
+                        <span>
+                          {operatorMeta} · {operatorRole}
+                        </span>
                       </div>
                     </div>
                     <div className="aw-menu-sep" />
@@ -629,7 +713,9 @@ export const WorkspaceChrome: React.FC<WorkspaceChromeProps> = ({
                       />
                     </div>
                     <div className="aw-menu-sep" />
-                    <div className="aw-menu-meta">NEXUS v2.4 · Local mode</div>
+                    <div className="aw-menu-meta">
+                      NEXUS v2.4 · {syncStatus === 'local' ? 'Local mode' : 'Workspace sync'}
+                    </div>
                   </div>
                 ) : null}
               </div>
