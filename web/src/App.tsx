@@ -20,7 +20,7 @@ import { AuthProvider, useAuth } from './components/enterprise/Layout';
 import Layout from './components/enterprise/Layout';
 import { ErrorBoundary } from './components/ui';
 
-const Dashboard = lazy(() => import('./pages/Dashboard'));
+const WorkspaceDashboard = lazy(() => import('./pages/WorkspaceDashboard'));
 const Projects = lazy(() => import('./pages/Projects'));
 const Conversations = lazy(() => import('./pages/Conversations'));
 const Memory = lazy(() => import('./pages/Memory'));
@@ -103,13 +103,21 @@ export const App: React.FC = () => (
             <Route path="/mfa/verify" element={<Navigate to="/login" replace />} />
 
             <Route
+              path="/"
+              element={
+                <ProtectedRoute>
+                  <WorkspaceDashboard />
+                </ProtectedRoute>
+              }
+            />
+
+            <Route
               element={
                 <ProtectedRoute>
                   <Layout />
                 </ProtectedRoute>
               }
             >
-              <Route index element={<Dashboard />} />
               <Route path="dashboard" element={<Navigate to="/" replace />} />
               <Route path="projects" element={<Projects />} />
               <Route path="projects/new" element={<Projects />} />

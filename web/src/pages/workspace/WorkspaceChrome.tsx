@@ -1,0 +1,644 @@
+/**
+ * Workspace chrome — collapsible left sidebar, top bar, global search,
+ * theme switch, settings shortcut, and operator avatar menu.
+ */
+
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  AudioLines,
+  Bell,
+  Bot,
+  Boxes,
+  BrainCircuit,
+  ChevronDown,
+  ClipboardCheck,
+  CornerDownLeft,
+  LayoutDashboard,
+  Lightbulb,
+  ListChecks,
+  Menu,
+  MessageSquare,
+  MessagesSquare,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelsTopLeft,
+  Plug,
+  RefreshCw,
+  ScrollText,
+  Search,
+  Settings,
+  Shield,
+  ShieldAlert,
+  Sparkles,
+  Sun,
+  Terminal,
+  Wrench,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
+import {
+  SEED_AGENTS,
+  SEED_CONVERSATIONS,
+  SEED_FINDINGS,
+  SEED_TASKS,
+  SEED_TOOLS,
+  relativeTime,
+  titleCase,
+  type ViewId,
+} from './workspaceData';
+import { Toggle, useDismissable } from './ViewPrimitives';
+
+export interface NavItem {
+  id: ViewId;
+  label: string;
+  icon: LucideIcon;
+}
+
+export const FUNCTION_NAV: NavItem[] = [
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'chat', label: 'Chat', icon: MessageSquare },
+  { id: 'tasks', label: 'Tasks', icon: ListChecks },
+  { id: 'findings', label: 'Findings', icon: Lightbulb },
+  { id: 'traffic', label: 'Traffic', icon: Activity },
+  { id: 'tool-execution', label: 'Tool Execution', icon: Terminal },
+  { id: 'llm-recording', label: 'LLM Recording', icon: AudioLines },
+  { id: 'assets', label: 'Assets', icon: Boxes },
+  { id: 'asset-sync', label: 'Asset Sync', icon: RefreshCw },
+  { id: 'workspace', label: 'Workspace', icon: PanelsTopLeft },
+];
+
+export const SYSTEM_NAV: NavItem[] = [
+  { id: 'llm', label: 'LLM', icon: BrainCircuit },
+  { id: 'agent', label: 'Agent', icon: Bot },
+  { id: 'mcp', label: 'MCP', icon: Plug },
+  { id: 'skill', label: 'Skill', icon: Sparkles },
+  { id: 'tools', label: 'Tools', icon: Wrench },
+  { id: 'notifications', label: 'Notifications', icon: Bell },
+  { id: 'interception-rules', label: 'Interception Rules', icon: Shield },
+  { id: 'asset-interception', label: 'Asset Interception', icon: ShieldAlert },
+  { id: 'approval-records', label: 'Approval Records', icon: ClipboardCheck },
+  { id: 'logs', label: 'Logs', icon: ScrollText },
+  { id: 'system-settings', label: 'System Settings', icon: Settings },
+];
+
+export const ALL_NAV_ITEMS: NavItem[] = [...FUNCTION_NAV, ...SYSTEM_NAV];
+
+const VIEW_SUBTITLES: Record<ViewId, string> = {
+  dashboard: 'Workspace overview and Main agent',
+  chat: 'Conversations with agents',
+  tasks: 'Work queue and statuses',
+  findings: 'Risks and observations',
+  traffic: 'Requests, errors, and latency',
+  'tool-execution': 'Tool call history and approvals',
+  'llm-recording': 'Captured prompts and responses',
+  assets: 'Models, datasets, prompts, and artifacts',
+  'asset-sync': 'Replication targets and sync jobs',
+  workspace: 'Instance health and projects',
+  llm: 'Providers, routing, and defaults',
+  agent: 'Agent definitions and runtime limits',
+  mcp: 'Model Context Protocol servers',
+  skill: 'Reusable agent skills',
+  tools: 'Tool registry and playground',
+  notifications: 'Alerts and notification preferences',
+  'interception-rules': 'Ordered traffic rules',
+  'asset-interception': 'Asset scan policies and quarantine',
+  'approval-records': 'Approval audit trail',
+  logs: 'Structured runtime logs',
+  'system-settings': 'Workspace-wide preferences',
+};
+
+export const VIEW_LABELS: Record<ViewId, string> = ALL_NAV_ITEMS.reduce(
+  (acc, item) => {
+    acc[item.id] = item.label;
+    return acc;
+  },
+  {} as Record<ViewId, string>,
+);
+
+/* ── Global search index ──────────────────────────────────────────────────── */
+
+interface SearchEntry {
+  id: string;
+  kind: 'Views' | 'Conversations' | 'Tasks' | 'Findings' | 'Tools';
+  label: string;
+  sub: string;
+  view: ViewId;
+  icon: LucideIcon;
+}
+
+const SEARCH_KIND_ORDER: SearchEntry['kind'][] = [
+  'Views',
+  'Conversations',
+  'Tasks',
+  'Findings',
+  'Tools',
+];
+
+function buildSearchIndex(): SearchEntry[] {
+  const viewEntries: SearchEntry[] = ALL_NAV_ITEMS.map((item) => ({
+    id: `view:${item.id}`,
+    kind: 'Views',
+    label: item.label,
+    sub: VIEW_SUBTITLES[item.id],
+    view: item.id,
+    icon: item.icon,
+  }));
+  const conversationEntries: SearchEntry[] = SEED_CONVERSATIONS.map((conv) => {
+    const agent = SEED_AGENTS.find((a) => a.id === conv.agentId);
+    return {
+      id: `conv:${conv.id}`,
+      kind: 'Conversations' as const,
+      label: conv.title,
+      sub: `${agent?.name ?? 'Agent'} · ${relativeTime(conv.updatedAt)}`,
+      view: 'chat' as ViewId,
+      icon: MessagesSquare,
+    };
+  });
+  const taskEntries: SearchEntry[] = SEED_TASKS.map((task) => ({
+    id: `task:${task.id}`,
+    kind: 'Tasks' as const,
+    label: task.title,
+    sub: `${task.id} · ${titleCase(task.status)} · ${titleCase(task.priority)}`,
+    view: 'tasks' as ViewId,
+    icon: ListChecks,
+  }));
+  const findingEntries: SearchEntry[] = SEED_FINDINGS.map((finding) => ({
+    id: `finding:${finding.id}`,
+    kind: 'Findings' as const,
+    label: finding.title,
+    sub: `${titleCase(finding.severity)} · ${titleCase(finding.status)} · ${finding.target}`,
+    view: 'findings' as ViewId,
+    icon: Lightbulb,
+  }));
+  const toolEntries: SearchEntry[] = SEED_TOOLS.map((tool) => ({
+    id: `tool:${tool.id}`,
+    kind: 'Tools' as const,
+    label: tool.name,
+    sub: `${tool.category} · ${tool.source}`,
+    view: 'tools' as ViewId,
+    icon: Wrench,
+  }));
+  return [
+    ...viewEntries,
+    ...conversationEntries,
+    ...taskEntries,
+    ...findingEntries,
+    ...toolEntries,
+  ];
+}
+
+const SEARCH_INDEX = buildSearchIndex();
+
+function useSearchResults(query: string): Array<{ kind: SearchEntry['kind']; items: SearchEntry[] }> {
+  return useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const matches = q
+      ? SEARCH_INDEX.filter(
+          (entry) =>
+            entry.label.toLowerCase().includes(q) || entry.sub.toLowerCase().includes(q),
+        )
+      : SEARCH_INDEX.filter((entry) => entry.kind === 'Views').slice(0, 8);
+    const groups: Array<{ kind: SearchEntry['kind']; items: SearchEntry[] }> = [];
+    for (const kind of SEARCH_KIND_ORDER) {
+      const items = matches.filter((entry) => entry.kind === kind).slice(0, 5);
+      if (items.length > 0) groups.push({ kind, items });
+    }
+    return groups;
+  }, [query]);
+}
+
+/* ── Component ────────────────────────────────────────────────────────────── */
+
+export type ThemeMode = 'light' | 'dark';
+
+interface WorkspaceChromeProps {
+  activeView: ViewId;
+  onNavigate: (view: ViewId) => void;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
+  children: React.ReactNode;
+}
+
+export const WorkspaceChrome: React.FC<WorkspaceChromeProps> = ({
+  activeView,
+  onNavigate,
+  theme,
+  onToggleTheme,
+  collapsed,
+  onToggleCollapsed,
+  children,
+}) => {
+  const [mobileOpen, setMobileOpen] = useState(false);
+  // On small screens the sidebar is an off-canvas drawer: always show full labels there.
+  const navCollapsed = collapsed && !mobileOpen;
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [highlight, setHighlight] = useState(0);
+  const [avatarOpen, setAvatarOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const searchWrapRef = useDismissable<HTMLDivElement>(searchOpen, () => setSearchOpen(false));
+  const avatarWrapRef = useDismissable<HTMLDivElement>(avatarOpen, () => setAvatarOpen(false));
+
+  const isMac =
+    typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '');
+
+  const searchGroups = useSearchResults(searchQuery);
+  const flatResults = useMemo(
+    () => searchGroups.flatMap((group) => group.items),
+    [searchGroups],
+  );
+
+  useEffect(() => {
+    setHighlight(0);
+  }, [searchQuery, searchOpen]);
+
+  useEffect(() => {
+    const handleKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setSearchOpen(true);
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }
+    };
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  }, []);
+
+  useEffect(() => {
+    if (!mobileOpen) return undefined;
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileOpen(false);
+    };
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [mobileOpen]);
+
+  const go = (view: ViewId) => {
+    onNavigate(view);
+    setMobileOpen(false);
+    setSearchOpen(false);
+    setSearchQuery('');
+    setAvatarOpen(false);
+  };
+
+  const pickResult = (entry: SearchEntry | undefined) => {
+    if (!entry) return;
+    searchInputRef.current?.blur();
+    go(entry.view);
+  };
+
+  const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      if (flatResults.length > 0) setHighlight((prev) => (prev + 1) % flatResults.length);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (flatResults.length > 0) {
+        setHighlight((prev) => (prev - 1 + flatResults.length) % flatResults.length);
+      }
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      pickResult(flatResults[highlight] ?? flatResults[0]);
+    } else if (event.key === 'Escape') {
+      setSearchOpen(false);
+      searchInputRef.current?.blur();
+    }
+  };
+
+  let flatIndex = -1;
+
+  return (
+    <div className="aw-root" data-theme={theme}>
+      <div className="aw-shell">
+        {mobileOpen ? (
+          <button
+            type="button"
+            className="aw-sidebar-scrim"
+            aria-label="Close navigation"
+            onClick={() => setMobileOpen(false)}
+          />
+        ) : null}
+
+        <aside
+          className={`aw-sidebar${collapsed ? ' is-collapsed' : ''}${mobileOpen ? ' is-mobile-open' : ''}`}
+          aria-label="Workspace navigation"
+        >
+          <div className="aw-brand">
+            <span className="aw-brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+                <path
+                  d="M6 18V6l12 12V6"
+                  stroke="currentColor"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </span>
+            {!navCollapsed ? (
+              <span className="aw-brand-text">
+                <strong>NEXUS</strong>
+                <span>Workspace OS</span>
+              </span>
+            ) : null}
+            <button
+              type="button"
+              className="aw-icon-btn aw-sidebar-mobile-close"
+              aria-label="Close navigation"
+              onClick={() => setMobileOpen(false)}
+            >
+              <X size={17} aria-hidden="true" />
+            </button>
+          </div>
+
+          <nav className="aw-nav" aria-label="Workspace views">
+            <div className="aw-nav-group">
+              {!navCollapsed ? <p className="aw-nav-label">Functions</p> : <div className="aw-nav-rule" />}
+              {FUNCTION_NAV.map((item) => {
+                const Icon = item.icon;
+                const active = activeView === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`aw-nav-item${active ? ' is-active' : ''}`}
+                    onClick={() => go(item.id)}
+                    aria-current={active ? 'page' : undefined}
+                    title={navCollapsed ? item.label : undefined}
+                  >
+                    <Icon size={17} aria-hidden="true" />
+                    {!navCollapsed ? <span>{item.label}</span> : null}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="aw-nav-group">
+              {!navCollapsed ? <p className="aw-nav-label">System</p> : <div className="aw-nav-rule" />}
+              {SYSTEM_NAV.map((item) => {
+                const Icon = item.icon;
+                const active = activeView === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`aw-nav-item${active ? ' is-active' : ''}`}
+                    onClick={() => go(item.id)}
+                    aria-current={active ? 'page' : undefined}
+                    title={navCollapsed ? item.label : undefined}
+                  >
+                    <Icon size={17} aria-hidden="true" />
+                    {!navCollapsed ? <span>{item.label}</span> : null}
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+
+          <div className="aw-sidebar-foot">
+            {!navCollapsed ? (
+              <div className="aw-env-card">
+                <span className="aw-status-dot is-online" aria-hidden="true" />
+                <div className="aw-env-text">
+                  <strong>Local workspace</strong>
+                  <span>Connected · local mode</span>
+                </div>
+              </div>
+            ) : (
+              <div className="aw-env-dot" title="Local workspace · connected">
+                <span className="aw-status-dot is-online" aria-hidden="true" />
+              </div>
+            )}
+            <button
+              type="button"
+              className="aw-collapse-btn"
+              onClick={onToggleCollapsed}
+              aria-label={navCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={navCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            >
+              {navCollapsed ? (
+                <PanelLeftOpen size={16} aria-hidden="true" />
+              ) : (
+                <>
+                  <PanelLeftClose size={16} aria-hidden="true" />
+                  <span>Collapse</span>
+                </>
+              )}
+            </button>
+          </div>
+        </aside>
+
+        <div className="aw-main">
+          <header className="aw-topbar">
+            <button
+              type="button"
+              className="aw-icon-btn aw-mobile-menu"
+              aria-label="Open navigation"
+              onClick={() => setMobileOpen(true)}
+            >
+              <Menu size={18} aria-hidden="true" />
+            </button>
+
+            <div className="aw-topbar-search" ref={searchWrapRef}>
+              <Search size={15} className="aw-topbar-search-icon" aria-hidden="true" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchQuery}
+                placeholder="Search views, conversations, tasks, findings…"
+                aria-label="Search workspace"
+                role="combobox"
+                aria-expanded={searchOpen}
+                aria-controls="aw-search-results"
+                aria-autocomplete="list"
+                onFocus={() => setSearchOpen(true)}
+                onChange={(event) => {
+                  setSearchQuery(event.target.value);
+                  setSearchOpen(true);
+                }}
+                onKeyDown={handleSearchKeyDown}
+              />
+              <kbd className="aw-kbd">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
+
+              {searchOpen ? (
+                <div className="aw-search-menu" id="aw-search-results" role="listbox">
+                  {flatResults.length === 0 ? (
+                    <div className="aw-search-empty">
+                      <p>No matches for “{searchQuery.trim()}”</p>
+                      <span>Try a view name, task, finding, tool, or conversation.</span>
+                    </div>
+                  ) : (
+                    <>
+                      {searchGroups.map((group) => (
+                        <div className="aw-search-group" key={group.kind}>
+                          <p className="aw-search-kind">{group.kind}</p>
+                          {group.items.map((entry) => {
+                            flatIndex += 1;
+                            const index = flatIndex;
+                            const Icon = entry.icon;
+                            return (
+                              <button
+                                key={entry.id}
+                                type="button"
+                                role="option"
+                                aria-selected={highlight === index}
+                                className={`aw-search-item${highlight === index ? ' is-highlighted' : ''}`}
+                                onMouseEnter={() => setHighlight(index)}
+                                onClick={() => pickResult(entry)}
+                              >
+                                <span className="aw-search-item-icon" aria-hidden="true">
+                                  <Icon size={15} />
+                                </span>
+                                <span className="aw-search-item-text">
+                                  <strong>{entry.label}</strong>
+                                  <span>{entry.sub}</span>
+                                </span>
+                                <CornerDownLeft
+                                  size={13}
+                                  className="aw-search-enter"
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ))}
+                      <div className="aw-search-foot">
+                        <span>
+                          <kbd>↑</kbd>
+                          <kbd>↓</kbd> navigate
+                        </span>
+                        <span>
+                          <kbd>↵</kbd> open
+                        </span>
+                        <span>
+                          <kbd>esc</kbd> close
+                        </span>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ) : null}
+            </div>
+
+            <div className="aw-topbar-actions">
+              <button
+                type="button"
+                className="aw-icon-btn aw-topbar-btn"
+                onClick={onToggleTheme}
+                aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+                title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+              >
+                {theme === 'dark' ? (
+                  <Sun size={17} aria-hidden="true" />
+                ) : (
+                  <Moon size={17} aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                className={`aw-icon-btn aw-topbar-btn${activeView === 'system-settings' ? ' is-active' : ''}`}
+                onClick={() => go('system-settings')}
+                aria-label="Open system settings"
+                title="System settings"
+              >
+                <Settings size={17} aria-hidden="true" />
+              </button>
+              <span className="aw-topbar-divider" aria-hidden="true" />
+
+              <div className="aw-avatar-wrap" ref={avatarWrapRef}>
+                <button
+                  type="button"
+                  className="aw-avatar-btn"
+                  onClick={() => setAvatarOpen((prev) => !prev)}
+                  aria-haspopup="menu"
+                  aria-expanded={avatarOpen}
+                  aria-label="Open operator menu"
+                >
+                  <span className="aw-avatar" aria-hidden="true">
+                    LO
+                  </span>
+                  <span className="aw-avatar-meta">
+                    <strong>Local operator</strong>
+                    <span>Administrator</span>
+                  </span>
+                  <ChevronDown size={14} aria-hidden="true" />
+                </button>
+
+                {avatarOpen ? (
+                  <div className="aw-menu aw-profile-menu" role="menu">
+                    <div className="aw-profile-head">
+                      <span className="aw-avatar aw-avatar-lg" aria-hidden="true">
+                        LO
+                      </span>
+                      <div>
+                        <strong>Local operator</strong>
+                        <span>local@nexus · Administrator</span>
+                      </div>
+                    </div>
+                    <div className="aw-menu-sep" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="aw-menu-item"
+                      onClick={() => go('workspace')}
+                    >
+                      <PanelsTopLeft size={15} aria-hidden="true" />
+                      <span>Workspace overview</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="aw-menu-item"
+                      onClick={() => go('system-settings')}
+                    >
+                      <Settings size={15} aria-hidden="true" />
+                      <span>System settings</span>
+                    </button>
+                    <div className="aw-menu-sep" />
+                    <div className="aw-menu-row">
+                      <span className="aw-menu-row-label">
+                        {theme === 'dark' ? (
+                          <Moon size={15} aria-hidden="true" />
+                        ) : (
+                          <Sun size={15} aria-hidden="true" />
+                        )}
+                        Dark theme
+                      </span>
+                      <Toggle
+                        checked={theme === 'dark'}
+                        onChange={onToggleTheme}
+                        label="Dark theme"
+                      />
+                    </div>
+                    <div className="aw-menu-row">
+                      <span className="aw-menu-row-label">
+                        <PanelLeftClose size={15} aria-hidden="true" />
+                        Collapse sidebar
+                      </span>
+                      <Toggle
+                        checked={collapsed}
+                        onChange={onToggleCollapsed}
+                        label="Collapse sidebar"
+                      />
+                    </div>
+                    <div className="aw-menu-sep" />
+                    <div className="aw-menu-meta">NEXUS v2.4 · Local mode</div>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          </header>
+
+          <div className="aw-content">{children}</div>
+        </div>
+      </div>
+    </div>
+  );
+};
