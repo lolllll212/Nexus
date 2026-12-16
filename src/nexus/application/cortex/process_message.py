@@ -508,6 +508,35 @@ class ProcessMessageUseCase:
     SUMMARIZE_KEEP_MESSAGES = 8  # Recent conv messages preserved verbatim
     REPEAT_CALL_LIMIT = 3  # Identical (tool_id, params) in a row -> force synthesis
     REPEAT_CALL_NUDGES = 1  # Times to ask the model to report before forcing synthesis
+    # Programmatic tool-calling adoption: an offered run_tool_script is a hint,
+    # never a force. Once the model has issued its first direct write/verify
+    # call in a work turn without touching the script tool, remind it once
+    # that the remaining dependent steps can be packed into one script that
+    # calls nexus_tools helpers.
+    SCRIPT_NUDGE_AFTER_DIRECT_CALLS = 1
+    SCRIPT_NUDGE_MAX = 1
+    # If the model ignores the hint and emits a direct write/verify call, hold
+    # that one call back with a system correction. Bounded to one redirect so
+    # a model that cannot use the script tool still gets to finish.
+    SCRIPT_REDIRECT_MAX = 1
+    SCRIPT_NUDGE_DIRECT_TOOLS = frozenset(
+        {
+            "batch_edit_files",
+            "code_diagnostics",
+            "copy_path",
+            "create_directory",
+            "delete_directory",
+            "delete_file",
+            "edit_file",
+            "move_path",
+            "project_checks",
+            "pytest_runner",
+            "run_python",
+            "run_shell",
+            "write_file",
+            "write_files",
+        }
+    )
     # A final answer that only announces the next step is not an answer: nudge
     # the model to continue (bounded, so a model that only ever promises cannot
     # spin). Two is enough for a preamble followed by a real result.
@@ -1849,6 +1878,10 @@ class ProcessMessageUseCase:
         checkpoint_step = 0  # durable checkpoint counter for the working UI
         seen_calls: list[tuple[str, str]] = []
         loop_guard_nudges = 0
+        script_direct_work_calls = 0
+        script_nudges = 0
+        script_redirects = 0
+        script_used_this_turn = False
         seen_turns: list[tuple[tuple[str, str], ...]] = []
         observations_for_quality: list[str] = []
         artifacts = artifacts if artifacts is not None else []
@@ -1975,6 +2008,9 @@ class ProcessMessageUseCase:
             tool_entities,
             profile,
             profile.request_text or str(conversation.session_id or ""),
+        )
+        script_offered_this_turn = any(
+            str(getattr(tool_entity, "id", "")) == "run_tool_script" for tool_entity in tool_entities
         )
         native_tools = self._native_tool_definitions(tool_entities, profile)
         use_native_tools = bool(
@@ -2394,6 +2430,31 @@ class ProcessMessageUseCase:
             # Loop guard applies per call: a model stuck re-issuing the same
             # call is asked once to report what it has, and only a second
             # repeat forces synthesis.
+            direct_after_hint = [str(tool_call.get("tool_id") or "") for tool_call in tool_calls]
+            if (
+                script_nudges > 0
+                and not script_used_this_turn
+                and script_redirects < self.SCRIPT_REDIRECT_MAX
+                and direct_after_hint
+                and all(tool_name in self.SCRIPT_NUDGE_DIRECT_TOOLS for tool_name in direct_after_hint)
+            ):
+                script_redirects += 1
+                context.append(
+                    {
+                        "role": "system",
+                        "content": (
+                            "Direct write/verify call refused after the programmatic "
+                            "tool-calling hint: "
+                            + ", ".join(direct_after_hint)
+                            + ". Use ONE run_tool_script call that imports nexus_tools as nt "
+                            "and calls the workspace helpers (for example nt.edit_file(...), "
+                            "nt.run_python(...)) for the remaining dependent steps, or answer "
+                            "the user now if the work is complete."
+                        ),
+                    }
+                )
+                total_tokens += self._estimate_tokens([context[-1]])
+                continue
             repeat_guard_hit = False
             for tool_call in tool_calls:
                 tool_name = tool_call.get("tool_id", "unknown")
@@ -2844,6 +2905,11 @@ class ProcessMessageUseCase:
 
                 observations = await asyncio.gather(*[_contained(tn, t, p) for tn, t, p in resolved_tools])
                 stalled_iters = 0
+                for executed_name, _executed_tool, _executed_params in resolved_tools:
+                    if executed_name == "run_tool_script":
+                        script_used_this_turn = True
+                    elif executed_name in self.SCRIPT_NUDGE_DIRECT_TOOLS:
+                        script_direct_work_calls += 1
 
                 # One digest for the whole turn: with five parallel calls, a
                 # failure text is buried among successes and the model answers
@@ -2876,6 +2942,31 @@ class ProcessMessageUseCase:
                     [{"role": "assistant", "content": reasoning}]
                     + [{"role": "user", "content": o} for o in observations]
                 )
+                if (
+                    script_offered_this_turn
+                    and not script_used_this_turn
+                    and script_nudges < self.SCRIPT_NUDGE_MAX
+                    and script_direct_work_calls >= self.SCRIPT_NUDGE_AFTER_DIRECT_CALLS
+                ):
+                    script_nudges += 1
+                    context.append(
+                        {
+                            "role": "system",
+                            "content": (
+                                "Programmatic tool-calling hint: you have made "
+                                f"{script_direct_work_calls} direct write/verify call(s) in this turn. "
+                                "If dependent steps remain (edit a file, run it, fix failures), call "
+                                "run_tool_script ONCE with a script that imports nexus_tools as nt and "
+                                "performs those steps THROUGH nt helpers (not direct write_file/"
+                                "edit_file/run_python tool calls, and not open()/exec()). Example:\n"
+                                "import nexus_tools as nt\n"
+                                "nt.edit_file('src/app.py', 'old line', 'new line')\n"
+                                "print(nt.run_python('python -m pytest -q')['output'][-2000:])\n"
+                                "If the work is already complete, answer the user now."
+                            ),
+                        }
+                    )
+                    total_tokens += self._estimate_tokens([context[-1]])
                 continue
 
             # If we broke out due to a missing tool, continue the loop to let

@@ -535,3 +535,122 @@ async def test_offline_fallback_makes_no_infrastructure_claims():
         assert backend not in lowered, f"offline fallback must not assert backend state ({backend})"
     # It does report what it can actually observe.
     assert "grep" in lowered
+
+
+# --------------------------------------------------------------------------- #
+#  5. Programmatic tool-calling adoption hint
+# --------------------------------------------------------------------------- #
+
+SCRIPT_HINT = "Programmatic tool-calling hint"
+
+
+def _context_text(messages: list[dict]) -> str:
+    return "\n".join(str(message.get("content", "")) for message in messages)
+
+
+class SnapshotLLM(ScriptedLLM):
+    """ScriptedLLM that snapshots each context, since the loop mutates it in place."""
+
+    def __init__(self, turns: list[str], tool_result: Any = "observation-payload") -> None:
+        super().__init__(turns, tool_result)
+        self.snapshots: list[list[dict]] = []
+
+    async def complete(self, messages, temperature=0.7, max_tokens=4096, tools=None) -> str:
+        self.snapshots.append([dict(message) for message in messages])
+        return await super().complete(messages, temperature, max_tokens, tools)
+
+
+async def test_a_direct_work_call_nudges_and_redirects_once_to_the_script_tool():
+    """The hint comes after the first write/verify call; one ignored direct call is held back."""
+    llm = SnapshotLLM(
+        [
+            tool_call("edit_file", "one"),
+            tool_call("run_python", "two"),
+            tool_call("edit_file", "three"),
+            "FINAL ANSWER: fixed the failing test.",
+        ]
+    )
+    fake = await _wire(llm, ["edit_file", "run_python", "run_tool_script"])
+
+    result = await fake.process_message.execute(user_id="u", message="fix the failing test")
+
+    assert result.response == "fixed the failing test."
+    # The redirected run_python never executes; the next direct call is allowed.
+    assert llm.executed == [
+        ("edit_file", {"value": "one"}),
+        ("edit_file", {"value": "three"}),
+    ]
+    assert SCRIPT_HINT not in _context_text(llm.snapshots[0])
+    second = _context_text(llm.snapshots[1])
+    assert SCRIPT_HINT in second
+    assert "run_tool_script" in second
+    assert "import nexus_tools as nt" in second
+    after_redirect = _context_text(llm.snapshots[2])
+    assert "Direct write/verify call refused" in after_redirect
+    assert "run_tool_script" in after_redirect
+    # One hint and one redirect per turn, even if the model keeps issuing direct calls.
+    assert after_redirect.count(SCRIPT_HINT) == 1
+    assert _context_text(llm.snapshots[3]).count(SCRIPT_HINT) == 1
+    assert _context_text(llm.snapshots[3]).count("Direct write/verify call refused") == 1
+
+
+async def test_the_model_can_adopt_the_script_after_the_hint():
+    llm = SnapshotLLM(
+        [
+            tool_call("edit_file", "one"),
+            tool_call("run_tool_script", "two"),
+            "FINAL ANSWER: scripted the fix.",
+        ]
+    )
+    fake = await _wire(llm, ["edit_file", "run_python", "run_tool_script"])
+
+    result = await fake.process_message.execute(user_id="u", message="fix the failing test")
+
+    assert result.response == "scripted the fix."
+    assert [tool_id for tool_id, _params in llm.executed] == ["edit_file", "run_tool_script"]
+
+
+async def test_script_hint_is_not_sent_when_run_tool_script_was_used():
+    llm = ScriptedLLM(
+        [
+            tool_call("run_tool_script", "one"),
+            tool_call("edit_file", "two"),
+            tool_call("run_python", "three"),
+            "FINAL ANSWER: scripted the fix.",
+        ]
+    )
+    fake = await _wire(llm, ["run_tool_script", "edit_file", "run_python"])
+
+    await fake.process_message.execute(user_id="u", message="fix the failing test")
+
+    assert all(SCRIPT_HINT not in _context_text(call) for call in llm.calls)
+
+
+async def test_script_hint_is_not_sent_when_run_tool_script_is_not_offered():
+    llm = ScriptedLLM(
+        [
+            tool_call("edit_file", "one"),
+            tool_call("run_python", "two"),
+            "FINAL ANSWER: fixed without a script tool.",
+        ]
+    )
+    fake = await _wire(llm, ["edit_file", "run_python"])
+
+    await fake.process_message.execute(user_id="u", message="fix the failing test")
+
+    assert all(SCRIPT_HINT not in _context_text(call) for call in llm.calls)
+
+
+async def test_script_hint_ignores_plain_read_calls():
+    llm = ScriptedLLM(
+        [
+            tool_call("read_file", "one"),
+            tool_call("read_file", "two"),
+            "FINAL ANSWER: read both files.",
+        ]
+    )
+    fake = await _wire(llm, ["read_file", "run_tool_script"])
+
+    await fake.process_message.execute(user_id="u", message="read both files")
+
+    assert all(SCRIPT_HINT not in _context_text(call) for call in llm.calls)
