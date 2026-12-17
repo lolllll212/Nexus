@@ -22,6 +22,12 @@ class PruningResult:
     vectors_pruned: int
     synapses_pruned: int
 
+    def to_dict(self) -> dict[str, int]:
+        return {
+            "vectors_pruned": self.vectors_pruned,
+            "synapses_pruned": self.synapses_pruned,
+        }
+
 
 class PruningUseCase:
     """Nightly cleanup that keeps the active memory space lean."""

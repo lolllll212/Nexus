@@ -22,6 +22,13 @@ class CompressionResult:
     semantic_fragments_created: int
     raw_transcripts_stored: int
 
+    def to_dict(self) -> dict[str, int]:
+        return {
+            "episodes_processed": self.episodes_processed,
+            "semantic_fragments_created": self.semantic_fragments_created,
+            "raw_transcripts_stored": self.raw_transcripts_stored,
+        }
+
 
 _COMPRESSION_SCHEMA = JSONSchema(
     type="object",

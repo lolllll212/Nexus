@@ -19,12 +19,26 @@ class CoreCluster:
     concept_ids: list[str]
     labels: list[str]
 
+    def to_dict(self) -> dict:
+        return {
+            "concept_ids": list(self.concept_ids),
+            "labels": list(self.labels),
+        }
+
 
 @dataclass
 class ConsolidationResult:
     clusters_identified: list[CoreCluster] = field(default_factory=list)
     connections_strengthened: int = 0
     emotionally_charged: int = 0  # connections reinforced with emotional priority
+
+    def to_dict(self) -> dict:
+        return {
+            "clusters_identified": [cluster.to_dict() for cluster in self.clusters_identified],
+            "clusters": len(self.clusters_identified),
+            "connections_strengthened": self.connections_strengthened,
+            "emotionally_charged": self.emotionally_charged,
+        }
 
 
 class ConsolidationUseCase:

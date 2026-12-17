@@ -119,6 +119,10 @@ data/coding_examples_*.json
 # Local chat history contains private conversation transcripts.
 data/chat_history.json
 data/chat_history.json.tmp
+
+# Autonomous run history (dream cycles + tool self-heal reports).
+data/autonomy_history.json
+data/autonomy_history.json.tmp
 py_deps/
 web_vendor/
 

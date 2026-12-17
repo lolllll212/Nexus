@@ -457,6 +457,17 @@ local seed fallback. The frontend hydrates through
 `web/src/services/workspaceLive.ts` (feature-detected, never persisted back as
 operator state, and only replacing untouched seed/live collections).
 
+The same module serves `GET /api/dashboard/autonomy`, the identity-authenticated
+snapshot behind the **Dream & Self-Heal** workspace view
+(`web/src/pages/workspace/AutonomyViews.tsx`): the dream schedule, last run and
+durable history, the self-heal policy, last run and history, and a live tool
+health snapshot scored against the self-heal failure threshold. Durable run
+history lives in `AutonomyRunStore`
+(`infrastructure/adapters/persistence/autonomy_run_store.py`), an atomic JSON
+store shared by `POST /v1/system/dream`, `POST /v1/system/self-heal`,
+`GET /v1/system/dreams`, and the Celery tasks. `GET /v1/system/dreams` prefers
+the durable store and merges legacy activity-feed entries as a fallback.
+
 ### OpenAI-compatible surface
 
 `openai_compat` exposes `POST /v1/chat/completions` and `GET /v1/models` so
@@ -622,6 +633,7 @@ mentions a variable the code never reads.
 | `NEXUS_TENANTS` | Comma-separated tenant ids; each one gets its memory collection pre-created at startup. |
 | `NEXUS_HISTORY_PATH` | JSON file for the chat history window's server-side conversation sessions (`data/chat_history.json`). Empty or `memory` keeps history process-local and ephemeral. The file is gitignored — it contains transcripts. |
 | `NEXUS_DASHBOARD_STATE_PATH` | Atomic JSON file for tenant/user-scoped workspace dashboard state (view, conversations, tasks, findings, tools, MCP, skills, theme, …) consumed by `GET/PUT/DELETE /api/dashboard/state` (`data/dashboard_state.json`). Empty, `memory`, `:memory:` or `none` keeps dashboard state process-local. The file is gitignored — it holds operator UI state. |
+| `NEXUS_AUTONOMY_HISTORY_PATH` | Atomic JSON file for durable dream and tool self-heal run history (`data/autonomy_history.json`), read by `GET /v1/system/dreams` and `GET /api/dashboard/autonomy`. Empty, `memory`, `:memory:` or `none` keeps run history process-local. The file is gitignored. |
 | `NEXUS_ROUTING_DB_PATH` | SQLite database for the basal-ganglia Q-table and outcome log (`.nexus/routing.db`). WAL mode: writes are durable without stalling the event loop, the hot table is a bounded LRU (4096 states), and the outcome log is pruned to 200k rows. Empty, `memory`, `:memory:` or `none` keeps routing state process-local. pytest always uses an in-memory database. |
 | `NEXUS_WORKTREE_ROOT` | Directory that holds disposable `git worktree` checkouts used for isolated command runs (`<system temp>/nexus-worktrees` by default). Worktrees are created per lease and destroyed on release, so the directory stays empty between tasks. |
 | `NEXUS_WORKSPACE_POOL_SIZE` | Maximum number of workspace leases the warm pool may own at once, idle plus in use (2 by default). Once the ceiling is reached, acquisition waits for a release instead of provisioning another checkout. |

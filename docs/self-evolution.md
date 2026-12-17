@@ -64,6 +64,17 @@ Every regeneration passes through the `AutonomyPolicy` guardrail:
 
 A denied regeneration leaves the tool `DEPRECATED` and records the reason in
 `SelfHealResult.blocked` / `.denied_reason` - it does not silently retry.
+`SelfHealResult` also carries a per-tool `diagnostics` list (outcome, reason,
+success rate, use count, replacement id) and a human-readable `message`; the
+status is `ok`, `blocked` when every candidate was denied, or `degraded` when a
+regeneration failed.
+
+`POST /v1/system/self-heal` runs the pass on demand and returns that structured
+report, and each run is persisted to the durable `AutonomyRunStore`
+(`NEXUS_AUTONOMY_HISTORY_PATH`) and activity feed. `GET /api/dashboard/autonomy`
+exposes the policy, last run, history, and a live tool-health snapshot to the
+**Dream & Self-Heal** workspace view. The Celery task
+`dreaming.self_heal_tools` runs the same use case and records the same history.
 
 ## Lifecycle
 

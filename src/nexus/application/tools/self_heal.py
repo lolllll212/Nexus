@@ -12,15 +12,43 @@ attempt is written to the tenant audit log.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 
 from nexus.application.tools.generate_tool import GenerateToolUseCase, ToolSpecRequest
 from nexus.domain.entities.goal import GoalEvent
 from nexus.domain.entities.tool import Tool, ToolStatus
 from nexus.domain.ports.autonomy import AutonomyPolicy
 from nexus.domain.ports.tool_registry import ToolRegistry
+from nexus.domain.value_objects.clock import utc_now
 
 SELF_HEAL_ACTION = "tool_selfheal"
+
+
+@dataclass
+class ToolHealthDiagnostic:
+    """Per-tool outcome of a self-heal pass."""
+
+    tool_id: str
+    name: str
+    outcome: str  # healthy | regenerated | blocked | failed
+    reason: str = ""
+    success_rate: float = 1.0
+    use_count: int = 0
+    self_generated: bool = False
+    replacement_id: str | None = None
+
+    def to_dict(self) -> dict:
+        return {
+            "tool_id": self.tool_id,
+            "name": self.name,
+            "outcome": self.outcome,
+            "reason": self.reason,
+            "success_rate": self.success_rate,
+            "use_count": self.use_count,
+            "self_generated": self.self_generated,
+            "replacement_id": self.replacement_id,
+        }
 
 
 @dataclass
@@ -29,6 +57,54 @@ class SelfHealResult:
     healthy: list[str]
     blocked: list[str]  # would regenerate but policy denied it
     denied_reason: str = ""
+    failed: list[str] = field(default_factory=list)  # regeneration attempts that errored
+    checked: int = 0
+    threshold: float = 0.4
+    tenant_id: str = "default"
+    run_id: str = ""
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    diagnostics: list[ToolHealthDiagnostic] = field(default_factory=list)
+
+    @property
+    def duration_seconds(self) -> float:
+        if self.started_at is None or self.completed_at is None:
+            return 0.0
+        return (self.completed_at - self.started_at).total_seconds()
+
+    @property
+    def status(self) -> str:
+        if self.failed:
+            return "degraded"
+        if self.blocked:
+            return "blocked"
+        return "ok"
+
+    def message(self) -> str:
+        return (
+            f"Self-healing checked {self.checked} tool(s): "
+            f"{len(self.healthy)} healthy, {len(self.regenerated)} regenerated, "
+            f"{len(self.blocked)} blocked, {len(self.failed)} failed."
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "run_id": self.run_id,
+            "tenant_id": self.tenant_id,
+            "status": self.status,
+            "checked": self.checked,
+            "threshold": self.threshold,
+            "regenerated": list(self.regenerated),
+            "healthy": list(self.healthy),
+            "blocked": list(self.blocked),
+            "failed": list(self.failed),
+            "denied_reason": self.denied_reason,
+            "started_at": self.started_at.isoformat() if self.started_at else None,
+            "completed_at": self.completed_at.isoformat() if self.completed_at else None,
+            "duration_seconds": self.duration_seconds,
+            "diagnostics": [diagnostic.to_dict() for diagnostic in self.diagnostics],
+            "message": self.message(),
+        }
 
 
 class SelfHealUseCase:
@@ -49,24 +125,67 @@ class SelfHealUseCase:
         self._tenant_id = tenant_id
 
     async def run(self) -> SelfHealResult:
-        result = SelfHealResult(regenerated=[], healthy=[], blocked=[])
+        started_at = utc_now()
+        result = SelfHealResult(
+            regenerated=[],
+            healthy=[],
+            blocked=[],
+            checked=0,
+            threshold=self.FAILURE_THRESHOLD,
+            tenant_id=self._tenant_id,
+            run_id=f"heal-{int(started_at.timestamp() * 1000)}",
+            started_at=started_at,
+        )
         tools: list[Tool] = await self._registry.list_all()
+        result.checked = len(tools)
+
+        def diagnose(
+            tool: Tool,
+            outcome: str,
+            reason: str,
+            replacement_id: str | None = None,
+        ) -> None:
+            result.diagnostics.append(
+                ToolHealthDiagnostic(
+                    tool_id=tool.id,
+                    name=tool.name,
+                    outcome=outcome,
+                    reason=reason,
+                    success_rate=float(tool.success_rate),
+                    use_count=int(tool.use_count),
+                    self_generated=bool(tool.is_self_generated),
+                    replacement_id=replacement_id,
+                )
+            )
 
         for tool in tools:
-            if not tool.is_self_generated or tool.use_count == 0:
+            if not tool.is_self_generated:
                 result.healthy.append(tool.id)
+                diagnose(tool, "healthy", "built-in tool")
+                continue
+
+            if tool.use_count == 0:
+                result.healthy.append(tool.id)
+                diagnose(tool, "healthy", "self-generated tool has not been used yet")
                 continue
 
             if tool.success_rate >= self.FAILURE_THRESHOLD:
                 result.healthy.append(tool.id)
+                diagnose(
+                    tool,
+                    "healthy",
+                    f"success rate {tool.success_rate:.0%} meets {self.FAILURE_THRESHOLD:.0%} threshold",
+                )
                 continue
 
             if self._policy is not None:
                 decision = await self._policy.authorize_action(self._tenant_id)
                 approved = await self._policy.require_approval(SELF_HEAL_ACTION, "system", self._tenant_id)
                 if decision.denied or not approved:
+                    reason = decision.reason if decision.denied else "approval not granted"
                     result.blocked.append(tool.id)
-                    result.denied_reason = decision.reason or "approval not granted"
+                    result.denied_reason = reason
+                    diagnose(tool, "blocked", reason)
                     await self._policy.audit(
                         GoalEvent(
                             kind="regenerated_tool",
@@ -87,19 +206,38 @@ class SelfHealUseCase:
                         expected_outputs=[],
                     )
                 )
-                result.regenerated.append(new_tool.tool.id)
+                replacement_id = new_tool.tool.id
+                result.regenerated.append(replacement_id)
                 tool.status = ToolStatus.DEPRECATED
                 await self._registry.update(tool)
+                diagnose(
+                    tool,
+                    "regenerated",
+                    f"replaced {tool.id} with {replacement_id}",
+                    replacement_id=replacement_id,
+                )
                 if self._policy is not None:
                     await self._policy.audit(
                         GoalEvent(
                             kind="regenerated_tool",
-                            detail=f"regenerated {tool.id} as {new_tool.tool.id}",
+                            detail=f"regenerated {tool.id} as {replacement_id}",
                             actor="system",
                         ),
                         self._tenant_id,
                     )
-            except Exception:
+            except Exception as exc:
+                result.failed.append(tool.id)
+                diagnose(tool, "failed", f"regeneration failed: {exc}")
+                if self._policy is not None:
+                    await self._policy.audit(
+                        GoalEvent(
+                            kind="regenerated_tool",
+                            detail=f"failed regeneration of {tool.id}: {exc}",
+                            actor="system",
+                        ),
+                        self._tenant_id,
+                    )
                 continue
 
+        result.completed_at = utc_now()
         return result

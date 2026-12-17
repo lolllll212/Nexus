@@ -21,6 +21,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from nexus.application.subcortex.dreaming.dream_session import DreamSessionUseCase
+from nexus.application.tools.self_heal import SELF_HEAL_ACTION, SelfHealUseCase
 from nexus.domain.value_objects.identity import Identity
 from nexus.infrastructure.adapters.persistence.dashboard_state_store import (
     CONVERSATIONS_MAX_SECTION_BYTES,
@@ -33,6 +35,11 @@ from nexus.infrastructure.adapters.persistence.workspace_view_store import (
     WorkspaceViewStore,
 )
 from nexus.infrastructure.api.dependencies import get_container, require_identity
+from nexus.infrastructure.api.routes.system import (
+    dream_history,
+    get_autonomy_store,
+    self_heal_history,
+)
 from nexus.infrastructure.di.container import Container
 
 router = APIRouter(
@@ -420,4 +427,99 @@ async def get_dashboard_workspace(
             approvals=approvals,
             tasks=tasks,
         ),
+    }
+
+
+# ── Dream & self-heal autonomy view ─────────────────────────────────────────
+
+
+def _shape_tools(tools: Any, threshold: float) -> list[dict[str, Any]]:
+    snapshot: list[dict[str, Any]] = []
+    for tool in tools or []:
+        try:
+            status = getattr(tool, "status", None)
+            status_value = getattr(status, "value", None) or (str(status) if status is not None else "ready")
+            is_self_generated = bool(getattr(tool, "is_self_generated", False))
+            use_count = int(getattr(tool, "use_count", 0) or 0)
+            success_rate = float(getattr(tool, "success_rate", 1.0))
+            is_active = str(status_value) != "deprecated"
+            degraded = is_active and (
+                (is_self_generated and use_count > 0 and success_rate < threshold)
+                or str(status_value) == "failed"
+            )
+            snapshot.append(
+                {
+                    "id": str(getattr(tool, "id", "")),
+                    "name": str(getattr(tool, "name", "")),
+                    "description": str(getattr(tool, "description", "")),
+                    "status": str(status_value),
+                    "is_self_generated": is_self_generated,
+                    "use_count": use_count,
+                    "success_rate": success_rate,
+                    "healthy": not degraded,
+                }
+            )
+        except Exception:
+            continue
+    return snapshot
+
+
+async def _autonomy_tool_snapshot(container: Container, threshold: float) -> list[dict[str, Any]]:
+    registry = getattr(container, "tool_registry", None)
+    list_all = getattr(registry, "list_all", None)
+    if not callable(list_all):
+        return []
+    try:
+        tools = await _resolve(list_all())
+    except Exception:
+        return []
+    return _shape_tools(tools, threshold)
+
+
+@router.get("/autonomy")
+async def get_dashboard_autonomy(
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+) -> dict[str, Any]:
+    """Dream schedule/history and tool self-heal health for the workspace view."""
+    store = get_autonomy_store(container)
+    dreams = [entry.model_dump(mode="json") for entry in dream_history(container, limit=20)]
+    heals = self_heal_history(container, limit=20)
+    counts = store.counts()
+    threshold = float(getattr(SelfHealUseCase, "FAILURE_THRESHOLD", 0.4))
+    tools = await _autonomy_tool_snapshot(container, threshold)
+    degraded = sum(1 for tool in tools if not tool["healthy"])
+    last_dream = dreams[0] if dreams else None
+    last_heal = heals[0] if heals else None
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "identity": {
+            "user_id": identity.user_id,
+            "tenant_id": identity.tenant_id,
+            "role": identity.role.value,
+            "display_name": identity.display_name or "",
+        },
+        "dream": {
+            "schedule": {
+                "enabled": True,
+                "interval": "daily",
+                "hour_utc": 3,
+                "next_dream_at": DreamSessionUseCase.next_dream_time().isoformat(),
+            },
+            "last_run": last_dream,
+            "history": dreams,
+            "total_runs": int(counts.get("dreams", len(dreams))),
+            "latest_recall_delta": (last_dream.get("recall_delta") if isinstance(last_dream, dict) else None),
+        },
+        "self_heal": {
+            "action": SELF_HEAL_ACTION,
+            "failure_threshold": threshold,
+            "tenant_id": "default",
+            "last_run": last_heal,
+            "history": heals,
+            "total_runs": int(counts.get("self_heal", len(heals))),
+            "tools": tools,
+            "tools_checked": len(tools),
+            "degraded_tools": degraded,
+        },
     }

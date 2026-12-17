@@ -42,6 +42,7 @@ import {
   AssetsView,
   WorkspaceView,
 } from './workspace/AssetViews';
+import { AutonomyView } from './workspace/AutonomyViews';
 import {
   AgentView,
   ApprovalRecordsView,
@@ -208,6 +209,8 @@ export const WorkspaceDashboard: React.FC = () => {
         return <AssetSyncView />;
       case 'workspace':
         return <WorkspaceView onOpenSettings={() => navigate('system-settings')} />;
+      case 'autonomy':
+        return <AutonomyView />;
       case 'llm':
         return <LlmView />;
       case 'agent':

@@ -75,6 +75,7 @@ export type ViewId =
   | 'assets'
   | 'asset-sync'
   | 'workspace'
+  | 'autonomy'
   | 'llm'
   | 'agent'
   | 'mcp'

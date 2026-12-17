@@ -252,6 +252,131 @@ export interface DashboardOverview {
   };
 }
 
+export interface DreamCompressionSummary {
+  episodes_processed?: number;
+  semantic_fragments_created?: number;
+  raw_transcripts_stored?: number;
+}
+
+export interface DreamPruningSummary {
+  vectors_pruned?: number;
+  synapses_pruned?: number;
+}
+
+export interface DreamSimulationSummary {
+  problems_identified?: number;
+  problems?: number;
+  solutions_tested?: number;
+  solutions_verified?: unknown[];
+  verified_solutions?: number;
+  deployments_ready?: number;
+}
+
+export interface DreamConsolidationSummary {
+  clusters_identified?: unknown[];
+  clusters?: number;
+  connections_strengthened?: number;
+  emotionally_charged?: number;
+}
+
+/** One completed (or running) dream cycle from `/v1/system/dreams`. */
+export interface DreamRunEntry {
+  session_id: string;
+  tenant_id: string;
+  duration_seconds: number;
+  recall_probes: number;
+  recall_delta: number | null;
+  status?: string;
+  started_at?: string | null;
+  completed_at?: string | null;
+  recall_hit_rate_before?: number | null;
+  recall_hit_rate_after?: number | null;
+  compression?: DreamCompressionSummary | null;
+  pruning?: DreamPruningSummary | null;
+  simulation?: DreamSimulationSummary | null;
+  consolidation?: DreamConsolidationSummary | null;
+  summary?: string | null;
+}
+
+export interface DreamTriggerResponse extends DreamRunEntry {
+  triggered: boolean;
+  next_dream_at: string;
+}
+
+export interface SelfHealDiagnostic {
+  tool_id: string;
+  name: string;
+  outcome: string;
+  reason?: string;
+  success_rate?: number;
+  use_count?: number;
+  self_generated?: boolean;
+  replacement_id?: string | null;
+}
+
+/** Structured report from `POST /v1/system/self-heal`. */
+export interface SelfHealRunReport {
+  status: string;
+  message: string;
+  run_id?: string;
+  tenant_id?: string;
+  checked?: number;
+  threshold?: number;
+  regenerated?: string[];
+  healthy?: string[];
+  blocked?: string[];
+  failed?: string[];
+  denied_reason?: string;
+  started_at?: string | null;
+  completed_at?: string | null;
+  duration_seconds?: number;
+  diagnostics?: SelfHealDiagnostic[];
+}
+
+export interface DashboardAutonomyTool {
+  id: string;
+  name: string;
+  description: string;
+  status: string;
+  is_self_generated: boolean;
+  use_count: number;
+  success_rate: number;
+  healthy: boolean;
+}
+
+export interface DashboardAutonomyDream {
+  schedule: {
+    enabled: boolean;
+    interval: string;
+    hour_utc: number;
+    next_dream_at: string;
+  };
+  last_run: DreamRunEntry | null;
+  history: DreamRunEntry[];
+  total_runs: number;
+  latest_recall_delta: number | null;
+}
+
+export interface DashboardAutonomySelfHeal {
+  action: string;
+  failure_threshold: number;
+  tenant_id: string;
+  last_run: SelfHealRunReport | null;
+  history: SelfHealRunReport[];
+  total_runs: number;
+  tools: DashboardAutonomyTool[];
+  tools_checked: number;
+  degraded_tools: number;
+}
+
+/** Live autonomy snapshot from `GET /api/dashboard/autonomy`. */
+export interface DashboardAutonomy {
+  generated_at: string;
+  identity: DashboardIdentity;
+  dream: DashboardAutonomyDream;
+  self_heal: DashboardAutonomySelfHeal;
+}
+
 export interface ModelCatalogEntry {
   id: string;
   name?: string;
@@ -1112,33 +1237,27 @@ class ApiService {
 
   // ── System operations (real endpoints, admin-guarded) ─────────────────────
 
-  /** Completed dream cycles from the activity feed. */
-  async getDreams(limit = 20) {
-    return this.request<
-      Array<{
-        session_id: string;
-        duration_seconds: number;
-        tenant_id: string;
-        recall_probes: number;
-        recall_hit_rate_before: number | null;
-        recall_hit_rate_after: number | null;
-        recall_delta: number | null;
-      }>
-    >({ method: 'GET', url: '/v1/system/dreams', params: { limit } });
+  /** Recent dream cycles (durable history with activity-feed fallback). */
+  async getDreams(limit = 20): Promise<DreamRunEntry[]> {
+    return this.request<DreamRunEntry[]>({
+      method: 'GET',
+      url: '/v1/system/dreams',
+      params: { limit },
+    });
   }
 
-  /** Force a dream cycle now. Returns the session id and the next scheduled run. */
-  async triggerDream() {
-    return this.request<{ triggered: boolean; session_id: string; next_dream_at: string }>({
+  /** Force a dream cycle now. Returns the full phase report and next run time. */
+  async triggerDream(): Promise<DreamTriggerResponse> {
+    return this.request<DreamTriggerResponse>({
       method: 'POST',
       url: '/v1/system/dream',
       timeout: 120000,
     });
   }
 
-  /** Run the autonomous tool self-heal pass. */
-  async triggerSelfHeal() {
-    return this.request<{ status: string; message: string }>({
+  /** Run the autonomous tool self-heal pass and return its diagnostics. */
+  async triggerSelfHeal(): Promise<SelfHealRunReport> {
+    return this.request<SelfHealRunReport>({
       method: 'POST',
       url: '/v1/system/self-heal',
       timeout: 60000,
@@ -1212,6 +1331,15 @@ class ApiService {
       method: 'GET',
       url: '/api/dashboard/workspace',
       timeout: 12000,
+    });
+  }
+
+  /** Live dream schedule/history and tool self-heal health for the autonomy view. */
+  async getDashboardAutonomy(): Promise<DashboardAutonomy> {
+    return this.request<DashboardAutonomy>({
+      method: 'GET',
+      url: '/api/dashboard/autonomy',
+      timeout: 10000,
     });
   }
 

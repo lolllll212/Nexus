@@ -75,6 +75,7 @@ export const FUNCTION_NAV: NavItem[] = [
   { id: 'assets', label: 'Assets', icon: Boxes },
   { id: 'asset-sync', label: 'Asset Sync', icon: RefreshCw },
   { id: 'workspace', label: 'Workspace', icon: PanelsTopLeft },
+  { id: 'autonomy', label: 'Dream & Self-Heal', icon: Moon },
 ];
 
 export const SYSTEM_NAV: NavItem[] = [
@@ -104,6 +105,7 @@ const VIEW_SUBTITLES: Record<ViewId, string> = {
   assets: 'Models, datasets, prompts, and artifacts',
   'asset-sync': 'Replication targets and sync jobs',
   workspace: 'Instance health and projects',
+  autonomy: 'Dream cycles and tool self-healing',
   llm: 'Providers, routing, and defaults',
   agent: 'Agent definitions and runtime limits',
   mcp: 'Model Context Protocol servers',

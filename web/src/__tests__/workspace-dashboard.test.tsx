@@ -38,6 +38,7 @@ const NAV_LABELS = [
   'Assets',
   'Asset Sync',
   'Workspace',
+  'Dream & Self-Heal',
   'LLM',
   'Agent',
   'MCP',

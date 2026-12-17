@@ -399,6 +399,11 @@ class Config:
     ai_feedback_path: str = field(
         default_factory=lambda: os.getenv("NEXUS_AI_FEEDBACK_PATH", "data/ai_feedback.json")
     )
+    # ---- Autonomy run history (dream cycles + tool self-heal passes) ----
+    # Durable JSON history; empty or "memory" keeps it process-local.
+    autonomy_history_path: str = field(
+        default_factory=lambda: os.getenv("NEXUS_AUTONOMY_HISTORY_PATH", "data/autonomy_history.json")
+    )
     ai_quality_gate_enabled: bool = field(
         default_factory=lambda: os.getenv("NEXUS_AI_QUALITY_GATE_ENABLED", "true").lower()
         not in {"0", "false", "no", "off"}
@@ -514,6 +519,7 @@ class Container:
         self.history_store = self._build_history_store()
         self.dashboard_state_store = self._build_dashboard_state_store()
         self.ai_feedback_store = self._build_ai_feedback_store()
+        self.autonomy_run_store = self._build_autonomy_run_store()
         self.ai_guardrail_policy = self._build_guardrail_policy()
         self.ai_execution_config = self._build_ai_execution_config()
         self.tool_registry: ToolRegistry = self._build_tool_registry()
@@ -1295,6 +1301,15 @@ class Container:
             return AIFeedbackStore(path=None)
         return AIFeedbackStore(path=feedback_path)
 
+    def _build_autonomy_run_store(self):
+        """Durable dream/self-heal run history under ``NEXUS_AUTONOMY_HISTORY_PATH``."""
+        from nexus.infrastructure.adapters.persistence.autonomy_run_store import AutonomyRunStore
+
+        history_path = (self.config.autonomy_history_path or "").strip()
+        if not history_path or history_path.lower() in {"memory", ":memory:", "none"}:
+            return AutonomyRunStore(path=None)
+        return AutonomyRunStore(path=history_path)
+
     def _build_guardrail_policy(self):
         from nexus.domain.value_objects.ai_guardrails import GuardrailPolicy
 
@@ -1745,9 +1760,16 @@ class Container:
             return 0
 
     async def _on_dream_completed(self, event: Event) -> None:
-        """Record a completed dream cycle on the recent-activity feed."""
+        """Record a completed dream cycle on the activity feed and durable history."""
         payload = dict(event.payload or {})
         self.activity_feed.record("dream", payload)
+        store = getattr(self, "autonomy_run_store", None)
+        record = getattr(store, "record_dream", None)
+        if callable(record):
+            try:
+                record(payload)
+            except Exception:
+                logger.warning("failed to persist dream history", exc_info=True)
 
     async def shutdown(self) -> None:
         if self._shutdown:

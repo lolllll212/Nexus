@@ -48,6 +48,7 @@ from nexus.infrastructure.adapters.autonomy.policy import DefaultAutonomyPolicy
 from nexus.infrastructure.adapters.observability.activity_feed import InMemoryActivityFeed
 from nexus.infrastructure.adapters.observability.observability import InMemoryMetrics
 from nexus.infrastructure.adapters.persistence.ai_feedback_store import AIFeedbackStore
+from nexus.infrastructure.adapters.persistence.autonomy_run_store import AutonomyRunStore
 from nexus.infrastructure.adapters.security.rate_limiter import SlidingWindowRateLimiter
 from nexus.infrastructure.adapters.security.secrets import EnvSecretStore
 from nexus.infrastructure.adapters.swarm.executor import SwarmAgentExecutor
@@ -164,6 +165,7 @@ class FakeContainer:
         self.swarm_repo = InMemorySwarmRepository()
 
         self.ai_feedback_store = AIFeedbackStore(path=None)
+        self.autonomy_run_store = AutonomyRunStore(path=None)
         self.ai_guardrail_policy = GuardrailPolicy()
         self.ai_execution_config = {
             "quality_gate_enabled": True,
@@ -172,9 +174,7 @@ class FakeContainer:
             "default_effort": "auto",
         }
 
-        self.session_manager = SessionManager(
-            self.working_memory, conversation_store=self.history_store
-        )
+        self.session_manager = SessionManager(self.working_memory, conversation_store=self.history_store)
         self.process_message = ProcessMessageUseCase(
             llm=self.llm,
             memory_repo=self.memory_repo,

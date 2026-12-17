@@ -27,6 +27,15 @@ class SimulatedSolution:
     notes: str = ""
     scaffold: dict[str, str] = field(default_factory=dict)  # deployable microservice files
 
+    def to_dict(self) -> dict:
+        return {
+            "problem": self.problem,
+            "hypothesis": self.hypothesis,
+            "verified": self.verified,
+            "notes": self.notes,
+            "scaffold_files": sorted(self.scaffold.keys()),
+        }
+
 
 @dataclass
 class SimulationResult:
@@ -34,6 +43,16 @@ class SimulationResult:
     solutions_tested: int = 0
     solutions_verified: list[SimulatedSolution] = field(default_factory=list)
     deployments_ready: int = 0
+
+    def to_dict(self) -> dict:
+        return {
+            "problems_identified": self.problems_identified,
+            "problems": self.problems_identified,
+            "solutions_tested": self.solutions_tested,
+            "solutions_verified": [solution.to_dict() for solution in self.solutions_verified],
+            "verified_solutions": len(self.solutions_verified),
+            "deployments_ready": self.deployments_ready,
+        }
 
 
 _PROBLEM_SCHEMA = JSONSchema(

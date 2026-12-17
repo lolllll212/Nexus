@@ -41,6 +41,7 @@ class DreamSessionResult:
     recall_probes: int = 0
     recall_hit_rate_before: float | None = None
     recall_hit_rate_after: float | None = None
+    tenant_id: str = "default"
 
     @property
     def recall_delta(self) -> float | None:
@@ -54,6 +55,42 @@ class DreamSessionResult:
         if not self.completed_at:
             return 0.0
         return (self.completed_at - self.started_at).total_seconds()
+
+    def summary(self) -> str:
+        parts: list[str] = []
+        if self.compression is not None:
+            parts.append(f"{self.compression.semantic_fragments_created} semantic facts")
+        if self.pruning is not None:
+            parts.append(
+                f"{self.pruning.vectors_pruned} vectors / " f"{self.pruning.synapses_pruned} synapses pruned"
+            )
+        if self.simulation is not None:
+            parts.append(f"{len(self.simulation.solutions_verified)} verified solutions")
+        if self.consolidation is not None:
+            parts.append(f"{len(self.consolidation.clusters_identified)} core clusters")
+        if self.recall_delta is not None:
+            parts.append(f"recall delta {self.recall_delta:+.1%}")
+        return ", ".join(parts) or "No dream changes recorded"
+
+    def to_dict(self) -> dict:
+        """JSON-safe report of the full dream cycle for APIs and history."""
+        return {
+            "session_id": self.session_id,
+            "tenant_id": self.tenant_id,
+            "status": "completed" if self.completed_at else "running",
+            "started_at": self.started_at.isoformat(),
+            "completed_at": self.completed_at.isoformat() if self.completed_at else None,
+            "duration_seconds": self.duration_seconds,
+            "recall_probes": self.recall_probes,
+            "recall_hit_rate_before": self.recall_hit_rate_before,
+            "recall_hit_rate_after": self.recall_hit_rate_after,
+            "recall_delta": self.recall_delta,
+            "compression": self.compression.to_dict() if self.compression else None,
+            "pruning": self.pruning.to_dict() if self.pruning else None,
+            "simulation": self.simulation.to_dict() if self.simulation else None,
+            "consolidation": self.consolidation.to_dict() if self.consolidation else None,
+            "summary": self.summary(),
+        }
 
 
 class DreamSessionUseCase:
@@ -85,7 +122,10 @@ class DreamSessionUseCase:
 
     async def run(self, emotional_intensity: float = 0.0, tenant_id: str = "default") -> DreamSessionResult:
         async with self._tracer.span("dream_session", {"tenant_id": tenant_id}):
-            result = DreamSessionResult(session_id=f"dream-{int(utc_now().timestamp())}")
+            result = DreamSessionResult(
+                session_id=f"dream-{int(utc_now().timestamp())}",
+                tenant_id=tenant_id,
+            )
 
             await self._event_bus.publish(
                 Event(topic=EventTopic.DREAM_TRIGGERED, payload={"session_id": result.session_id})
@@ -140,26 +180,10 @@ class DreamSessionUseCase:
             await self._event_bus.publish(
                 Event(
                     topic=EventTopic.DREAM_COMPLETED,
-                    payload={
-                        "session_id": result.session_id,
-                        "tenant_id": tenant_id,
-                        "duration_seconds": result.duration_seconds,
-                        "recall_probes": result.recall_probes,
-                        "recall_hit_rate_before": result.recall_hit_rate_before,
-                        "recall_hit_rate_after": result.recall_hit_rate_after,
-                        "recall_delta": result.recall_delta,
-                        "compression": result.compression.__dict__,
-                        "pruning": result.pruning.__dict__,
-                        "simulation": {
-                            "problems": result.simulation.problems_identified,
-                            "verified_solutions": len(result.simulation.solutions_verified),
-                        },
-                        "consolidation": result.consolidation.__dict__,
-                    },
+                    payload=result.to_dict(),
                 )
             )
             return result
-        return result
 
     async def _measure_recall(self, probes: list[str], tenant_id: str = "default") -> float | None:
         """Fraction of probe queries that retrieve at least one memory.
