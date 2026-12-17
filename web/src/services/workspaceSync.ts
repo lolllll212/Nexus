@@ -132,6 +132,34 @@ export function subscribeWorkspaceHydration(
   return () => window.removeEventListener(WORKSPACE_HYDRATE_EVENT, listener);
 }
 
+/**
+ * Apply a live-derived value to a localStorage key and notify mounted
+ * `useStoredState` hooks. Live values are derived from backend runtime data,
+ * not operator edits: the baseline is updated first so the echo from
+ * `useStoredState` is never queued as a `PUT /api/dashboard/state` write.
+ */
+export function hydrateWorkspaceKey(key: string, value: unknown): void {
+  if (typeof window === 'undefined') return;
+  let raw: string;
+  try {
+    const serialized = JSON.stringify(value);
+    if (serialized === undefined) return;
+    raw = serialized;
+  } catch {
+    return;
+  }
+  lastKnownRaw.set(key, raw);
+  hydrationSnapshot.set(key, raw);
+  try {
+    window.localStorage.setItem(key, raw);
+  } catch {
+    /* storage unavailable */
+  }
+  window.dispatchEvent(
+    new CustomEvent(WORKSPACE_HYDRATE_EVENT, { detail: { key, raw } }),
+  );
+}
+
 /** Forget cached baselines/pending writes (e.g. tests or operator switch). */
 export function resetWorkspaceSync(): void {
   if (debounceTimer !== null) {

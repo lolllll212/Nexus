@@ -1777,3 +1777,24 @@ HANDOFF
   verify: backend targeted pytest 128 passed; ruff clean on changed/new Python; black clean on new files; web typecheck clean; vitest 37 passed (6 files); vite build succeeded
   notes: plan-e404ba3e3417 complete (7/7). Full-repo lint/black/mypy errors are pre-existing in unrelated files; full pytest baseline exceeds 600s. Root scratch files, projects/*, and unrelated dirty files were not touched.
 ```
+
+### 2026-12-17 15:45 UTC - xenom (opencode)
+**Task:** Wire the remaining seed-heavy workspace dashboard views (Tasks, Findings, Traffic, Tool Execution, LLM Recording, Logs, Approval Records, Notifications) to live backend runtime collections while preserving offline seed fallbacks. Plan `plan-3094b79df23e` (5 steps) completed.
+**What shipped:**
+- `WorkspaceViewStore` (`src/nexus/infrastructure/adapters/persistence/workspace_view_store.py`) derives view-shaped collections from real artifacts: tasks from `planning_state.json` + `nexus_state.json`; findings from `agent_memory.json` reports, open consensus reviews, and negative AI feedback; tool executions and LLM recordings from owner-scoped chat history (`tools_used` / assistant turns); logs from agent memory + activity feed; traffic series/summaries from chat message timestamps; approvals from autonomy policy entries, audit log, and proposed goals; notifications from those findings/approvals/tasks. Missing/corrupt artifacts return empty collections.
+- `GET /api/dashboard/workspace` in `dashboard.py` (auth required, tenant/user-scoped history) returns the aggregate payload.
+- Frontend: `api.getDashboardWorkspace()` wire types/method; `workspaceLive.ts` feature-detected coordinator (`hydrateWorkspaceLive`, `useWorkspaceLiveSync`, `useWorkspaceLiveValue`) that hydrates seed/live-untouched collections via `hydrateWorkspaceKey`, preserves operator edits, never uploads derived values as dashboard state, and polls every 30s. `OperationsViews` TrafficView/LogsView consume live traffic/logs; Tasks/Findings/ToolExecution/LLM Recording/Approvals/Notifications hydrate through `useStoredState`; `WorkspaceDashboard` mounts the live sync hook.
+- Tests: `tests/unit/test_dashboard_workspace_api.py` (5 tests) and `web/src/__tests__/workspace-live-collections.test.tsx` (4 tests). Existing 11 hermetic dashboard tests and 3 live dashboard tests remain green.
+**Files:** `src/nexus/infrastructure/adapters/persistence/workspace_view_store.py`, `src/nexus/infrastructure/api/routes/dashboard.py`, `tests/unit/test_dashboard_workspace_api.py`, `web/src/services/{api.ts,workspaceSync.ts,workspaceLive.ts}`, `web/src/pages/WorkspaceDashboard.tsx`, `web/src/pages/workspace/OperationsViews.tsx`, `web/src/__tests__/workspace-live-collections.test.tsx`, `docs/architecture-map.md`, `docs/HANDOFF.md`
+**Status:** done
+**Verify:** backend targeted pytest passed (35 tests: workspace + state API + architecture map + env var guards); ruff/black clean on changed/new Python; frontend `npm run typecheck` clean, `npx vitest run` passed (41 tests / 7 files), `npm run build` succeeded.
+**Needs:** none
+
+```
+HANDOFF
+  task: hydrate seed-heavy workspace views from live backend runtime collections
+  branch: work/opencode-claude-theme-toolcalling
+  files: src/nexus/infrastructure/adapters/persistence/workspace_view_store.py, src/nexus/infrastructure/api/routes/dashboard.py, tests/unit/test_dashboard_workspace_api.py, web/src/services/api.ts, web/src/services/workspaceSync.ts, web/src/services/workspaceLive.ts, web/src/pages/WorkspaceDashboard.tsx, web/src/pages/workspace/OperationsViews.tsx, web/src/__tests__/workspace-live-collections.test.tsx, docs/architecture-map.md, docs/HANDOFF.md
+  verify: backend targeted pytest 35 passed; ruff/black clean on changed/new Python; web typecheck clean; vitest 41 passed (7 files); vite build succeeded
+  notes: plan-3094b79df23e complete (5/5). Only planned files staged/committed; root scratch files, projects/*, and unrelated dirty files untouched.
+```

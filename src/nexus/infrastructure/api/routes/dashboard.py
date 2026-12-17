@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import inspect
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -27,6 +28,9 @@ from nexus.infrastructure.adapters.persistence.dashboard_state_store import (
     MAX_TOTAL_BYTES,
     DashboardStateStore,
     DashboardStateValidationError,
+)
+from nexus.infrastructure.adapters.persistence.workspace_view_store import (
+    WorkspaceViewStore,
 )
 from nexus.infrastructure.api.dependencies import get_container, require_identity
 from nexus.infrastructure.di.container import Container
@@ -340,4 +344,80 @@ async def get_dashboard_overview(
             "conversations_section_bytes": CONVERSATIONS_MAX_SECTION_BYTES,
             "total_bytes": MAX_TOTAL_BYTES,
         },
+    }
+
+
+# ── Live workspace view collections ──────────────────────────────────── #
+
+
+def _workspace_state_root(container: Container) -> Path:
+    """Directory holding the shared workspace state files (repo root)."""
+    mcp_server = getattr(container, "mcp_server", None)
+    root = getattr(mcp_server, "workspace_root", None)
+    if root:
+        return Path(root)
+    return Path(__file__).resolve().parents[5]
+
+
+async def _optional_call(owner: Any, method_name: str, *args: Any, **kwargs: Any) -> Any:
+    fn = getattr(owner, method_name, None)
+    if not callable(fn):
+        return None
+    try:
+        return await _resolve(fn(*args, **kwargs))
+    except Exception:
+        return None
+
+
+@router.get("/workspace")
+async def get_dashboard_workspace(
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+) -> dict[str, Any]:
+    """Return live view collections for the Workspace dashboard panels.
+
+    Shapes match the dashboard record contracts (tasks, findings, traffic,
+    tool executions, LLM recordings, logs, approvals, notifications). Each
+    collection is derived from real runtime artifacts and may be empty when
+    the workspace has no data yet; the frontend keeps its local fallback then.
+    """
+    store = WorkspaceViewStore(
+        _workspace_state_root(container),
+        history_store=getattr(container, "history_store", None),
+        feedback_store=getattr(container, "ai_feedback_store", None),
+        activity_feed=getattr(container, "activity_feed", None),
+    )
+    policy = getattr(container, "autonomy_policy", None)
+    entries = await _optional_call(policy, "pending_approvals", identity.tenant_id) or []
+    audit_events = await _optional_call(policy, "audit_log", identity.tenant_id) or []
+    goal_repo = getattr(container, "goal_repository", None)
+    goals = await _optional_call(goal_repo, "list_all", identity.tenant_id) or []
+
+    tasks = store.tasks()
+    findings = store.findings(tenant_id=identity.tenant_id, user_id=identity.user_id)
+    approvals = store.approvals(
+        entries=entries if isinstance(entries, list) else [],
+        audit_events=audit_events if isinstance(audit_events, list) else [],
+        goals=goals if isinstance(goals, list) else [],
+    )
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "identity": {
+            "user_id": identity.user_id,
+            "tenant_id": identity.tenant_id,
+            "role": identity.role.value,
+            "display_name": identity.display_name or "",
+        },
+        "tasks": tasks,
+        "findings": findings,
+        "traffic": store.traffic(tenant_id=identity.tenant_id, user_id=identity.user_id),
+        "tool_executions": store.tool_executions(tenant_id=identity.tenant_id, user_id=identity.user_id),
+        "llm_recordings": store.llm_recordings(tenant_id=identity.tenant_id, user_id=identity.user_id),
+        "logs": store.logs(tenant_id=identity.tenant_id, user_id=identity.user_id),
+        "approvals": approvals,
+        "notifications": store.notifications(
+            findings=findings,
+            approvals=approvals,
+            tasks=tasks,
+        ),
     }

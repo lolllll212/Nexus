@@ -22,6 +22,7 @@ import {
   subscribeWorkspaceHydration,
   useWorkspaceSync,
 } from '../services/workspaceSync';
+import { useWorkspaceLiveSync } from '../services/workspaceLive';
 import {
   ALL_NAV_ITEMS,
   WorkspaceChrome,
@@ -107,6 +108,7 @@ function readInitialView(): ViewId {
 
 export const WorkspaceDashboard: React.FC = () => {
   useWorkspaceSync();
+  useWorkspaceLiveSync();
   const [storedView, setStoredView] = useStoredState<ViewId>(
     STORAGE_KEYS.view,
     readInitialView,

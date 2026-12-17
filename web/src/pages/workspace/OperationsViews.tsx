@@ -94,6 +94,13 @@ import {
   type TrafficRange,
 } from './workspaceData';
 import {
+  LLM_RECORDINGS_STORAGE_KEY,
+  LOGS_LIVE_STORAGE_KEY,
+  TRAFFIC_LIVE_STORAGE_KEY,
+  useWorkspaceLiveValue,
+} from '../../services/workspaceLive';
+import type { DashboardWorkspaceTraffic } from '../../services/api';
+import {
   AgentMark,
   Badge,
   Button,
@@ -1294,8 +1301,15 @@ export const TrafficView: React.FC = () => {
   const [query, setQuery] = useState('');
   const [sortKey, setSortKey] = useState<RouteSortKey>('calls');
 
-  const series = useMemo(() => buildTrafficSeries(range), [range]);
-  const summary = TRAFFIC_SUMMARIES[range];
+  const liveTraffic = useWorkspaceLiveValue<DashboardWorkspaceTraffic | null>(
+    TRAFFIC_LIVE_STORAGE_KEY,
+    null,
+  );
+  const series = useMemo(
+    () => liveTraffic?.series?.[range] ?? buildTrafficSeries(range),
+    [liveTraffic, range],
+  );
+  const summary = liveTraffic?.summaries?.[range] ?? TRAFFIC_SUMMARIES[range];
   const blockedShare = summary.requests > 0 ? (summary.blocked / summary.requests) * 100 : 0;
 
   const sortedRoutes = useMemo(() => {
@@ -1357,7 +1371,9 @@ export const TrafficView: React.FC = () => {
         />
         <div className="aw-toolbar-spacer" />
         <span className="aw-muted">
-          Window totals are deterministic samples for this workspace view.
+          {liveTraffic
+            ? 'Window totals are derived from recorded workspace activity.'
+            : 'Window totals are deterministic samples for this workspace view.'}
         </span>
       </div>
 
@@ -1899,7 +1915,7 @@ export const ToolExecutionView: React.FC = () => {
    LLM RECORDING
    ═══════════════════════════════════════════════════════════════════════════ */
 
-const RECORDINGS_KEY = 'nexus_aw_llm_recordings_v1';
+const RECORDINGS_KEY = LLM_RECORDINGS_STORAGE_KEY;
 
 export const LlmRecordingView: React.FC = () => {
   const toast = useToast();
@@ -2299,7 +2315,8 @@ const LIVE_LOG_TEMPLATES: LiveTemplate[] = [
 
 export const LogsView: React.FC = () => {
   const toast = useToast();
-  const [logs, setLogs] = useState<LogEntry[]>(() => SEED_LOGS);
+  const liveLogs = useWorkspaceLiveValue<LogEntry[]>(LOGS_LIVE_STORAGE_KEY, SEED_LOGS);
+  const [logs, setLogs] = useState<LogEntry[]>(liveLogs);
   const [levelFilter, setLevelFilter] = useState<'all' | LogLevel>('all');
   const [sourceFilter, setSourceFilter] = useState<'all' | LogSource>('all');
   const [query, setQuery] = useState('');
@@ -2307,6 +2324,10 @@ export const LogsView: React.FC = () => {
   const [liveTail, setLiveTail] = useState(false);
   const [paused, setPaused] = useState(false);
   const liveIndexRef = useRef(0);
+
+  useEffect(() => {
+    setLogs(liveLogs);
+  }, [liveLogs]);
 
   const counts = useMemo(() => {
     const base: Record<string, number> = { all: logs.length };

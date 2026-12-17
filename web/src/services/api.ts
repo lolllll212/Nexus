@@ -184,6 +184,40 @@ export interface DashboardStateResponse {
   user_id: string;
 }
 
+export interface DashboardWorkspaceTrafficPoint {
+  label: string;
+  requests: number;
+  blocked: number;
+}
+
+export interface DashboardWorkspaceTrafficSummary {
+  requests: number;
+  blocked: number;
+  errorRate: number;
+  avgLatencyMs: number;
+}
+
+export type DashboardWorkspaceTrafficRange = '1h' | '6h' | '24h' | '7d';
+
+export interface DashboardWorkspaceTraffic {
+  series: Record<DashboardWorkspaceTrafficRange, DashboardWorkspaceTrafficPoint[]>;
+  summaries: Record<DashboardWorkspaceTrafficRange, DashboardWorkspaceTrafficSummary>;
+}
+
+/** Live view collections returned by `GET /api/dashboard/workspace`. */
+export interface DashboardWorkspaceCollections {
+  generated_at: string;
+  identity: DashboardIdentity;
+  tasks: unknown[];
+  findings: unknown[];
+  traffic: DashboardWorkspaceTraffic;
+  tool_executions: unknown[];
+  llm_recordings: unknown[];
+  logs: unknown[];
+  approvals: unknown[];
+  notifications: unknown[];
+}
+
 export interface DashboardOverview {
   generated_at: string;
   identity: DashboardIdentity;
@@ -1169,6 +1203,15 @@ class ApiService {
       method: 'GET',
       url: '/api/dashboard/overview',
       timeout: 10000,
+    });
+  }
+
+  /** Live view collections for the Workspace panels (tasks, findings, logs, …). */
+  async getDashboardWorkspace(): Promise<DashboardWorkspaceCollections> {
+    return this.request<DashboardWorkspaceCollections>({
+      method: 'GET',
+      url: '/api/dashboard/workspace',
+      timeout: 12000,
     });
   }
 

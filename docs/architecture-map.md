@@ -439,6 +439,24 @@ never creates or pushes a remote repository by itself.
 `prompts`, `projects`, `rea`, `process_supervisor`, `openai_compat`, `a2a`,
 `trust`, `computer_use`.
 
+### Workspace dashboard live collections
+
+`dashboard` exposes durable operator state (`/api/dashboard/state`),
+`/api/dashboard/overview` (live platform counts), and `/api/dashboard/workspace`
+which derives view-shaped collections for the workspace panels from runtime
+artifacts via `WorkspaceViewStore`
+(`infrastructure/adapters/persistence/workspace_view_store.py`): tasks from
+`planning_state.json` + `nexus_state.json`, findings from agent memory reports,
+open consensus reviews, and negative AI feedback, tool executions and LLM
+recordings from chat history, logs from agent memory + activity feed, traffic
+series from chat message timestamps, approvals from the autonomy policy/audit
+log/proposed goals, and notifications from those findings/approvals/tasks.
+History-derived collections stay scoped to the caller's `(tenant_id, user_id)`;
+missing or corrupt artifacts yield empty collections so the frontend keeps its
+local seed fallback. The frontend hydrates through
+`web/src/services/workspaceLive.ts` (feature-detected, never persisted back as
+operator state, and only replacing untouched seed/live collections).
+
 ### OpenAI-compatible surface
 
 `openai_compat` exposes `POST /v1/chat/completions` and `GET /v1/models` so
