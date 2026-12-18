@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from nexus.domain.ports.sandbox import Sandbox
+from nexus.infrastructure.adapters.sandbox.limits import wait_timeout
 
 
 def _workspace_root() -> Path | None:
@@ -84,7 +85,7 @@ class SubprocessSandbox(Sandbox):
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
-                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=wait_timeout(timeout))
             except TimeoutError:
                 try:
                     proc.kill()
@@ -144,7 +145,7 @@ class SubprocessSandbox(Sandbox):
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
-                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=wait_timeout(timeout))
             except TimeoutError:
                 try:
                     proc.kill()
@@ -195,7 +196,7 @@ class SubprocessSandbox(Sandbox):
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
-                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=wait_timeout(timeout))
             except TimeoutError:
                 return {"error": "sandbox timeout", "duration_ms": int((time.monotonic() - started) * 1000)}
             except Exception as e:

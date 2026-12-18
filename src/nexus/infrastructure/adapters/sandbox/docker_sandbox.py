@@ -30,6 +30,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from nexus.infrastructure.adapters.sandbox.limits import unlimited_enabled
+
 
 class DockerSandbox:
     """Runs code in ephemeral Docker containers with strict resource limits."""
@@ -91,16 +93,18 @@ class DockerSandbox:
             cmd += ["--security-opt", "no-new-privileges"]
         if self._drop_all_capabilities:
             cmd += ["--cap-drop", "ALL"]
-        cmd += [
-            "--user",
-            "65534:65534",
-            "--memory",
-            self._memory_limit,
-            "--cpus",
-            str(self._cpu_quota / self._cpu_period),
-            "--pids-limit",
-            str(self._pids_limit),
-        ]
+        cmd += ["--user", "65534:65534"]
+        # Resource ceilings are part of the safety net, but an operator can opt
+        # into unlimited execution for local runs. Isolation flags above stay.
+        if not unlimited_enabled():
+            cmd += [
+                "--memory",
+                self._memory_limit,
+                "--cpus",
+                str(self._cpu_quota / self._cpu_period),
+                "--pids-limit",
+                str(self._pids_limit),
+            ]
         return cmd
 
     # ------------------------------------------------------------------ #
@@ -120,6 +124,7 @@ class DockerSandbox:
         """
         started = time.monotonic()
         timeout = timeout or self._default_timeout
+        wait_timeout_s = None if unlimited_enabled() else timeout
         inputs = inputs or {}
 
         script = (
@@ -151,7 +156,7 @@ class DockerSandbox:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
-                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=wait_timeout_s)
             except TimeoutError:
                 try:
                     proc.kill()
@@ -195,6 +200,7 @@ class DockerSandbox:
         Returns ``{"output", "error", "duration_ms", "security"}``.
         """
         started = time.monotonic()
+        wait_timeout_s = None if unlimited_enabled() else timeout
         with tempfile.TemporaryDirectory(prefix="nexus-docker-run-") as tmp:
             script_path = Path(tmp) / "script.py"
             script_path.write_text(code, encoding="utf-8")
@@ -213,7 +219,7 @@ class DockerSandbox:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
-                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=wait_timeout_s)
             except TimeoutError:
                 try:
                     proc.kill()
@@ -253,6 +259,7 @@ class DockerSandbox:
         Returns ``{"output", "error", "duration_ms", "security"}``.
         """
         started = time.monotonic()
+        wait_timeout_s = None if unlimited_enabled() else timeout
 
         with tempfile.TemporaryDirectory(prefix="nexus-docker-proj-") as tmp:
             workdir = Path(tmp)
@@ -276,7 +283,7 @@ class DockerSandbox:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
-                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=wait_timeout_s)
             except TimeoutError:
                 try:
                     proc.kill()

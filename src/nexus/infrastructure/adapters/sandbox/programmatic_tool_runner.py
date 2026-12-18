@@ -37,6 +37,12 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from nexus.domain.value_objects.execution_quality import tool_result_failed
+from nexus.infrastructure.adapters.sandbox.limits import (
+    byte_limit,
+    output_char_limit,
+    script_timeout,
+    sub_call_limit,
+)
 
 MAX_SUB_CALLS_PER_SCRIPT = 20
 MAX_SCRIPT_TIMEOUT_SECONDS = 30
@@ -84,8 +90,10 @@ def reset_event_sink(token: contextvars.Token) -> None:
     _EVENT_SINK.reset(token)
 
 
-def _truncate(text: str, limit: int = MAX_SCRIPT_OUTPUT_CHARS) -> str:
-    if len(text) <= limit:
+def _truncate(text: str, limit: int | None = None) -> str:
+    if limit is None:
+        limit = output_char_limit(MAX_SCRIPT_OUTPUT_CHARS)
+    if limit is None or len(text) <= limit:
         return text
     head = text[:limit]
     boundary = head.rfind("\n")
@@ -106,12 +114,8 @@ def _workspace_root() -> Path | None:
     return root if root.is_dir() else None
 
 
-def _clamp_timeout(value: Any) -> int:
-    try:
-        seconds = int(value)
-    except (TypeError, ValueError):
-        seconds = DEFAULT_SCRIPT_TIMEOUT_SECONDS
-    return max(1, min(seconds, MAX_SCRIPT_TIMEOUT_SECONDS))
+def _clamp_timeout(value: Any) -> int | None:
+    return script_timeout(value, DEFAULT_SCRIPT_TIMEOUT_SECONDS, MAX_SCRIPT_TIMEOUT_SECONDS)
 
 
 def _json_safe(value: Any) -> Any:
@@ -120,11 +124,12 @@ def _json_safe(value: Any) -> Any:
         encoded = json.dumps(value, default=str, ensure_ascii=False)
     except (TypeError, ValueError):
         return str(value)
-    if len(encoded) > MAX_BRIDGE_RESULT_BYTES:
+    limit = byte_limit(MAX_BRIDGE_RESULT_BYTES)
+    if limit is not None and len(encoded) > limit:
         return {
             "error": (
                 f"tool result is {len(encoded)} bytes, above the "
-                f"{MAX_BRIDGE_RESULT_BYTES}-byte bridge limit; ask for less data"
+                f"{limit}-byte bridge limit; ask for less data"
             )
         }
     return json.loads(encoded)
@@ -157,7 +162,7 @@ def _bridge(tool, kwargs):
     host = os.environ.get("NEXUS_TOOL_BRIDGE_HOST", "127.0.0.1")
     port = int(os.environ["NEXUS_TOOL_BRIDGE_PORT"])
     token = os.environ["NEXUS_TOOL_BRIDGE_TOKEN"]
-    timeout = float(os.environ.get("NEXUS_TOOL_BRIDGE_TIMEOUT", "30"))
+    timeout = float(os.environ.get("NEXUS_TOOL_BRIDGE_TIMEOUT", "30")) or None
     request = json.dumps(
         {"token": token, "tool": tool, "kwargs": dict(kwargs or {})},
         ensure_ascii=False,
@@ -175,7 +180,7 @@ def _bridge(tool, kwargs):
                 break
             chunks.append(chunk)
             total += len(chunk)
-            if total > 8_000_000:
+            if timeout is not None and total > 8_000_000:
                 raise NexusToolError(tool, "bridge response exceeded 8 MB")
             if chunks[-1].endswith(b"\\n"):
                 break
@@ -263,15 +268,18 @@ def code_diagnostics(**kwargs):
 class _BridgeState:
     """Mutable per-run bridge state shared by the host connection handler."""
 
-    def __init__(self, *, token: str, invoker: ToolInvoker, deadline: float) -> None:
+    def __init__(self, *, token: str, invoker: ToolInvoker, deadline: float | None) -> None:
         self.token = token
         self.invoker = invoker
         self.deadline = deadline
         self.sub_calls: list[dict[str, Any]] = []
         self.hard_errors: list[str] = []
         self.unauthorized_attempts = 0
+        self.sub_call_limit = sub_call_limit(MAX_SUB_CALLS_PER_SCRIPT)
 
-    def _remaining(self) -> float:
+    def _remaining(self) -> float | None:
+        if self.deadline is None:
+            return None
         return max(0.1, self.deadline - time.monotonic())
 
     async def _emit(self, event: dict[str, Any]) -> None:
@@ -320,11 +328,8 @@ class _BridgeState:
             )
             return {"ok": False, "error": error}
 
-        if len(self.sub_calls) >= MAX_SUB_CALLS_PER_SCRIPT:
-            error = (
-                f"run_tool_script limit reached: at most {MAX_SUB_CALLS_PER_SCRIPT} "
-                "tool calls per script"
-            )
+        if len(self.sub_calls) >= self.sub_call_limit:
+            error = f"run_tool_script limit reached: at most {self.sub_call_limit} " "tool calls per script"
             self.hard_errors.append(error)
             await self._emit(
                 {
@@ -356,7 +361,10 @@ class _BridgeState:
         result: Any = None
         error = ""
         try:
-            result = await asyncio.wait_for(self.invoker(tool, kwargs), self._remaining())
+            if self.deadline is None:
+                result = await self.invoker(tool, kwargs)
+            else:
+                result = await asyncio.wait_for(self.invoker(tool, kwargs), self._remaining())
             ok = not tool_result_failed(result)
             if not ok:
                 if isinstance(result, dict):
@@ -405,16 +413,15 @@ async def _serve_bridge(state: _BridgeState, writers: set[asyncio.StreamWriter])
                 raw = await asyncio.wait_for(reader.readline(), timeout=state._remaining())
             except (TimeoutError, asyncio.TimeoutError):
                 return
-            if not raw or len(raw) > MAX_BRIDGE_REQUEST_BYTES:
+            request_limit = byte_limit(MAX_BRIDGE_REQUEST_BYTES)
+            if not raw or (request_limit is not None and len(raw) > request_limit):
                 return
             try:
                 request = json.loads(raw.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
                 request = None
             response = await state.handle(request)
-            writer.write(
-                json.dumps(response, ensure_ascii=False, default=str).encode("utf-8") + b"\n"
-            )
+            writer.write(json.dumps(response, ensure_ascii=False, default=str).encode("utf-8") + b"\n")
             await writer.drain()
         except (ConnectionError, OSError):
             pass
@@ -464,12 +471,12 @@ async def run_tool_script(
     therefore stays a success, matching the quality gate's definition.
     """
     started = time.monotonic()
+    timeout = _clamp_timeout(timeout_s)
     state = _BridgeState(
         token=secrets.token_urlsafe(32),
         invoker=invoker,
-        deadline=time.monotonic() + _clamp_timeout(timeout_s),
+        deadline=None if timeout is None else time.monotonic() + timeout,
     )
-    timeout = _clamp_timeout(timeout_s)
 
     def payload(output: str = "", error: str = "") -> dict[str, Any]:
         result: dict[str, Any] = {
@@ -483,7 +490,8 @@ async def run_tool_script(
 
     if not isinstance(code, str) or not code.strip():
         return payload(error="code is required: write a short Python script")
-    if len(code) > 200_000:
+    code_limit = output_char_limit(200_000)
+    if code_limit is not None and len(code) > code_limit:
         return payload(error="code is too long; keep the script under 200,000 characters")
 
     workspace = _workspace_root()
@@ -509,13 +517,11 @@ async def run_tool_script(
             return payload(error="could not start the tool bridge")
 
         env = dict(os.environ)
-        env["PYTHONPATH"] = str(tmpdir) + (
-            os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else ""
-        )
+        env["PYTHONPATH"] = str(tmpdir) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         env["NEXUS_TOOL_BRIDGE_HOST"] = "127.0.0.1"
         env["NEXUS_TOOL_BRIDGE_PORT"] = str(port)
         env["NEXUS_TOOL_BRIDGE_TOKEN"] = state.token
-        env["NEXUS_TOOL_BRIDGE_TIMEOUT"] = str(timeout + 5)
+        env["NEXUS_TOOL_BRIDGE_TIMEOUT"] = "0" if timeout is None else str(timeout + 5)
         env.setdefault("PYTHONIOENCODING", "utf-8")
 
         proc = await asyncio.create_subprocess_exec(

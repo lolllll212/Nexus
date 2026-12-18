@@ -17,6 +17,7 @@ from nexus.domain.ports.autonomy import AutonomyPolicy
 from nexus.domain.ports.execution import ToolExecutor
 from nexus.domain.ports.sandbox import Sandbox
 from nexus.domain.ports.tool_registry import ToolRegistry
+from nexus.infrastructure.adapters.sandbox.limits import tool_timeout
 
 _APPROVAL_GATED_TOOLS = (
     "run_shell",
@@ -470,7 +471,7 @@ class RegistryBackedToolExecutor(ToolExecutor):
         # Route python execution directly through the configured sandbox (eliminates raw host execution)
         if tool_id == "run_python":
             code = params.get("code", "")
-            timeout = params.get("timeout", 30)
+            timeout = tool_timeout(params.get("timeout", 30), default=30)
             return await self._sandbox.run_code(code, timeout=timeout)
 
         # Built-in or dynamically registered native handler

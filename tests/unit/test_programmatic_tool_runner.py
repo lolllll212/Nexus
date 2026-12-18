@@ -54,9 +54,7 @@ class FakeWorkspace:
             return {"path": params["path"], "bytes": len(params["content"])}
         if tool == "edit_file":
             original = self.files.get(params["path"], "")
-            self.files[params["path"]] = original.replace(
-                params["old_text"], params["new_text"]
-            )
+            self.files[params["path"]] = original.replace(params["old_text"], params["new_text"])
             return {"path": params["path"], "edits": 1}
         if tool == "read_file":
             return {
@@ -158,9 +156,7 @@ for index in range(30):
 
 
 async def test_a_syntax_error_is_a_structured_failure():
-    result = await run_tool_script(
-        "def broken(:\n    pass\n", timeout_s=10, invoker=FakeWorkspace()
-    )
+    result = await run_tool_script("def broken(:\n    pass\n", timeout_s=10, invoker=FakeWorkspace())
 
     assert "SyntaxError" in result["error"]
     assert result["sub_calls"] == []
@@ -200,9 +196,7 @@ time.sleep(10)
     assert [call["tool"] for call in result["sub_calls"]] == ["read_file"]
 
 
-async def test_the_script_gets_fresh_bridge_config_and_the_workspace_cwd(
-    monkeypatch, _isolated_workspace
-):
+async def test_the_script_gets_fresh_bridge_config_and_the_workspace_cwd(monkeypatch, _isolated_workspace):
     monkeypatch.setenv("NEXUS_TOOL_BRIDGE_PORT", "1")
     monkeypatch.setenv("NEXUS_TOOL_BRIDGE_TOKEN", "stale-token")
     script = """
@@ -403,11 +397,7 @@ def test_the_parser_accepts_raw_newlines_and_braces_inside_the_script_code():
         "print(values['a'])\n"
         "nt.write_file('demo.py', 'x = {1, 2}')\n"
     )
-    reasoning = (
-        'TOOL_CALL: {"tool_id": "run_tool_script", "params": {"code": "'
-        + code
-        + '"}}'
-    )
+    reasoning = 'TOOL_CALL: {"tool_id": "run_tool_script", "params": {"code": "' + code + '"}}'
 
     calls = _parse(reasoning)
 
@@ -418,9 +408,7 @@ def test_the_parser_accepts_raw_newlines_and_braces_inside_the_script_code():
 
 def test_the_parser_keeps_an_unbalanced_brace_inside_a_string():
     """``print("{")`` must not truncate the call at the brace in the string."""
-    reasoning = "TOOL_CALL: " + json.dumps(
-        {"tool_id": "run_tool_script", "params": {"code": 'print("{")'}}
-    )
+    reasoning = "TOOL_CALL: " + json.dumps({"tool_id": "run_tool_script", "params": {"code": 'print("{")'}})
 
     calls = _parse(reasoning)
 
@@ -437,3 +425,39 @@ def test_two_markers_still_parse_after_a_script_payload():
     calls = _parse(reasoning)
 
     assert [call["tool_id"] for call in calls] == ["run_tool_script", "read_file"]
+
+
+async def test_unlimited_mode_removes_the_sub_call_cap(monkeypatch):
+    monkeypatch.setenv("NEXUS_TOOL_EXEC_UNLIMITED", "1")
+    workspace = FakeWorkspace()
+    script = """
+import nexus_tools as nt
+
+for index in range(30):
+    nt.read_file("demo.py")
+print("all done")
+"""
+
+    result = await run_tool_script(script, timeout_s=1, invoker=workspace)
+
+    assert "error" not in result
+    assert len(workspace.calls) == 30
+    assert len(result["sub_calls"]) == 30
+    assert "all done" in result["output"]
+
+
+async def test_unlimited_mode_skips_output_and_code_truncation(monkeypatch):
+    monkeypatch.setenv("NEXUS_TOOL_EXEC_UNLIMITED", "1")
+    result = await run_tool_script('print("x" * 7000)', timeout_s=1, invoker=FakeWorkspace())
+
+    assert "error" not in result
+    assert "[truncated" not in result["output"]
+    assert "x" * 7000 in result["output"]
+
+
+def test_unlimited_mode_disables_the_timeout_clamp(monkeypatch):
+    monkeypatch.setenv("NEXUS_TOOL_EXEC_UNLIMITED", "1")
+
+    assert _clamp_timeout(10) is None
+    assert _clamp_timeout(None) is None
+    assert _clamp_timeout(999) is None

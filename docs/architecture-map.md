@@ -61,7 +61,7 @@ the `Container` class. See [Ops configuration](#ops-configuration).
 | `ports/llm_provider.py` | `StreamingLLMProvider` | capability of `OpenAIProvider`; not bound separately | — |
 | `ports/speech.py` | `SpeechToText` | `OpenAISpeechToText` | same |
 | `ports/speech.py` | `TextToSpeech` | `OpenAITextToSpeech` | same |
-| `ports/sandbox.py` | `Sandbox` | `DockerSandbox` (default), `SubprocessSandbox` if `config.sandbox_backend` is `subprocess` | same |
+| `ports/sandbox.py` | `Sandbox` | `DockerSandbox` (default), `FastSandbox` if `config.sandbox_backend` is `fast`/`rust`/`native` (falls back to `SubprocessSandbox` when the native binary is missing), `SubprocessSandbox` if `config.sandbox_backend` is `subprocess` | same |
 | `ports/memory_repository.py` | `MemoryRepository` | `QdrantMemoryRepository` | `InMemoryMemoryRepository` or `JsonMemoryRepository` |
 | `ports/memory_repository.py` | `ConceptRepository` | `Neo4jConceptRepository` | `InMemoryConceptRepository` or `JsonConceptRepository` |
 | `ports/memory_repository.py` | `ShortTermMemory` | `RedisShortTermMemory` | `InMemoryShortTermMemory` |
@@ -88,6 +88,19 @@ mounting `/var/run/docker.sock` via the explicit opt-in `docker-sandbox` profile
 If `NEXUS_SANDBOX_BACKEND` is unset in a container without socket access, the DI composition root
 logs a LOUD warning and deliberately falls back to `SubprocessSandbox`.
 To silence the warning and explicitly select subprocess sandboxing, set `NEXUS_SANDBOX_BACKEND=subprocess`.
+
+### Fast warm-worker sandbox (`NEXUS_SANDBOX_BACKEND=fast`)
+
+`FastSandbox` sends each call over an authenticated loopback TCP protocol to
+the Rust `nexus-fast-exec` daemon (`scripts/native/nexus_fast_exec`, std-only,
+offline build), which owns a pool of persistent Python workers. A C helper
+(`scripts/native/nexus_exec_native`) exposes monotonic timing, FNV-1a hashing
+and parallelism through `ctypes` (pure-Python fallbacks when absent). Native
+artifacts are gitignored; build them with `python scripts/build_native.py`.
+When the daemon binary is missing or cannot start, the container or adapter
+falls back to `SubprocessSandbox`. Unlimited execution is opt-in via
+`NEXUS_TOOL_EXEC_UNLIMITED=1`; see
+[fast-tool-execution.md](fast-tool-execution.md).
 
 Ports with **no** external variant (`memory` column = `external` column): the
 `memory` backend exists to remove Redis/Qdrant/Neo4j from local dev, CI, and
@@ -612,7 +625,13 @@ mentions a variable the code never reads.
 | `NEXUS_QUOTA_TOOL_GEN_PER_DAY` | Per-tenant daily generated-tool cap (`0` = unlimited). |
 | `NEXUS_QUOTA_MEMORIES_PER_DAY` | Per-tenant daily memory-write cap (`0` = unlimited). |
 | `NEXUS_GOALS_MAX_ACTIVE` | Ceiling on simultaneously active autonomous goals (`10`), enforced in `CreateGoalUseCase`. |
-| `NEXUS_SANDBOX_BACKEND` | `docker` (default) or `subprocess`. |
+| `NEXUS_SANDBOX_BACKEND` | `docker` (default), `fast`/`rust`/`native` (warm-worker Rust daemon; falls back to `subprocess` when the native binary is missing), or `subprocess`. |
+| `NEXUS_FAST_EXEC_BIN` | Optional override path for the `nexus-fast-exec` daemon binary (default `scripts/native/bin/nexus-fast-exec(.exe)`). |
+| `NEXUS_FAST_EXEC_NATIVE_LIB` | Optional override path for the C helper library (default `scripts/native/bin/nexus_exec_native.dll` or `libnexus_exec_native.so`). |
+| `NEXUS_FAST_EXEC_WORKERS` | Worker pool size for the fast sandbox (default `min(8, max(2, available_parallelism))`). |
+| `NEXUS_FAST_EXEC_TIMEOUT` | Default fast-sandbox timeout in seconds when the caller does not pass one (`30`). |
+| `NEXUS_FAST_EXEC_START_TIMEOUT` | Seconds the fast sandbox waits for the daemon readiness line at startup (`10`). |
+| `NEXUS_TOOL_EXEC_UNLIMITED` | Opt-in unlimited execution (`0`/unset keeps bounded defaults). Truthy values (`1`, `true`, `yes`, `on`, `unlimited`) remove tool timeouts, script timeout/sub-call/output/bridge caps, Docker memory/CPU/pids caps, and the fast-sandbox deadline. Isolation, allowlists, and approval gates remain enforced. |
 | `NEXUS_OTEL_ENABLED` | `true` binds `OTELTracer` + `OTELMetrics`; otherwise the logging / in-memory pair. |
 | `NEXUS_LLM_PROVIDER` | `openai` (default), or `nvidia`/`nim` for `NvidiaNimProvider`. |
 | `NEXUS_LLM_BASE_URL` | Points the OpenAI-compatible adapters at a local server (LM Studio, Ollama). |

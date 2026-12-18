@@ -162,3 +162,8 @@ frontend/dist/
 # Cosmos MPA pipeline (frontend/)
 frontend/node_modules/
 frontend/dist-cosmos/
+
+# Native fast-execution artifacts (built by scripts/build_native.py)
+scripts/native/bin/
+scripts/native/nexus_fast_exec/target/
+scripts/native/nexus_fast_exec/Cargo.lock

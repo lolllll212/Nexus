@@ -1126,6 +1126,23 @@ class Container:
 
     def _build_sandbox(self) -> Sandbox:
         if self.config.sandbox_backend != "subprocess":
+            backend = (self.config.sandbox_backend or "docker").strip().lower()
+            if backend in ("fast", "rust", "native"):
+                from nexus.infrastructure.adapters.sandbox.fast_sandbox import FastSandbox
+
+                if FastSandbox.available():
+                    return FastSandbox.from_env()
+                logger.warning(
+                    "NEXUS_SANDBOX_BACKEND=%s requested but the native fast exec binary "
+                    "is missing; falling back to SubprocessSandbox. Build it with "
+                    "`python scripts/build_native.py`.",
+                    backend,
+                )
+                from nexus.infrastructure.adapters.sandbox.subprocess_sandbox import (
+                    SubprocessSandbox,
+                )
+
+                return SubprocessSandbox()
             backend_env = os.getenv("NEXUS_SANDBOX_BACKEND")
             socket_available = Path("/var/run/docker.sock").exists()
 
@@ -1140,7 +1157,9 @@ class Container:
                     "To silence this warning explicitly, set NEXUS_SANDBOX_BACKEND=subprocess.\n"
                     "================================================================================"
                 )
-                from nexus.infrastructure.adapters.sandbox.subprocess_sandbox import SubprocessSandbox
+                from nexus.infrastructure.adapters.sandbox.subprocess_sandbox import (
+                    SubprocessSandbox,
+                )
 
                 return SubprocessSandbox()
 
