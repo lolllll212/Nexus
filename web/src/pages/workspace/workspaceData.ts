@@ -1974,6 +1974,9 @@ export interface ToolDef {
   enabled: boolean;
   usageCount: number;
   lastUsedAt: string;
+  tags?: string[];
+  requiresApproval?: boolean;
+  inputSchema?: Record<string, unknown> | null;
 }
 
 export const SEED_TOOLS: ToolDef[] = [

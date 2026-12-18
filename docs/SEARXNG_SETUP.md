@@ -57,6 +57,45 @@ The provider chain in
 The empty instant-answer answer is detected explicitly (`_ddg_api_has_results`)
 so that it does not short-circuit the chain and hide the private instance.
 
+### Result quality, filters, and challenge fallback
+
+`web_search` (and the search step inside `web_markdown` / `deep_research`)
+accepts optional provider filters in addition to `query` and `max_results`
+(clamped to 1-10):
+
+| Parameter | Accepted values | Notes |
+| --- | --- | --- |
+| `language` | Language code such as `en` or `pt-BR` | Defaults to `en` in the stable query string. |
+| `time_range` | `day`, `week`, `month`, `year` (aliases such as `d`/`w` are normalised) | Restricts SearXNG to a recent window. |
+| `safe_search` | Boolean, `0`/`1`, `on`/`off`, `moderate`/`strict` | Mapped to SearXNG `safesearch=2` or `0`. |
+| `categories` | Comma-separated SearXNG categories, e.g. `general`, `news`, `science` | Defaults to `general` in the stable query string. |
+
+Filters are validated before any network I/O and return a clear error instead
+of silently being ignored. They are only appended to the query string when
+explicitly supplied, so the default request remains
+`...?q=<query>&format=json&language=en&categories=general`. Filters are
+forwarded to SearXNG instances only; the DuckDuckGo HTML/Lite/API endpoints
+have no equivalent parameters and ignore them.
+
+Parsed results are passed through one deterministic normalizer before they
+reach the model:
+
+- Titles and snippets are text-cleaned, and empty entries are dropped.
+- URLs are deduplicated using a canonical identity that ignores tracking query
+  parameters, fragments, and a `www.` prefix; the original URL is kept for
+  display and citation.
+- Hits are ranked by a small query-relevance score (title token matches weigh
+  more than snippet matches, an exact query phrase in the title gets an
+  additional bonus, and `https://` breaks near-ties) while provider order
+  breaks remaining ties. `max_results` is applied after ranking.
+
+Challenge pages matter even when the HTTP status is below 400. DuckDuckGo HTML,
+Lite, and API responses that look like CAPTCHA/bot challenges (or an empty
+instant-answer payload) are treated as a failure of that endpoint only, so the
+chain keeps walking to the next endpoint and then to public SearXNG mirrors.
+The same per-candidate rule applies to SearXNG: a 429, CAPTCHA page, or JSON
+body with no usable results moves on instead of ending the search.
+
 ### The environment precedence trap
 
 `di/container.py` loads `.env` with `load_dotenv(..., override=False)` **on
@@ -182,3 +221,4 @@ testing in.
 | `searxng/test_searxng.py` | Integration check against the running instance. |
 | `searxng/README.md` | Short operator quick reference. |
 | `src/nexus/infrastructure/adapters/execution/searxng_instances.py` | Resolves and ranks the SearXNG candidates (private first, public last). |
+| `src/nexus/infrastructure/adapters/execution/extended_tools.py` | `web_search` filter validation, provider chain, challenge fallback, canonical dedupe, and relevance ranking. |

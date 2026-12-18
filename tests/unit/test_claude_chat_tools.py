@@ -307,6 +307,20 @@ def test_tools_api_exposes_schemas_approvals_and_admin_execution(client_and_fake
     for tool_id in CODING_POWER_TOOLS - APPROVAL_GATED_POWER_TOOLS:
         assert tools[tool_id]["requires_approval"] is False
 
+    # Every shipped built-in tool carries a real category and discovery tags;
+    # web/research tools are grouped for the dashboard Tools page.
+    for tool_id, tool in tools.items():
+        assert tool["category"] and tool["category"] != "general", tool_id
+        assert tool["tags"], tool_id
+        assert tool["category"] in tool["tags"], tool_id
+    assert tools["web_search"]["category"] == "web"
+    assert {"web", "search", "research"} <= set(tools["web_search"]["tags"])
+    assert tools["web_markdown"]["category"] == "web"
+    assert "markdown" in tools["web_markdown"]["tags"]
+    assert tools["deep_research"]["category"] == "web"
+    assert {"research", "citations"} <= set(tools["deep_research"]["tags"])
+    assert {"files", "approval"} <= set(tools["edit_file"]["tags"])
+
     approvals = client.get("/v1/tools/approvals", headers=ADMIN_AUTH)
     assert approvals.status_code == 200
     approval_map = {item["tool_id"]: item["approved"] for item in approvals.json()}

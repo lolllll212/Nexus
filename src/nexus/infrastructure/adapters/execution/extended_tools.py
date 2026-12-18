@@ -3810,6 +3810,11 @@ async def _fetch_searxng(
     query: str,
     max_results: int,
     instances: list[SearxngInstance] | None = None,
+    *,
+    language: str | None = None,
+    time_range: str | None = None,
+    safe_search: bool | None = None,
+    categories: str | None = None,
 ) -> dict[str, Any]:
     """Fetch results from a SearXNG instance for advanced OSINT.
 
@@ -3821,6 +3826,10 @@ async def _fetch_searxng(
     Tries the operator's private instances first, then the public mirrors. A
     private instance may be local (127.0.0.1 / LAN), so it keeps the SSRF
     guard relaxed; the public mirrors keep the guard active.
+
+    Optional filters (language, time_range, safe_search, categories) are only
+    appended to the query string when explicitly supplied, so the default URL
+    stays stable for operators and mirrors.
     """
     candidates = resolve_instances() if instances is None else instances
     instances_to_try = [(i.url, i.api_key, i.kind) for i in candidates]
@@ -3838,11 +3847,21 @@ async def _fetch_searxng(
             "source": "searxng",
         }
 
+    query_parts = [f"q={quote_plus(query)}", "format=json"]
+    if language is None:
+        query_parts.append("language=en")
+    elif language.strip() and language.strip().lower() != "auto":
+        query_parts.append(f"language={quote_plus(language.strip())}")
+    query_parts.append(f"categories={quote_plus((categories or '').strip() or 'general')}")
+    if time_range:
+        query_parts.append(f"time_range={quote_plus(time_range.strip().lower())}")
+    if safe_search is not None:
+        query_parts.append(f"safesearch={2 if safe_search else 0}")
+    search_query = "&".join(query_parts)
+
     last_error = None
     for base_url, api_key, instance_type in instances_to_try:
-        url = (
-            f"{base_url.rstrip('/')}/search?q={quote_plus(query)}&format=json&language=en&categories=general"
-        )
+        url = f"{base_url.rstrip('/')}/search?{search_query}"
         headers: dict[str, str] = {"Accept": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
@@ -4018,6 +4037,11 @@ async def _fetch_duckduckgo(
     max_results: int,
     try_searxng: bool = True,
     searxng_instances: list[SearxngInstance] | None = None,
+    *,
+    language: str | None = None,
+    time_range: str | None = None,
+    safe_search: bool | None = None,
+    categories: str | None = None,
 ) -> dict[str, Any]:
     """Fetch DuckDuckGo results with fallback chain: HTML -> Lite -> API -> SearXNG (if configured)."""
     # Try HTML endpoint first
@@ -4058,8 +4082,10 @@ async def _fetch_duckduckgo(
             if _is_challenge_page(body):
                 last_error = _categorize_duckduckgo_error(status, body)
                 last_error["endpoint"] = url
-                # Don't return - continue to next endpoint
-            elif endpoint_name == "api" and not _ddg_api_has_results(body):
+                # A challenge is a failure of this endpoint only - keep walking
+                # the chain instead of falling through to the status error path.
+                continue
+            if endpoint_name == "api" and not _ddg_api_has_results(body):
                 # The instant-answer API answered 200 with nothing in it. That is
                 # not a usable answer, so keep walking the chain.
                 last_error = {
@@ -4069,22 +4095,30 @@ async def _fetch_duckduckgo(
                     "message": "DuckDuckGo instant-answer API returned no results for this query.",
                     "endpoint": url,
                 }
-            else:
-                return {
-                    "response": response,
-                    "error": None,
-                    "endpoint": url,
-                    "source": f"duckduckgo_{endpoint_name}",
-                }
+                continue
+            return {
+                "response": response,
+                "error": None,
+                "endpoint": url,
+                "source": f"duckduckgo_{endpoint_name}",
+            }
 
         last_error = _categorize_duckduckgo_error(status, body)
         last_error["endpoint"] = url
-        if not last_error["recoverable"]:
-            return {"response": None, "error": last_error, "endpoint": url}
+        # Non-recoverable statuses still let the next endpoint and the public
+        # mirrors have a turn before the whole chain gives up.
 
     # Try SearXNG as fallback if configured
     if try_searxng:
-        searxng_result = await _fetch_searxng(query, max_results, instances=searxng_instances)
+        searxng_result = await _fetch_searxng(
+            query,
+            max_results,
+            instances=searxng_instances,
+            language=language,
+            time_range=time_range,
+            safe_search=safe_search,
+            categories=categories,
+        )
         if searxng_result.get("response"):
             body = str(searxng_result["response"].get("body") or "")
             is_json, has_results = _searxng_body_state(body)
@@ -4133,7 +4167,15 @@ async def _fetch_duckduckgo(
     }
 
 
-async def _fetch_search(query: str, max_results: int) -> dict[str, Any]:
+async def _fetch_search(
+    query: str,
+    max_results: int,
+    *,
+    language: str | None = None,
+    time_range: str | None = None,
+    safe_search: bool | None = None,
+    categories: str | None = None,
+) -> dict[str, Any]:
     """Run the search provider chain and return the first usable answer.
 
     A private SearXNG instance (``SEARXNG_URL``) is operator-controlled and
@@ -4143,14 +4185,21 @@ async def _fetch_search(query: str, max_results: int) -> dict[str, Any]:
     file - and one stale value must not be able to take search down.
 
     The DuckDuckGo chain stays as the fallback, with the public mirrors last.
+    Optional filters are forwarded to SearXNG instances only.
     """
     instances = resolve_instances()
     private = [i for i in instances if i.kind == PRIVATE]
     public = [i for i in instances if i.kind == PUBLIC]
     searxng_error: dict[str, Any] | None = None
+    filter_kwargs = {
+        "language": language,
+        "time_range": time_range,
+        "safe_search": safe_search,
+        "categories": categories,
+    }
 
     if private:
-        result = await _fetch_searxng(query, max_results, instances=private)
+        result = await _fetch_searxng(query, max_results, instances=private, **filter_kwargs)
         if result.get("response"):
             body = str(result["response"].get("body") or "")
             is_json, has_results = _searxng_body_state(body)
@@ -4188,7 +4237,11 @@ async def _fetch_search(query: str, max_results: int) -> dict[str, Any]:
     # DuckDuckGo chain, then the public mirrors. A private instance that failed
     # must not end the search - the public mirrors are still worth a try.
     ddg_result = await _fetch_duckduckgo(
-        query, max_results, try_searxng=bool(public), searxng_instances=public
+        query,
+        max_results,
+        try_searxng=bool(public),
+        searxng_instances=public,
+        **filter_kwargs,
     )
     if ddg_result.get("response"):
         return ddg_result
@@ -4211,14 +4264,83 @@ async def _fetch_search(query: str, max_results: int) -> dict[str, Any]:
     }
 
 
-async def _run_search(query: str, max_results: int) -> dict[str, Any]:
+def _search_relevance_score(title: str, url: str, snippet: str, query: str) -> int:
+    """A small deterministic relevance score used to order search hits."""
+    tokens = [token for token in re.findall(r"[a-z0-9]+", query.lower()) if len(token) > 1]
+    title_lower = title.lower()
+    snippet_lower = snippet.lower()
+    score = 0
+    for token in tokens:
+        if token in title_lower:
+            score += 3
+        if token in snippet_lower:
+            score += 1
+    normalized_query = " ".join(tokens)
+    if normalized_query and normalized_query in title_lower:
+        score += 4
+    if url.lower().startswith("https://"):
+        score += 1
+    return score
+
+
+def _normalize_search_results(
+    raw_results: list[dict[str, Any]],
+    query: str,
+    max_results: int,
+) -> list[dict[str, str]]:
+    """Clean, canonically dedupe, and rank search results.
+
+    Mirrors and aggregators often repeat the same page with tracking
+    parameters, a fragment, or a ``www.`` prefix. ``_canonical_source_url``
+    collapses those to one identity so the model does not see duplicate
+    citations, while the original URL is kept for display. Ranking is stable
+    (provider order breaks ties) and favors titles that match the query.
+    """
+    best: dict[str, tuple[int, int, dict[str, str]]] = {}
+    for index, item in enumerate(raw_results):
+        title = _clean_extracted_text(str(item.get("title") or ""))
+        result_url = str(item.get("url") or "").strip()
+        snippet = _clean_extracted_text(str(item.get("snippet") or ""))
+        if not (title or snippet):
+            continue
+        canonical = _canonical_source_url(result_url) if result_url else ""
+        key = canonical or f"{title.casefold()}\n{snippet.casefold()}"
+        if not key:
+            continue
+        score = _search_relevance_score(title, result_url, snippet, query)
+        result = {"title": title, "url": result_url, "snippet": snippet}
+        existing = best.get(key)
+        if existing is None:
+            best[key] = (score, index, result)
+        elif score > existing[0]:
+            best[key] = (score, existing[1], result)
+    ordered = sorted(best.values(), key=lambda entry: (-entry[0], entry[1]))
+    return [entry[2] for entry in ordered[:max_results]]
+
+
+async def _run_search(
+    query: str,
+    max_results: int,
+    *,
+    language: str | None = None,
+    time_range: str | None = None,
+    safe_search: bool | None = None,
+    categories: str | None = None,
+) -> dict[str, Any]:
     """Run the search provider chain and return the results in one shape.
 
     ``web_search`` and ``web_markdown`` need the same thing - the result
     list, the source label and a usable error - so the parsing lives here
     and the provider chain stays in ``_fetch_search``.
     """
-    fetched = await _fetch_search(query, max_results)
+    options = {
+        "language": language,
+        "time_range": time_range,
+        "safe_search": safe_search,
+        "categories": categories,
+    }
+    active_options = {key: value for key, value in options.items() if value is not None}
+    fetched = await _fetch_search(query, max_results, **active_options)
 
     # DuckDuckGo or SearXNG succeeded - parse and return results
     if fetched.get("response") and not fetched.get("error"):
@@ -4252,19 +4374,7 @@ async def _run_search(query: str, max_results: int) -> dict[str, Any]:
             # SearXNG results (json format)
             parsed_results, _ = _parse_searxng_results(str(response["body"]), max_results)
 
-        results: list[dict[str, str]] = []
-        seen: set[str] = set()
-        for item in parsed_results:
-            title = _clean_extracted_text(item.get("title", ""))
-            result_url = item.get("url", "").strip()
-            snippet = _clean_extracted_text(item.get("snippet", ""))
-            key = result_url or f"{title}\n{snippet}"
-            if not key or key in seen or not (title or snippet):
-                continue
-            seen.add(key)
-            results.append({"title": title, "url": result_url, "snippet": snippet})
-            if len(results) >= max_results:
-                break
+        results = _normalize_search_results(list(parsed_results), query, max_results)
 
         return {
             "query": query,
@@ -4288,13 +4398,78 @@ async def _run_search(query: str, max_results: int) -> dict[str, Any]:
     }
 
 
+_SEARCH_TIME_RANGES = {"day", "week", "month", "year"}
+_SEARCH_TIME_ALIASES = {
+    "d": "day",
+    "1d": "day",
+    "24h": "day",
+    "w": "week",
+    "7d": "week",
+    "m": "month",
+    "30d": "month",
+    "y": "year",
+    "1y": "year",
+}
+_LANGUAGE_CODE_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
+_CATEGORIES_RE = re.compile(r"^[A-Za-z0-9_,-]+$")
+
+
+def _search_filter_options(params: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+    """Validate the optional web_search filters before any network I/O."""
+    options: dict[str, Any] = {}
+
+    raw_language = str(params.get("language") or "").strip()
+    if raw_language:
+        if not _LANGUAGE_CODE_RE.fullmatch(raw_language):
+            return options, (
+                f"language must be a language code such as 'en' or 'pt-BR', got {raw_language!r}."
+            )
+        options["language"] = raw_language
+
+    raw_time = str(params.get("time_range") or params.get("time") or "").strip().lower()
+    if raw_time:
+        normalized_time = _SEARCH_TIME_ALIASES.get(raw_time, raw_time)
+        if normalized_time not in _SEARCH_TIME_RANGES:
+            return options, (f"time_range must be one of: {', '.join(sorted(_SEARCH_TIME_RANGES))}.")
+        options["time_range"] = normalized_time
+
+    raw_safe = params.get("safe_search", params.get("safesearch"))
+    if raw_safe is not None and raw_safe != "":
+        if isinstance(raw_safe, bool):
+            options["safe_search"] = raw_safe
+        elif isinstance(raw_safe, (int, float)):
+            options["safe_search"] = raw_safe > 0
+        else:
+            text = str(raw_safe).strip().lower()
+            if text in {"1", "true", "yes", "on", "moderate", "strict"}:
+                options["safe_search"] = True
+            elif text in {"0", "false", "no", "off"}:
+                options["safe_search"] = False
+            else:
+                return options, f"safe_search must be a boolean, got {raw_safe!r}."
+
+    raw_categories = str(params.get("categories") or "").strip()
+    if raw_categories:
+        if not _CATEGORIES_RE.fullmatch(raw_categories):
+            return options, (
+                "categories must be a comma-separated list of SearXNG categories "
+                f"(for example 'news' or 'science'), got {raw_categories!r}."
+            )
+        options["categories"] = raw_categories
+
+    return options, None
+
+
 async def _web_search(params: dict[str, Any]) -> dict[str, Any]:
     query = str(params.get("query") or "").strip()
     if not query:
         return {"query": "", "results": [], "source": "none", "error": "query is required"}
 
     max_results = _clamp_int(params.get("max_results"), 5, 1, 10)
-    return await _run_search(query, max_results)
+    options, error = _search_filter_options(params)
+    if error:
+        return {"query": query, "results": [], "source": "none", "error": error}
+    return await _run_search(query, max_results, **options)
 
 
 async def _fetch_markdown_page(

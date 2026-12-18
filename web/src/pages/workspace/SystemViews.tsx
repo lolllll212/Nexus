@@ -7,7 +7,7 @@
  * drawers, filters, toggles, and confirmation toasts.
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -110,6 +110,7 @@ import {
   type McpToolInfo,
   type ModelCatalogResponse,
   type Tool as ApiTool,
+  type ToolApprovalInfo,
 } from '../../services/api';
 import {
   AgentMark,
@@ -184,6 +185,8 @@ interface LiveCatalogApi {
     toolId: string,
     params: Record<string, unknown>,
   ) => Promise<{ tool_id?: string; result?: unknown }>;
+  getToolApprovals?: () => Promise<ToolApprovalInfo[]>;
+  grantToolApprovals?: (toolIds: string[]) => Promise<ToolApprovalInfo[]>;
 }
 
 function liveCatalogApi(): LiveCatalogApi {
@@ -2010,17 +2013,67 @@ const LIVE_TOOL_CATEGORY_RULES: Array<{ category: ToolCategory; pattern: RegExp 
   { category: 'System', pattern: /system|health|process|env|time|clock|host|docker/i },
 ];
 
+/** Backend tool categories (`/v1/tools`) mapped onto workspace tabs. */
+const LIVE_TOOL_BACKEND_CATEGORY: Record<string, ToolCategory> = {
+  web: 'Web',
+  files: 'Files',
+  projects: 'Files',
+  data: 'Files',
+  code: 'Code',
+  analysis: 'Code',
+  math: 'Code',
+  physics: 'Code',
+  '3d': 'Code',
+  utilities: 'System',
+  system: 'System',
+  governance: 'System',
+  desktop: 'System',
+  memory: 'Memory',
+  skills: 'Memory',
+  reasoning: 'Memory',
+  swarm: 'Comms',
+  multimodal: 'Comms',
+};
+
 function liveToolCategory(rawCategory: string | undefined, name: string): ToolCategory {
   const raw = (rawCategory ?? '').trim();
   const exact = TOOL_CATEGORY_ORDER.find(
     (category) => category.toLowerCase() === raw.toLowerCase(),
   );
   if (exact) return exact;
+  const mapped = LIVE_TOOL_BACKEND_CATEGORY[raw.toLowerCase()];
+  if (mapped) return mapped;
   const haystack = `${raw} ${name}`;
   for (const rule of LIVE_TOOL_CATEGORY_RULES) {
     if (rule.pattern.test(haystack)) return rule.category;
   }
   return 'System';
+}
+
+function liveErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) return error.message;
+  const record =
+    error !== null && typeof error === 'object' ? (error as Record<string, unknown>) : null;
+  if (record && typeof record.detail === 'string' && record.detail) return record.detail;
+  return fallback;
+}
+
+function toolSchemaSummary(schema: Record<string, unknown> | null | undefined): {
+  required: string[];
+  optional: string[];
+} {
+  const properties =
+    schema && typeof schema.properties === 'object' && schema.properties !== null
+      ? (schema.properties as Record<string, unknown>)
+      : {};
+  const required =
+    schema && Array.isArray(schema.required)
+      ? schema.required.filter((item): item is string => typeof item === 'string')
+      : [];
+  return {
+    required,
+    optional: Object.keys(properties).filter((name) => !required.includes(name)),
+  };
 }
 
 export const ToolsView: React.FC = () => {
@@ -2034,53 +2087,93 @@ export const ToolsView: React.FC = () => {
   const [playgroundOutput, setPlaygroundOutput] = useState<string | null>(null);
   const [playgroundError, setPlaygroundError] = useState<string | null>(null);
   const [playgroundRunning, setPlaygroundRunning] = useState(false);
-  const playTimerRef = useRef<number | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [approvalsAvailable, setApprovalsAvailable] = useState(false);
+  const [approvalsError, setApprovalsError] = useState<string | null>(null);
+  const [approvedIds, setApprovedIds] = useState<Set<string>>(() => new Set());
+  const [grantingId, setGrantingId] = useState<string | null>(null);
+  const [grantErrors, setGrantErrors] = useState<Record<string, string>>({});
   const playRunRef = useRef(0);
+  const toolsRequestRef = useRef(0);
+  const approvalsRequestRef = useRef(0);
 
   useEffect(
     () => () => {
       playRunRef.current += 1;
-      if (playTimerRef.current !== null) window.clearTimeout(playTimerRef.current);
-      playTimerRef.current = null;
+      toolsRequestRef.current += 1;
+      approvalsRequestRef.current += 1;
     },
     [],
   );
 
-  useEffect(() => {
+  const refreshTools = useCallback(async () => {
     const liveApi = liveCatalogApi();
-    if (typeof liveApi.getTools !== 'function') return undefined;
-    let cancelled = false;
-    void Promise.resolve()
-      .then(() => liveApi.getTools!())
-      .then((response) => {
-        if (cancelled) return;
-        const list = Array.isArray(response?.tools) ? response.tools : [];
-        if (list.length === 0) return;
-        setTools(
-          list.map((tool) => ({
-            id: tool.id,
-            name: tool.name,
-            description: tool.description || 'Registered NEXUS tool.',
-            category: liveToolCategory(tool.category, tool.name),
-            source:
-              tool.name.startsWith('mcp_') || tool.id.startsWith('mcp_')
-                ? 'MCP'
-                : tool.is_self_generated
-                  ? 'Custom'
-                  : 'Built-in',
-            enabled: !/(disabled|deprecated|offline)/i.test(tool.status || ''),
-            usageCount: typeof tool.use_count === 'number' ? tool.use_count : 0,
-            lastUsedAt: nowIso(),
-          })),
-        );
-      })
-      .catch(() => {
-        /* keep seeded tools */
-      });
-    return () => {
-      cancelled = true;
-    };
+    if (typeof liveApi.getTools !== 'function') return;
+    const requestId = ++toolsRequestRef.current;
+    setCatalogLoading(true);
+    setCatalogError(null);
+    try {
+      const response = await liveApi.getTools();
+      if (toolsRequestRef.current !== requestId) return;
+      const list = Array.isArray(response?.tools) ? response.tools : [];
+      setTools(
+        list.map((tool) => ({
+          id: tool.id,
+          name: tool.name,
+          description: tool.description || 'Registered NEXUS tool.',
+          category: liveToolCategory(tool.category, tool.name),
+          source:
+            tool.name.startsWith('mcp_') || tool.id.startsWith('mcp_')
+              ? 'MCP'
+              : tool.is_self_generated
+                ? 'Custom'
+                : 'Built-in',
+          enabled: !/(disabled|deprecated|offline)/i.test(tool.status || ''),
+          usageCount: typeof tool.use_count === 'number' ? tool.use_count : 0,
+          lastUsedAt: nowIso(),
+          tags: Array.isArray(tool.tags) ? tool.tags : [],
+          requiresApproval: Boolean(tool.requires_approval),
+          inputSchema: tool.input_schema ?? null,
+        })),
+      );
+    } catch (error) {
+      if (toolsRequestRef.current !== requestId) return;
+      setCatalogError(liveErrorMessage(error, 'GET /v1/tools failed.'));
+    } finally {
+      if (toolsRequestRef.current === requestId) setCatalogLoading(false);
+    }
   }, [setTools]);
+
+  const refreshApprovals = useCallback(async () => {
+    const liveApi = liveCatalogApi();
+    if (typeof liveApi.getToolApprovals !== 'function') {
+      setApprovalsAvailable(false);
+      return;
+    }
+    const requestId = ++approvalsRequestRef.current;
+    try {
+      const items = await liveApi.getToolApprovals();
+      if (approvalsRequestRef.current !== requestId) return;
+      const next = new Set(
+        (Array.isArray(items) ? items : [])
+          .filter((item) => item.approved)
+          .map((item) => item.tool_id),
+      );
+      setApprovedIds(next);
+      setApprovalsAvailable(true);
+      setApprovalsError(null);
+    } catch (error) {
+      if (approvalsRequestRef.current !== requestId) return;
+      setApprovalsAvailable(false);
+      setApprovalsError(liveErrorMessage(error, 'GET /v1/tools/approvals failed.'));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshTools();
+    void refreshApprovals();
+  }, [refreshTools, refreshApprovals]);
 
   const safeTools = Array.isArray(tools) ? tools : SEED_TOOLS;
 
@@ -2104,12 +2197,23 @@ export const ToolsView: React.FC = () => {
       if (categoryFilter !== 'all' && tool.category !== categoryFilter) return false;
       if (sourceFilter !== 'all' && tool.source !== sourceFilter) return false;
       if (q) {
-        const haystack = `${tool.name} ${tool.description} ${tool.category} ${tool.source}`;
+        const haystack = `${tool.name} ${tool.description} ${tool.category} ${tool.source} ${(tool.tags ?? []).join(' ')}`;
         if (!haystack.toLowerCase().includes(q)) return false;
       }
       return true;
     });
   }, [safeTools, categoryFilter, sourceFilter, query]);
+
+  const approvalGatedCount = useMemo(
+    () => safeTools.filter((tool) => tool.requiresApproval).length,
+    [safeTools],
+  );
+  const approvedGatedCount = useMemo(
+    () => safeTools.filter((tool) => tool.requiresApproval && approvedIds.has(tool.id)).length,
+    [safeTools, approvedIds],
+  );
+
+  const isApproved = (tool: ToolDef) => !tool.requiresApproval || approvedIds.has(tool.id);
 
   const selected = selectedId
     ? safeTools.find((tool) => tool.id === selectedId) ?? null
@@ -2117,10 +2221,6 @@ export const ToolsView: React.FC = () => {
 
   const resetPlayground = () => {
     playRunRef.current += 1;
-    if (playTimerRef.current !== null) {
-      window.clearTimeout(playTimerRef.current);
-      playTimerRef.current = null;
-    }
     setPlaygroundArgs('{\n  "input": "workspace sample"\n}');
     setPlaygroundOutput(null);
     setPlaygroundError(null);
@@ -2147,10 +2247,44 @@ export const ToolsView: React.FC = () => {
     toast(`${tool.name} ${nextEnabled ? 'enabled' : 'disabled'}`, 'info');
   };
 
+  const grantApproval = async (tool: ToolDef) => {
+    const liveApi = liveCatalogApi();
+    if (typeof liveApi.grantToolApprovals !== 'function') return;
+    setGrantingId(tool.id);
+    setGrantErrors((prev) => {
+      const next = { ...prev };
+      delete next[tool.id];
+      return next;
+    });
+    try {
+      await liveApi.grantToolApprovals([tool.id]);
+      setApprovedIds((prev) => new Set(prev).add(tool.id));
+      setApprovalsAvailable(true);
+      setApprovalsError(null);
+      toast(`Approval granted for ${tool.name}`, 'success');
+    } catch (error) {
+      setGrantErrors((prev) => ({
+        ...prev,
+        [tool.id]: liveErrorMessage(error, 'Could not grant approval.'),
+      }));
+    } finally {
+      setGrantingId(null);
+    }
+  };
+
   const runPlayground = (tool: ToolDef) => {
     if (!tool.enabled) {
       setPlaygroundError('Enable this tool before running a test call.');
       setPlaygroundOutput(null);
+      return;
+    }
+    if (tool.requiresApproval && !approvedIds.has(tool.id)) {
+      setPlaygroundOutput(null);
+      setPlaygroundError(
+        approvalsAvailable
+          ? `Tenant approval is missing for tool:${tool.id}. An admin can grant it with POST /v1/tools/approvals/grant.`
+          : `This tool requires tenant approval (tool:${tool.id}). Grant it with an admin API key via POST /v1/tools/approvals/grant.`,
+      );
       return;
     }
     let parsed: unknown;
@@ -2163,59 +2297,49 @@ export const ToolsView: React.FC = () => {
       setPlaygroundOutput(null);
       return;
     }
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      setPlaygroundOutput(null);
+      setPlaygroundError('Tool parameters must be a JSON object.');
+      return;
+    }
+    const liveApi = liveCatalogApi();
+    if (typeof liveApi.executeTool !== 'function') {
+      setPlaygroundOutput(null);
+      setPlaygroundError(
+        'Live execution is unavailable: this API client does not expose executeTool (POST /v1/tools/execute, admin API key required).',
+      );
+      return;
+    }
     setPlaygroundError(null);
     setPlaygroundOutput(null);
     setPlaygroundRunning(true);
-    if (playTimerRef.current !== null) window.clearTimeout(playTimerRef.current);
-    const liveApi = liveCatalogApi();
-    if (typeof liveApi.executeTool === 'function') {
-      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    playRunRef.current += 1;
+    const token = playRunRef.current;
+    void Promise.resolve()
+      .then(() => liveApi.executeTool!(tool.id, parsed as Record<string, unknown>))
+      .then((response) => {
+        if (playRunRef.current !== token) return;
         setPlaygroundRunning(false);
-        setPlaygroundError('Tool parameters must be a JSON object.');
-        return;
-      }
-      playRunRef.current += 1;
-      const token = playRunRef.current;
-      void Promise.resolve()
-        .then(() => liveApi.executeTool!(tool.id, parsed as Record<string, unknown>))
-        .then((response) => {
-          if (playRunRef.current !== token) return;
-          setPlaygroundRunning(false);
-          setPlaygroundOutput(
-            JSON.stringify(
-              { ok: true, tool: tool.name, mode: 'live', response },
-              null,
-              2,
-            ),
-          );
-        })
-        .catch((error: unknown) => {
-          if (playRunRef.current !== token) return;
-          setPlaygroundRunning(false);
-          setPlaygroundOutput(null);
-          setPlaygroundError(
-            error instanceof Error && error.message ? error.message : 'Tool execution failed.',
-          );
-        });
-      return;
-    }
-    playTimerRef.current = window.setTimeout(() => {
-      playTimerRef.current = null;
-      setPlaygroundRunning(false);
-      setPlaygroundOutput(
-        JSON.stringify(
-          {
-            ok: true,
-            tool: tool.name,
-            mode: 'test',
-            duration_ms: 96 + ((tool.usageCount ?? 0) % 37),
-            result: { echo: parsed, workspace: 'local' },
-          },
-          null,
-          2,
-        ),
-      );
-    }, 480);
+        setPlaygroundOutput(
+          JSON.stringify(
+            {
+              ok: true,
+              tool: tool.name,
+              mode: 'live',
+              endpoint: 'POST /v1/tools/execute',
+              response,
+            },
+            null,
+            2,
+          ),
+        );
+      })
+      .catch((error: unknown) => {
+        if (playRunRef.current !== token) return;
+        setPlaygroundRunning(false);
+        setPlaygroundOutput(null);
+        setPlaygroundError(liveErrorMessage(error, 'Tool execution failed.'));
+      });
   };
 
   const copyPlayground = async () => {
@@ -2242,17 +2366,67 @@ export const ToolsView: React.FC = () => {
   const filtersActive =
     categoryFilter !== 'all' || sourceFilter !== 'all' || query.trim().length > 0;
 
+  const selectedSchema = selected
+    ? toolSchemaSummary(selected.inputSchema)
+    : { required: [], optional: [] };
+  const canExecuteLive = typeof liveCatalogApi().executeTool === 'function';
+  const canGrantLive =
+    typeof liveCatalogApi().grantToolApprovals === 'function' && approvalsAvailable;
+
   return (
     <div className="aw-view">
       <ViewHeader
         eyebrow="System"
         title="Tools"
-        description="Every tool available to workspace agents. Toggle availability and test argument payloads in the sandboxed playground."
+        description="Every tool in the backend registry. Inspect schemas and approvals, then send real test calls through POST /v1/tools/execute (admin API key required)."
       />
+
+      {catalogError ? (
+        <div className="aw-banner is-error" role="alert">
+          <CircleAlert size={15} aria-hidden="true" />
+          <div>
+            <strong>Tool catalog unavailable</strong>
+            <span>{catalogError}</span>
+          </div>
+          <div className="aw-banner-actions">
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={RefreshCw}
+              onClick={() => void refreshTools()}
+            >
+              Retry
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {approvalsError ? (
+        <div className="aw-banner is-warning" role="status">
+          <AlertTriangle size={15} aria-hidden="true" />
+          <div>
+            <strong>Approval status unavailable</strong>
+            <span>
+              {approvalsError} — approval-gated tools stay disabled until an admin API key grants
+              them.
+            </span>
+          </div>
+        </div>
+      ) : null}
+
+      {approvalsAvailable && approvalGatedCount > 0 ? (
+        <div className="aw-tools-approval-note">
+          <ShieldCheck size={14} aria-hidden="true" />
+          <span>
+            <strong>{approvedGatedCount}</strong> of {approvalGatedCount} approval-gated tool
+            {approvalGatedCount === 1 ? '' : 's'} approved for this tenant.
+          </span>
+        </div>
+      ) : null}
 
       <div className="aw-stats-grid">
         <StatCard label="Registered tools" value={formatNumber(safeTools.length)} icon={Wrench} hint="Built-in, MCP, and custom" />
-        <StatCard label="Enabled" value={formatNumber(stats.enabled)} icon={CheckCircle2} hint="Callable by agents" />
+        <StatCard label="Enabled" value={formatNumber(stats.enabled)} icon={CheckCircle2} hint="Marked available in this view" />
         <StatCard label="MCP-sourced" value={formatNumber(stats.mcp)} icon={Plug} hint="Provided by MCP servers" />
         <StatCard label="Total usage" value={formatNumber(stats.usage)} icon={Gauge} hint="Calls across recorded history" />
       </div>
@@ -2267,6 +2441,18 @@ export const ToolsView: React.FC = () => {
           />
           <div className="aw-toolbar-spacer" />
           <div className="aw-toolbar-group">
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={catalogLoading ? Loader2 : RefreshCw}
+              disabled={catalogLoading}
+              onClick={() => {
+                void refreshTools();
+                void refreshApprovals();
+              }}
+            >
+              {catalogLoading ? 'Refreshing…' : 'Refresh'}
+            </Button>
             <select
               className="aw-select"
               aria-label="Filter tools by source"
@@ -2323,49 +2509,62 @@ export const ToolsView: React.FC = () => {
                   <th>Tool</th>
                   <th>Category</th>
                   <th>Source</th>
+                  <th>Approval</th>
                   <th className="aw-num">Calls</th>
                   <th>Last used</th>
                   <th>Enabled</th>
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((tool) => (
-                  <tr key={tool.id} className="aw-table-click" onClick={() => openTool(tool)}>
-                    <td>
-                      <button
-                        type="button"
-                        className="aw-tool-cell"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          openTool(tool);
-                        }}
-                      >
-                        <span className="aw-tool-cell-icon" aria-hidden="true">
-                          <Wrench size={14} />
-                        </span>
-                        <span className="aw-tool-cell-text">
-                          <strong className="aw-mono">{tool.name}</strong>
-                          <span>{tool.description}</span>
-                        </span>
-                      </button>
-                    </td>
-                    <td>
-                      <Badge tone={TOOL_CATEGORY_TONE[tool.category]}>{tool.category}</Badge>
-                    </td>
-                    <td>
-                      <Badge tone={TOOL_SOURCE_TONE[tool.source]}>{tool.source}</Badge>
-                    </td>
-                    <td className="aw-num">{formatNumber(tool.usageCount)}</td>
-                    <td>{relativeTime(tool.lastUsedAt)}</td>
-                    <td onClick={(event) => event.stopPropagation()}>
-                      <Toggle
-                        checked={tool.enabled}
-                        onChange={() => toggleTool(tool)}
-                        label={`Enable ${tool.name}`}
-                      />
-                    </td>
-                  </tr>
-                ))}
+                {filtered.map((tool) => {
+                  const approved = approvedIds.has(tool.id);
+                  return (
+                    <tr key={tool.id} className="aw-table-click" onClick={() => openTool(tool)}>
+                      <td>
+                        <button
+                          type="button"
+                          className="aw-tool-cell"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            openTool(tool);
+                          }}
+                        >
+                          <span className="aw-tool-cell-icon" aria-hidden="true">
+                            <Wrench size={14} />
+                          </span>
+                          <span className="aw-tool-cell-text">
+                            <strong className="aw-mono">{tool.name}</strong>
+                            <span>{tool.description}</span>
+                          </span>
+                        </button>
+                      </td>
+                      <td>
+                        <Badge tone={TOOL_CATEGORY_TONE[tool.category]}>{tool.category}</Badge>
+                      </td>
+                      <td>
+                        <Badge tone={TOOL_SOURCE_TONE[tool.source]}>{tool.source}</Badge>
+                      </td>
+                      <td>
+                        {tool.requiresApproval ? (
+                          <Badge tone={approved ? 'success' : 'warning'} dot>
+                            {approved ? 'Approved' : 'Needs approval'}
+                          </Badge>
+                        ) : (
+                          <span className="aw-muted-dash">Not required</span>
+                        )}
+                      </td>
+                      <td className="aw-num">{formatNumber(tool.usageCount)}</td>
+                      <td>{relativeTime(tool.lastUsedAt)}</td>
+                      <td onClick={(event) => event.stopPropagation()}>
+                        <Toggle
+                          checked={tool.enabled}
+                          onChange={() => toggleTool(tool)}
+                          label={`Enable ${tool.name}`}
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -2398,15 +2597,39 @@ export const ToolsView: React.FC = () => {
             <div className="aw-chip-row">
               <Badge tone={TOOL_CATEGORY_TONE[selected.category]}>{selected.category}</Badge>
               <Badge tone={TOOL_SOURCE_TONE[selected.source]}>{selected.source}</Badge>
+              {selected.requiresApproval ? (
+                <Badge tone={isApproved(selected) ? 'success' : 'warning'} dot>
+                  {isApproved(selected) ? 'Approved' : 'Needs approval'}
+                </Badge>
+              ) : null}
               <Badge tone={selected.enabled ? 'success' : 'neutral'} dot>
                 {selected.enabled ? 'Enabled' : 'Disabled'}
               </Badge>
             </div>
             <p className="aw-detail-text">{selected.description}</p>
+            {selected.tags && selected.tags.length > 0 ? (
+              <div className="aw-tool-tags">
+                {selected.tags.map((tag) => (
+                  <Badge key={tag} tone="outline">
+                    {tag}
+                  </Badge>
+                ))}
+              </div>
+            ) : null}
+
+            {grantErrors[selected.id] ? (
+              <div className="aw-banner is-error" role="alert">
+                <CircleAlert size={15} aria-hidden="true" />
+                <div>
+                  <strong>Approval request failed</strong>
+                  <span>{grantErrors[selected.id]}</span>
+                </div>
+              </div>
+            ) : null}
 
             <SettingRow
-              title="Tool enabled"
-              description="Disabled tools are hidden from the agent tool list and rejected at runtime."
+              title="Tool enabled in this view"
+              description="Disabled tools are marked unavailable in this view and cannot be run from the playground."
             >
               <Toggle
                 checked={selected.enabled}
@@ -2414,6 +2637,37 @@ export const ToolsView: React.FC = () => {
                 label={`Enable ${selected.name}`}
               />
             </SettingRow>
+
+            {selected.requiresApproval ? (
+              <SettingRow
+                title="Tenant approval"
+                description={
+                  isApproved(selected)
+                    ? `Approved for tool:${selected.id} in this tenant.`
+                    : `Approval required for tool:${selected.id}. An admin API key can grant it with POST /v1/tools/approvals/grant.`
+                }
+              >
+                {isApproved(selected) ? (
+                  <Badge tone="success" dot>
+                    Approved
+                  </Badge>
+                ) : canGrantLive ? (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    icon={grantingId === selected.id ? Loader2 : ShieldCheck}
+                    disabled={grantingId === selected.id}
+                    onClick={() => void grantApproval(selected)}
+                  >
+                    {grantingId === selected.id ? 'Granting…' : 'Grant approval'}
+                  </Button>
+                ) : (
+                  <Badge tone="warning" dot>
+                    Needs approval
+                  </Badge>
+                )}
+              </SettingRow>
+            ) : null}
 
             <div className="aw-kv">
               <div className="aw-kv-row">
@@ -2428,6 +2682,34 @@ export const ToolsView: React.FC = () => {
                 <span className="aw-kv-key">Last used</span>
                 <span className="aw-kv-val">{formatFullDateTime(selected.lastUsedAt)}</span>
               </div>
+              <div className="aw-kv-row">
+                <span className="aw-kv-key">Endpoint</span>
+                <span className="aw-kv-val aw-mono">POST /v1/tools/execute</span>
+              </div>
+            </div>
+
+            <div className="aw-tool-schema">
+              <div className="aw-section-head">
+                <div>
+                  <h3 className="aw-section-title">Input schema</h3>
+                  <p className="aw-card-desc">
+                    {selectedSchema.required.length > 0
+                      ? `Required: ${selectedSchema.required.join(', ')}`
+                      : 'No required fields.'}
+                    {selectedSchema.optional.length > 0
+                      ? ` · Optional: ${selectedSchema.optional.join(', ')}`
+                      : ''}
+                  </p>
+                </div>
+                <Code2 size={16} aria-hidden="true" />
+              </div>
+              {selected.inputSchema ? (
+                <pre className="aw-tool-schema-code">
+                  {JSON.stringify(selected.inputSchema, null, 2)}
+                </pre>
+              ) : (
+                <p className="aw-detail-text">This tool does not publish an input schema.</p>
+              )}
             </div>
 
             <div className="aw-playground">
@@ -2435,11 +2717,32 @@ export const ToolsView: React.FC = () => {
                 <div>
                   <h3 className="aw-section-title">Playground</h3>
                   <p className="aw-card-desc">
-                    Validate an argument payload. Test calls never leave this workspace.
+                    Send a real test call through POST /v1/tools/execute (admin API key required).
                   </p>
                 </div>
                 <Terminal size={16} aria-hidden="true" />
               </div>
+              {!canExecuteLive ? (
+                <div className="aw-banner is-warning" role="status">
+                  <AlertTriangle size={15} aria-hidden="true" />
+                  <div>
+                    <strong>Live execution unavailable</strong>
+                    <span>This API client does not expose POST /v1/tools/execute.</span>
+                  </div>
+                </div>
+              ) : null}
+              {selected.requiresApproval && !isApproved(selected) ? (
+                <div className="aw-banner is-warning" role="status">
+                  <ShieldAlert size={15} aria-hidden="true" />
+                  <div>
+                    <strong>Approval required</strong>
+                    <span>
+                      Tenant approval is missing for tool:{selected.id}. An admin API key can
+                      grant it with POST /v1/tools/approvals/grant before running a test call.
+                    </span>
+                  </div>
+                </div>
+              ) : null}
               <FormField label="Arguments (JSON)">
                 <textarea
                   className="aw-textarea aw-textarea-code"
@@ -2456,7 +2759,7 @@ export const ToolsView: React.FC = () => {
                 <div className="aw-banner is-error" role="alert">
                   <CircleAlert size={15} aria-hidden="true" />
                   <div>
-                    <strong>Test call rejected</strong>
+                    <strong>Run failed</strong>
                     <span>{playgroundError}</span>
                   </div>
                 </div>
@@ -2465,7 +2768,11 @@ export const ToolsView: React.FC = () => {
                 <Button
                   variant="primary"
                   icon={playgroundRunning ? Loader2 : Play}
-                  disabled={playgroundRunning}
+                  disabled={
+                    playgroundRunning ||
+                    !selected.enabled ||
+                    (selected.requiresApproval && !isApproved(selected))
+                  }
                   onClick={() => runPlayground(selected)}
                 >
                   {playgroundRunning ? 'Running test call…' : 'Run test call'}
@@ -2491,7 +2798,7 @@ export const ToolsView: React.FC = () => {
                       <Copy size={12} aria-hidden="true" /> Copy
                     </button>
                   </div>
-                  <pre className="aw-code">{playgroundOutput}</pre>
+                  <pre className="aw-code aw-code-wrap">{playgroundOutput}</pre>
                 </div>
               ) : null}
             </div>

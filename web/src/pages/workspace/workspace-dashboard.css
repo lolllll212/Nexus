@@ -2664,7 +2664,7 @@ body.aw-dashboard-body {
 }
 
 .aw-tools-table {
-  min-width: 720px;
+  min-width: 880px;
 }
 
 /* ── Agent marks & inline labels ─────────────────────────────────────────── */
@@ -5450,6 +5450,65 @@ body.aw-dashboard-body {
 }
 
 /* ── Tools ───────────────────────────────────────────────────────────────── */
+
+.aw-tools-approval-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 13px;
+  border: 1px solid var(--aw-success-bd);
+  border-radius: 11px;
+  background: var(--aw-success-bg);
+  color: var(--aw-ink-2);
+  font-size: 12px;
+}
+
+.aw-tools-approval-note svg {
+  flex-shrink: 0;
+  color: var(--aw-success);
+}
+
+.aw-tools-approval-note strong {
+  color: var(--aw-success);
+  font-weight: 650;
+}
+
+.aw-muted-dash {
+  color: var(--aw-muted);
+  font-size: 11.5px;
+}
+
+.aw-tool-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.aw-tool-schema {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--aw-border);
+  border-radius: 12px;
+  background: var(--aw-surface-2);
+}
+
+.aw-tool-schema-code {
+  margin: 0;
+  padding: 11px 13px;
+  border: 1px solid var(--aw-border);
+  border-radius: 10px;
+  background: var(--aw-code-bg);
+  color: var(--aw-code-ink);
+  font-family: var(--aw-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 240px;
+  overflow: auto;
+}
 
 .aw-playground {
   display: flex;

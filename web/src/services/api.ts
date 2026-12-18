@@ -154,6 +154,7 @@ interface RawTool {
   is_self_generated: boolean;
   requires_approval: boolean;
   category: string;
+  tags?: string[];
   input_schema?: Record<string, unknown>;
 }
 
@@ -760,7 +761,7 @@ function toTool(raw: RawTool): Tool {
     name: raw.name,
     description: raw.description || '',
     category: raw.category || 'general',
-    tags: [raw.category].filter(Boolean),
+    tags: raw.tags && raw.tags.length > 0 ? raw.tags : [raw.category].filter(Boolean),
     version: '1.0.0',
     author: raw.is_self_generated ? 'NEXUS (self-generated)' : 'NEXUS core',
     downloads: raw.use_count ?? 0,

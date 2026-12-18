@@ -314,6 +314,40 @@
   color: var(--nx-warning);
 }
 
+.tool-badge--approved {
+  background: var(--nx-success-wash);
+  border-color: color-mix(in srgb, var(--nx-success) 22%, transparent);
+  color: var(--nx-success);
+}
+
+.tool-inline-error {
+  padding: 0.35rem 0.5rem;
+  border-radius: var(--nx-r-xs);
+  background: var(--nx-danger-wash, color-mix(in srgb, var(--nx-danger) 8%, transparent));
+  border: 1px solid color-mix(in srgb, var(--nx-danger) 22%, transparent);
+  color: var(--nx-danger);
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+
+/* ── Tenant approvals ────────────────────────────────────────────────────── */
+.tools-approval-summary {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: var(--nx-r-sm);
+  border: 1px solid var(--nx-line-soft);
+  background: var(--nx-surface-sunken);
+  color: var(--nx-ink-muted);
+  font-size: 0.76rem;
+}
+
+.tools-approval-summary svg {
+  color: var(--nx-success);
+  flex: none;
+}
+
 .tool-stats {
   display: flex;
   gap: 1rem;
@@ -330,6 +364,7 @@
 .tool-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.4rem;
   margin-top: auto;
   padding-top: 0.15rem;
@@ -390,6 +425,157 @@
   font-family: var(--nx-font-mono);
   font-size: 0.78rem;
   line-height: 1.5;
+}
+
+.tool-params-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.tool-preset-reset {
+  padding: 0.25rem 0.5rem;
+  font-size: 0.72rem;
+}
+
+.tool-param-hint {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.9rem;
+  margin-top: 0.35rem;
+  font-size: 0.72rem;
+  color: var(--nx-ink-faint);
+}
+
+.tool-param-hint code {
+  font-family: var(--nx-font-mono);
+  color: var(--nx-ink-muted);
+}
+
+.tool-result-structured {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.tool-result-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.8rem;
+  font-size: 0.72rem;
+  color: var(--nx-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tool-result-meta strong {
+  color: var(--nx-ink-soft);
+  font-weight: 600;
+}
+
+.tool-result-title {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--nx-ink);
+  overflow-wrap: anywhere;
+}
+
+.tool-result-index {
+  color: var(--nx-ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.tool-search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tool-search-results li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--nx-line-soft);
+  border-radius: var(--nx-r-xs);
+  background: var(--nx-surface-sunken);
+}
+
+.tool-search-result-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  min-width: 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.tool-search-result-head a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--nx-accent);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.tool-search-result-head a:hover {
+  text-decoration: underline;
+}
+
+.tool-search-result-url {
+  font-family: var(--nx-font-mono);
+  font-size: 0.68rem;
+  color: var(--nx-ink-faint);
+  overflow-wrap: anywhere;
+}
+
+.tool-search-results p {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.45;
+  color: var(--nx-ink-muted);
+}
+
+.tool-result pre.tool-markdown {
+  max-height: 280px;
+  background: var(--nx-surface-sunken);
+  border-color: var(--nx-line-soft);
+  font-size: 0.72rem;
+}
+
+.tool-page-list {
+  margin: 0.4rem 0 0;
+  padding-left: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.74rem;
+  color: var(--nx-ink-muted);
+}
+
+.tool-page-list a {
+  color: var(--nx-accent);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.tool-page-list a:hover {
+  text-decoration: underline;
+}
+
+.tool-page-list .tool-badge {
+  margin-left: 0.35rem;
+}
+
+.tool-result-raw summary {
+  font-size: 0.72rem;
 }
 
 .tool-result {
