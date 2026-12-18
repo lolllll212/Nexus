@@ -49,6 +49,7 @@ export interface ChatMessage {
   content: string;
   createdAt: string;
   agentId?: AgentId;
+  thinking?: string;
   toolRuns?: ToolRun[];
   attachments?: MessageAttachment[];
   streaming?: boolean;

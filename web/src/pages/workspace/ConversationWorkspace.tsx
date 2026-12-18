@@ -18,6 +18,7 @@ import remarkGfm from 'remark-gfm';
 import {
   ArrowUp,
   AtSign,
+  Brain,
   Check,
   ChevronDown,
   ChevronRight,
@@ -34,6 +35,7 @@ import {
   Pin,
   PinOff,
   Plus,
+  RefreshCw,
   ShieldAlert,
   Sparkles,
   Square,
@@ -180,6 +182,56 @@ function buildSimulatedAnswer(agentName: string, prompt: string): string {
     '',
     'Want me to go ahead?',
   ].join('\n');
+}
+
+function buildSimulatedThinking(agentId: AgentId, prompt: string): string[] {
+  const flat = prompt.replace(/\s+/g, ' ').trim();
+  const excerpt = flat.length > 64 ? `${flat.slice(0, 61)}…` : flat || 'this request';
+  const opening = `Reading the request: “${excerpt}”.`;
+  switch (agentId) {
+    case 'research':
+      return [
+        opening,
+        'Cross-checking recent sources, memory recall, and workspace evidence before answering.',
+      ];
+    case 'coding':
+      return [
+        opening,
+        'Inspecting the relevant files and tests, then drafting the smallest safe change.',
+      ];
+    case 'ops':
+      return [
+        opening,
+        'Pulling recent CI, traffic, and approval signals to look for anomalies.',
+      ];
+    default:
+      return [
+        opening,
+        'Checking workspace permissions, tool results, and recent activity before replying.',
+      ];
+  }
+}
+
+type StreamPhase = 'thinking' | 'tools' | 'writing';
+
+function phaseLabel(phase: StreamPhase | null | undefined): string {
+  if (phase === 'thinking') return 'Thinking…';
+  if (phase === 'tools') return 'Running tools…';
+  if (phase === 'writing') return 'Writing response…';
+  return 'Working…';
+}
+
+/** Strip tool-call scaffolding from streamed reasoning before showing it. */
+function formatReasoningPreview(text: string | undefined): string {
+  if (!text) return '';
+  const lines = text
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .filter((line) => !/^\s*TOOL_CALL\s*:/i.test(line));
+  let cleaned = lines.join('\n');
+  const finalAnswer = cleaned.search(/^\s*FINAL\s+ANSWER\s*:/im);
+  if (finalAnswer >= 0) cleaned = cleaned.slice(0, finalAnswer);
+  return cleaned.replace(/\n{3,}/g, '\n\n').trim();
 }
 
 function buildSideAnswer(question: string): string {
@@ -401,14 +453,114 @@ const ToolRunRow: React.FC<{ run: ToolRun }> = ({ run }) => {
   );
 };
 
+/* ── Thinking / working states ────────────────────────────────────────────── */
+
+const ThinkingBlock: React.FC<{ text: string; active: boolean }> = ({ text, active }) => {
+  const [open, setOpen] = useState(active);
+  const prevActiveRef = useRef(active);
+
+  useEffect(() => {
+    if (prevActiveRef.current === active) return;
+    prevActiveRef.current = active;
+    setOpen(active);
+  }, [active]);
+
+  const shown = text.trim();
+  return (
+    <div className={`aw-thinking${open ? ' is-open' : ''}${active ? ' is-active' : ''}`}>
+      <button
+        type="button"
+        className="aw-thinking-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <span className="aw-thinking-icon" aria-hidden="true">
+          {active ? <Loader2 size={12} className="aw-spin" /> : <Brain size={12} />}
+        </span>
+        <span className="aw-thinking-title">{active ? 'Thinking' : 'Reasoning'}</span>
+        {active ? (
+          <span className="aw-thinking-live" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+        ) : (
+          <span className="aw-thinking-hint">{shown ? 'Show steps' : ''}</span>
+        )}
+        <ChevronRight size={13} className="aw-thinking-chevron" aria-hidden="true" />
+      </button>
+      <div className="aw-thinking-body" hidden={!open}>
+        {shown ? (
+          <p className="aw-thinking-text">{shown}</p>
+        ) : (
+          <p className="aw-thinking-text is-placeholder">Reasoning about your request…</p>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const WorkingIndicator: React.FC<{ phase?: StreamPhase | null }> = ({ phase }) => (
+  <div
+    className={`aw-working is-${phase ?? 'thinking'}`}
+    role="status"
+    aria-live="polite"
+  >
+    <span className="aw-working-orb" aria-hidden="true">
+      <Loader2 size={15} className="aw-spin" />
+    </span>
+    <span className="aw-working-main">
+      <span className="aw-working-label">{phaseLabel(phase)}</span>
+      <span className="aw-working-dots aw-typing" aria-label="Assistant is typing">
+        <span />
+        <span />
+        <span />
+      </span>
+    </span>
+    <span className="aw-working-shimmer" aria-hidden="true" />
+  </div>
+);
+
 /* ── Message bubbles ──────────────────────────────────────────────────────── */
 
 const MessageBubble: React.FC<{
   message: ChatMessage;
   defaultAgentId: AgentId;
   agents: AgentConfig[];
-  onCopy: (content: string) => void;
-}> = ({ message, defaultAgentId, agents, onCopy }) => {
+  onCopy: (content: string) => Promise<boolean>;
+  onRedo?: (messageId: string) => void;
+  redoDisabled?: boolean;
+  streamPhase?: StreamPhase | null;
+}> = ({
+  message,
+  defaultAgentId,
+  agents,
+  onCopy,
+  onRedo,
+  redoDisabled = false,
+  streamPhase = null,
+}) => {
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    },
+    [],
+  );
+
+  const handleCopy = async (content: string) => {
+    const ok = await onCopy(content);
+    if (!ok) return;
+    setCopied(true);
+    if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopied(false);
+    }, 1600);
+  };
+
   if (message.role === 'user') {
     return (
       <article className="aw-msg aw-msg-user">
@@ -434,6 +586,21 @@ const MessageBubble: React.FC<{
           >
             {formatClock(message.createdAt)}
           </time>
+          <div className="aw-msg-actions aw-msg-actions-user">
+            <button
+              type="button"
+              className={`aw-msg-action${copied ? ' is-copied' : ''}`}
+              onClick={() => void handleCopy(message.content)}
+              aria-label="Copy prompt"
+            >
+              {copied ? (
+                <Check size={12} aria-hidden="true" />
+              ) : (
+                <Copy size={12} aria-hidden="true" />
+              )}
+              <span>{copied ? 'Copied' : 'Copy'}</span>
+            </button>
+          </div>
         </div>
       </article>
     );
@@ -441,6 +608,12 @@ const MessageBubble: React.FC<{
 
   const agent = agentById(agents, message.agentId ?? defaultAgentId);
   const hasContent = Boolean(message.content);
+  const effectivePhase: StreamPhase | null = message.streaming
+    ? streamPhase ?? 'thinking'
+    : null;
+  const thinkingLive = Boolean(message.streaming) && effectivePhase === 'thinking';
+  const thinkingPreview = formatReasoningPreview(message.thinking);
+  const showThinking = Boolean(thinkingPreview) || thinkingLive;
 
   return (
     <article className="aw-msg aw-msg-assistant">
@@ -458,10 +631,12 @@ const MessageBubble: React.FC<{
           {message.streaming ? (
             <span className="aw-msg-live">
               <i aria-hidden="true" />
-              Working…
+              {phaseLabel(effectivePhase)}
             </span>
           ) : null}
         </div>
+
+        {showThinking ? <ThinkingBlock text={thinkingPreview} active={thinkingLive} /> : null}
 
         {message.toolRuns && message.toolRuns.length > 0 ? (
           <div className="aw-tool-stack" aria-label="Tool executions">
@@ -472,14 +647,18 @@ const MessageBubble: React.FC<{
         ) : null}
 
         {hasContent ? (
-          <div className="aw-bubble aw-bubble-assistant">
+          <div className={`aw-bubble aw-bubble-assistant${message.streaming ? ' is-streaming' : ''}`}>
             <MarkdownBody content={message.content} />
+            {message.streaming ? <span className="aw-stream-caret" aria-hidden="true" /> : null}
           </div>
         ) : message.streaming ? (
-          <div className="aw-typing" aria-label="Assistant is typing">
-            <span />
-            <span />
-            <span />
+          <WorkingIndicator phase={effectivePhase} />
+        ) : null}
+
+        {message.streaming && hasContent ? (
+          <div className="aw-working-inline" role="status" aria-live="polite">
+            <Loader2 size={12} className="aw-spin" aria-hidden="true" />
+            <span>{phaseLabel(effectivePhase)}</span>
           </div>
         ) : null}
 
@@ -487,13 +666,30 @@ const MessageBubble: React.FC<{
           <div className="aw-msg-actions">
             <button
               type="button"
-              className="aw-msg-action"
-              onClick={() => onCopy(message.content)}
+              className={`aw-msg-action${copied ? ' is-copied' : ''}`}
+              onClick={() => void handleCopy(message.content)}
               aria-label="Copy message"
             >
-              <Copy size={12} aria-hidden="true" />
-              <span>Copy</span>
+              {copied ? (
+                <Check size={12} aria-hidden="true" />
+              ) : (
+                <Copy size={12} aria-hidden="true" />
+              )}
+              <span>{copied ? 'Copied' : 'Copy'}</span>
             </button>
+            {onRedo ? (
+              <button
+                type="button"
+                className="aw-msg-action aw-msg-action-redo"
+                aria-label="Redo response"
+                title="Regenerate this response"
+                disabled={redoDisabled}
+                onClick={() => onRedo(message.id)}
+              >
+                <RefreshCw size={12} aria-hidden="true" />
+                <span>Redo</span>
+              </button>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -907,7 +1103,7 @@ export const ConversationWorkspace: React.FC = () => {
   const [streamState, setStreamState] = useState<{
     convId: string;
     msgId: string;
-    phase: 'thinking' | 'tools' | 'writing';
+    phase: StreamPhase;
   } | null>(null);
   const streamRef = useRef<{ convId: string; msgId: string } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -1076,7 +1272,9 @@ export const ConversationWorkspace: React.FC = () => {
 
   const lastMessage = activeConversation?.messages[activeConversation.messages.length - 1];
   const lastMessageSignal = lastMessage
-    ? lastMessage.content.length + (lastMessage.toolRuns?.length ?? 0) * 7
+    ? lastMessage.content.length +
+      (lastMessage.thinking?.length ?? 0) +
+      (lastMessage.toolRuns?.length ?? 0) * 7
     : 0;
 
   useEffect(() => {
@@ -1376,6 +1574,7 @@ export const ConversationWorkspace: React.FC = () => {
     userMsg: ChatMessage,
     userContent: string,
     autoTitle: string | undefined,
+    appendUser = true,
   ) => {
     const msgId = uid('msg');
     const assistantMsg: ChatMessage = {
@@ -1384,6 +1583,7 @@ export const ConversationWorkspace: React.FC = () => {
       agentId,
       content: '',
       createdAt: now,
+      thinking: '',
       streaming: true,
     };
     localMutationRef.current = true;
@@ -1394,13 +1594,17 @@ export const ConversationWorkspace: React.FC = () => {
           ...conv,
           title: autoTitle ?? conv.title,
           updatedAt: now,
-          messages: [...conv.messages, userMsg, assistantMsg],
+          messages: appendUser
+            ? [...conv.messages, userMsg, assistantMsg]
+            : [...conv.messages, assistantMsg],
         };
       }),
     );
-    setInput('');
-    setAttachments([]);
-    setModelOpen(false);
+    if (appendUser) {
+      setInput('');
+      setAttachments([]);
+      setModelOpen(false);
+    }
 
     const requestModel = requestModelForSend();
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -1409,6 +1613,7 @@ export const ConversationWorkspace: React.FC = () => {
     setStreamState({ convId, msgId, phase: 'thinking' });
 
     let assistantContent = '';
+    let assistantThinking = '';
     const toolRuns: ToolRun[] = [];
     const runIdsByKey = new Map<string, string>();
     const runStartTimes = new Map<string, number>();
@@ -1486,6 +1691,21 @@ export const ConversationWorkspace: React.FC = () => {
       if (!streamRef.current || streamRef.current.msgId !== msgId) return;
       const type = event.type;
       if (type === 'thought' || type === 'thinking') {
+        const raw = event.content ?? event.token ?? event.delta;
+        const chunk = typeof raw === 'string' ? raw.trim() : '';
+        if (chunk) {
+          if (!assistantThinking) {
+            assistantThinking = chunk;
+          } else if (chunk.startsWith(assistantThinking)) {
+            assistantThinking = chunk;
+          } else if (!assistantThinking.includes(chunk)) {
+            assistantThinking = `${assistantThinking}\n\n${chunk}`;
+          }
+          updateAssistant((msg) => ({
+            ...msg,
+            thinking: assistantThinking,
+          }));
+        }
         setStreamState((prev) =>
           prev && prev.msgId === msgId ? { ...prev, phase: 'thinking' } : prev,
         );
@@ -1625,40 +1845,16 @@ export const ConversationWorkspace: React.FC = () => {
       });
   };
 
-  const submitMessage = (textOverride?: string) => {
-    if (!activeConversation) return;
-    const usingOverride = typeof textOverride === 'string';
-    const text = (usingOverride ? textOverride : input).trim();
-    const files = usingOverride ? [] : attachments;
-    if (!text && files.length === 0) return;
-
-    if (streamRef.current) abortActiveStream(false);
-
-    const convId = activeConversation.id;
-    const now = nowIso();
-    const userContent =
-      text || `Shared ${files.length} attachment${files.length === 1 ? '' : 's'}`;
-    const userMsg: ChatMessage = {
-      id: uid('msg'),
-      role: 'user',
-      content: userContent,
-      createdAt: now,
-      attachments: files.length > 0 ? files : undefined,
-    };
-    if (hasLiveStream) {
-      const shouldAutoTitle =
-        activeConversation.title === 'New conversation' || !activeConversation.title.trim();
-      submitLiveMessage(
-        convId,
-        activeConversation.agentId,
-        now,
-        userMsg,
-        userContent,
-        shouldAutoTitle ? deriveConversationTitle(userContent) : undefined,
-      );
-      return;
-    }
-    const simulated = buildSimulatedTools(activeConversation.agentId, userContent);
+  const submitSimulatedTurn = (
+    convId: string,
+    agentId: AgentId,
+    now: string,
+    userMsg: ChatMessage,
+    userContent: string,
+    options?: { appendUser?: boolean; autoTitle?: string },
+  ) => {
+    const appendUser = options?.appendUser !== false;
+    const simulated = buildSimulatedTools(agentId, userContent);
     const toolRuns: ToolRun[] = simulated.map((tool) => ({
       id: uid('run'),
       tool: tool.tool,
@@ -1670,30 +1866,56 @@ export const ConversationWorkspace: React.FC = () => {
     const assistantMsg: ChatMessage = {
       id: msgId,
       role: 'assistant',
-      agentId: activeConversation.agentId,
+      agentId,
       content: '',
       createdAt: now,
+      thinking: '',
       streaming: true,
       toolRuns,
     };
 
+    localMutationRef.current = true;
     setConversations((prev) =>
       prev.map((conv) => {
         if (conv.id !== convId) return conv;
-        const shouldAutoTitle = conv.title === 'New conversation' || !conv.title.trim();
         return {
           ...conv,
-          title: shouldAutoTitle ? deriveConversationTitle(userContent) : conv.title,
+          title: options?.autoTitle ?? conv.title,
           updatedAt: now,
-          messages: [...conv.messages, userMsg, assistantMsg],
+          messages: appendUser
+            ? [...conv.messages, userMsg, assistantMsg]
+            : [...conv.messages, assistantMsg],
         };
       }),
     );
-    setInput('');
-    setAttachments([]);
-    setModelOpen(false);
+    if (appendUser) {
+      setInput('');
+      setAttachments([]);
+      setModelOpen(false);
+    }
     streamRef.current = { convId, msgId };
     setStreamState({ convId, msgId, phase: 'thinking' });
+
+    let simulatedThinking = '';
+    const appendThinking = (line: string | undefined) => {
+      if (!line || !streamRef.current || streamRef.current.msgId !== msgId) return;
+      simulatedThinking = simulatedThinking ? `${simulatedThinking}\n\n${line}` : line;
+      setConversations((prev) =>
+        prev.map((conv) =>
+          conv.id === convId
+            ? {
+                ...conv,
+                messages: conv.messages.map((msg) =>
+                  msg.id === msgId ? { ...msg, thinking: simulatedThinking } : msg,
+                ),
+              }
+            : conv,
+        ),
+      );
+    };
+    const simulatedThinkingLines = buildSimulatedThinking(agentId, userContent);
+    schedule(() => appendThinking(simulatedThinkingLines[0]), 160);
+    schedule(() => appendThinking(simulatedThinkingLines[1]), 460);
 
     const completeTool = (index: number) => {
       if (!streamRef.current || streamRef.current.msgId !== msgId) return;
@@ -1732,7 +1954,7 @@ export const ConversationWorkspace: React.FC = () => {
       completeTool(1);
     }, 1220);
 
-    const answer = buildSimulatedAnswer(agentById(agents, activeConversation.agentId).name, userContent);
+    const answer = buildSimulatedAnswer(agentById(agents, agentId).name, userContent);
     const parts = answer.match(/\S+\s*/g) ?? [answer];
     let cursor = 0;
 
@@ -1770,13 +1992,116 @@ export const ConversationWorkspace: React.FC = () => {
     }, 1460);
   };
 
+  const submitMessage = (textOverride?: string) => {
+    if (!activeConversation) return;
+    const usingOverride = typeof textOverride === 'string';
+    const text = (usingOverride ? textOverride : input).trim();
+    const files = usingOverride ? [] : attachments;
+    if (!text && files.length === 0) return;
+
+    if (streamRef.current) abortActiveStream(false);
+
+    const convId = activeConversation.id;
+    const now = nowIso();
+    const userContent =
+      text || `Shared ${files.length} attachment${files.length === 1 ? '' : 's'}`;
+    const userMsg: ChatMessage = {
+      id: uid('msg'),
+      role: 'user',
+      content: userContent,
+      createdAt: now,
+      attachments: files.length > 0 ? files : undefined,
+    };
+    const shouldAutoTitle =
+      activeConversation.title === 'New conversation' || !activeConversation.title.trim();
+    const autoTitle = shouldAutoTitle ? deriveConversationTitle(userContent) : undefined;
+    if (hasLiveStream) {
+      submitLiveMessage(
+        convId,
+        activeConversation.agentId,
+        now,
+        userMsg,
+        userContent,
+        autoTitle,
+      );
+      return;
+    }
+    submitSimulatedTurn(convId, activeConversation.agentId, now, userMsg, userContent, {
+      autoTitle,
+    });
+  };
+
+  const handleRedoMessage = (messageId: string) => {
+    if (!activeConversation) return;
+    const convId = activeConversation.id;
+    const sourceMessages = activeConversation.messages;
+    const targetIndex = sourceMessages.findIndex((msg) => msg.id === messageId);
+    if (targetIndex < 0 || sourceMessages[targetIndex]?.role !== 'assistant') return;
+    let userIndex = -1;
+    for (let i = targetIndex - 1; i >= 0; i -= 1) {
+      if (sourceMessages[i]?.role === 'user') {
+        userIndex = i;
+        break;
+      }
+    }
+    if (userIndex < 0) return;
+    const targetUser = sourceMessages[userIndex];
+    if (!targetUser) return;
+    if (streamRef.current) {
+      if (streamRef.current.convId === convId) return;
+      abortActiveStream(false);
+    }
+
+    const userContent = targetUser.content;
+    const now = nowIso();
+    localMutationRef.current = true;
+    setConversations((prev) =>
+      prev.map((conv) => {
+        if (conv.id !== convId) return conv;
+        const index = conv.messages.findIndex((msg) => msg.id === messageId);
+        if (index < 0) return conv;
+        let promptIndex = -1;
+        for (let i = index - 1; i >= 0; i -= 1) {
+          if (conv.messages[i]?.role === 'user') {
+            promptIndex = i;
+            break;
+          }
+        }
+        if (promptIndex < 0) return conv;
+        return {
+          ...conv,
+          updatedAt: now,
+          messages: conv.messages.slice(0, promptIndex + 1),
+        };
+      }),
+    );
+
+    if (hasLiveStream) {
+      submitLiveMessage(
+        convId,
+        activeConversation.agentId,
+        now,
+        targetUser,
+        userContent,
+        undefined,
+        false,
+      );
+    } else {
+      submitSimulatedTurn(convId, activeConversation.agentId, now, targetUser, userContent, {
+        appendUser: false,
+      });
+    }
+    toast('Regenerating response', 'info');
+  };
+
   const handleStop = () => {
     abortActiveStream(true);
   };
 
-  const handleCopy = async (content: string) => {
+  const handleCopy = async (content: string): Promise<boolean> => {
     const ok = await copyText(content);
     toast(ok ? 'Copied to clipboard' : 'Could not access the clipboard', ok ? 'success' : 'error');
+    return ok;
   };
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -2174,6 +2499,15 @@ export const ConversationWorkspace: React.FC = () => {
                           defaultAgentId={activeConversation.agentId}
                           agents={agents}
                           onCopy={handleCopy}
+                          onRedo={handleRedoMessage}
+                          redoDisabled={isStreamingHere}
+                          streamPhase={
+                            streamState &&
+                            streamState.convId === activeConversation.id &&
+                            streamState.msgId === msg.id
+                              ? streamState.phase
+                              : null
+                          }
                         />
                       </React.Fragment>
                     );

@@ -1885,3 +1885,24 @@ HANDOFF
   verify: backend targeted pytest 412 passed; black --check clean on changed/new Python; ruff unchanged pre-existing 18 errors in extended_tools.py vs HEAD; web typecheck clean; targeted eslint clean; vitest 66 passed (11 files); vite build succeeded
   notes: plan-c295fb3c5e67 complete (5/5). Only planned files staged/committed; root scratch files, projects/*, data/dashboard_state.json, and unrelated dirty files untouched. Workspace playground now calls real POST /v1/tools/execute or shows an honest error, never a simulated test result.
 ```
+
+### 2026-12-18 13:09 UTC - xenom (opencode)
+**Task:** Upgrade the workspace conversation UI with copy feedback, response redo, collapsible reasoning/thinking panels, and streaming working-state visuals while preserving auth, approval, SSRF, and Docker guards. Plan `plan-0741b5a545d1` (4 steps) completed.
+**What shipped:**
+- Chat data model: added `thinking?: string` to `ChatMessage` in `workspaceData.ts`.
+- `ConversationWorkspace.tsx`: user prompts and assistant messages now copy with transient copied feedback (1600 ms checkmark/`Copied` state, `handleCopy` returning `Promise<boolean>`); assistant messages gained a per-response `Redo` action that truncates from the target assistant onward and reruns the preceding user prompt through live SSE or deterministic simulation while disabled during an active stream; `ThinkingBlock` renders collapsible reasoning (auto-expanded while active, auto-collapsed when complete, toggleable, body kept in DOM with `hidden`); `formatReasoningPreview` strips `TOOL_CALL:` scaffolding and truncates at `FINAL ANSWER:`; live `thought`/`thinking` SSE chunks accumulate across `content`/`token`/`delta` deltas and drive `StreamPhase` (`thinking`/`tools`/`writing`); simulated turns emit two reasoning lines and phase-aware working indicators (`WorkingIndicator`, inline working pill, streaming caret).
+- `workspace-dashboard.css`: added `.aw-thinking*`, `.aw-working*`, `.aw-working-inline`, `.aw-stream-caret`, message-action copied/disabled/redo states, user action alignment, caret blink/shimmer keyframes, and reduced-motion coverage.
+- Tests: new `web/src/__tests__/workspace-chat-upgrade.test.tsx` (3 tests) covering copy feedback and simulated redo, simulated reasoning/working phases with auto-collapse/toggle, and live SSE thought/thinking accumulation, phase updates, and persistence.
+**Files:** `web/src/pages/workspace/workspaceData.ts`, `web/src/pages/workspace/ConversationWorkspace.tsx`, `web/src/pages/workspace/workspace-dashboard.css`, `web/src/__tests__/workspace-chat-upgrade.test.tsx`, `docs/HANDOFF.md`
+**Status:** done
+**Verify:** frontend (`web/`): `npm run typecheck` clean; targeted ESLint clean on changed/new TS/TSX files; `npx vitest run` **69 passed (12 files)**, including **17 passed** across `workspace-chat-upgrade`, `workspace-dashboard`, and `workspace-dashboard-live`; `npm run build` succeeded. No backend files or guards changed; previously recorded backend full-suite failures remain pre-existing/outside this plan's scope.
+**Needs:** none (redo is currently client-side plus `appendMessages` persistence; the web API client does not call the existing backend `/api/history/sessions/{id}/rewind`, so reloading server history after redo may retain the old server turn)
+
+```
+HANDOFF
+  task: add workspace chat copy feedback, response redo, reasoning panel, and working-state visuals
+  branch: work/opencode-claude-theme-toolcalling
+  files: web/src/pages/workspace/workspaceData.ts, web/src/pages/workspace/ConversationWorkspace.tsx, web/src/pages/workspace/workspace-dashboard.css, web/src/__tests__/workspace-chat-upgrade.test.tsx, docs/HANDOFF.md
+  verify: web typecheck clean; targeted eslint clean; vitest 69 passed (12 files), 17 passed on workspace chat/dashboard suites; vite build succeeded
+  notes: plan-0741b5a545d1 complete (4/4). Only planned files staged/committed; root scratch files, projects/*, data/dashboard_state.json, and unrelated dirty files untouched. Redo truncates locally and reuses appendMessages; server rewind is not wired into the web API, so reload history may still include the replaced turn.
+```
