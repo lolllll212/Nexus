@@ -43,6 +43,7 @@ import {
   WorkspaceView,
 } from './workspace/AssetViews';
 import { AutonomyView } from './workspace/AutonomyViews';
+import { DeveloperView } from './workspace/DeveloperView';
 import {
   AgentView,
   ApprovalRecordsView,
@@ -211,6 +212,8 @@ export const WorkspaceDashboard: React.FC = () => {
         return <WorkspaceView onOpenSettings={() => navigate('system-settings')} />;
       case 'autonomy':
         return <AutonomyView />;
+      case 'developer':
+        return <DeveloperView />;
       case 'llm':
         return <LlmView />;
       case 'agent':

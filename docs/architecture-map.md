@@ -443,14 +443,25 @@ non-empty targets unless overwrite is explicit; and returns the actual files,
 Git status, and next commands. It can configure an existing GitHub remote but
 never creates or pushes a remote repository by itself.
 
-## API route modules (33)
+## API route modules (34)
 
 `infrastructure/api/routes/`: `chat`, `memory`, `tools`, `coding`, `goals`,
 `swarm`, `graph`, `system`, `telemetry`, `research`, `analyze`, `workflows`,
 `mcp`, `multimodal`, `audio`, `nim`, `integrations`, `coding_assistant`,
 `workspace`, `history`, `dashboard`, `models`, `ai_feedback`, `costs`, `llm`,
 `prompts`, `projects`, `rea`, `process_supervisor`, `openai_compat`, `a2a`,
-`trust`, `computer_use`.
+`trust`, `computer_use`, `developer`.
+
+### Developer workbench API
+
+`developer` serves the workspace **Developer** view under `/v1/dev`: status
+reports the active sandbox, fast-engine availability, native helper, and
+unlimited-mode flag; read-only routes list/read/search workspace files under
+an authenticated identity; admin-only mutations save/delete/move files and
+create directories through the same approval-gated file handlers and workspace
+confinement as the built-in tools; admin-only runners execute Python through
+the configured sandbox and shell commands through the approval-gated registry
+executor.
 
 ### Workspace dashboard live collections
 

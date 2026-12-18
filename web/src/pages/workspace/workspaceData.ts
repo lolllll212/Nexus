@@ -67,6 +67,7 @@ export interface Conversation {
 export type ViewId =
   | 'dashboard'
   | 'chat'
+  | 'developer'
   | 'tasks'
   | 'findings'
   | 'traffic'

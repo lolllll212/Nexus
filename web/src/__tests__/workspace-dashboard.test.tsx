@@ -30,6 +30,7 @@ const ACT_ENV = 'IS_REACT_ACT_ENVIRONMENT';
 const NAV_LABELS = [
   'Dashboard',
   'Chat',
+  'Developer',
   'Tasks',
   'Findings',
   'Traffic',

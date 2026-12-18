@@ -15,6 +15,7 @@ import {
   ClipboardCheck,
   Cloud,
   CloudOff,
+  Code2,
   CornerDownLeft,
   HardDrive,
   LayoutDashboard,
@@ -67,6 +68,7 @@ export interface NavItem {
 export const FUNCTION_NAV: NavItem[] = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'chat', label: 'Chat', icon: MessageSquare },
+  { id: 'developer', label: 'Developer', icon: Code2 },
   { id: 'tasks', label: 'Tasks', icon: ListChecks },
   { id: 'findings', label: 'Findings', icon: Lightbulb },
   { id: 'traffic', label: 'Traffic', icon: Activity },
@@ -97,6 +99,7 @@ export const ALL_NAV_ITEMS: NavItem[] = [...FUNCTION_NAV, ...SYSTEM_NAV];
 const VIEW_SUBTITLES: Record<ViewId, string> = {
   dashboard: 'Workspace overview and Main agent',
   chat: 'Conversations with agents',
+  developer: 'Workspace IDE and execution engine',
   tasks: 'Work queue and statuses',
   findings: 'Risks and observations',
   traffic: 'Requests, errors, and latency',

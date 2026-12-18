@@ -579,6 +579,113 @@ export interface ChatRequest {
   max_tokens?: number;
 }
 
+/* ── Developer workbench (GET/POST /v1/dev/*) ─────────────────────────────── */
+
+export interface DeveloperSandboxStatus {
+  active_backend: string;
+  configured_backend: string;
+  fast_available: boolean;
+  binary_path: string;
+  workers: number;
+}
+
+export interface DeveloperNativeHelperStatus {
+  available: boolean;
+  path: string | null;
+  version: string;
+  parallelism: number;
+  unlimited: boolean;
+  error?: string;
+}
+
+export interface DeveloperStatus {
+  status: string;
+  workspace_root: string;
+  sandbox: DeveloperSandboxStatus;
+  native_helper: DeveloperNativeHelperStatus;
+  unlimited_enabled: boolean;
+}
+
+export interface DeveloperEntry {
+  name: string;
+  path: string;
+  type: 'file' | 'dir' | 'other' | string;
+  size: number;
+  extension: string;
+  is_symlink: boolean;
+  modified_at: string;
+}
+
+export interface DeveloperDirectoryListing {
+  path: string;
+  entries: DeveloperEntry[];
+  total_entries?: number;
+  returned_entries?: number;
+  files?: number;
+  directories?: number;
+  truncated?: boolean;
+}
+
+export interface DeveloperFileContent {
+  path: string;
+  content: string;
+  size_bytes?: number;
+  total_lines?: number;
+  truncated?: boolean;
+  encoding?: string;
+  modified_at?: string;
+  mode?: string;
+  line_range?: [number, number];
+  error?: string;
+}
+
+export interface DeveloperSearchMatch {
+  file: string;
+  line: number;
+  text: string;
+}
+
+export interface DeveloperSearchResult {
+  matches: DeveloperSearchMatch[];
+  files_scanned?: number;
+  truncated?: boolean;
+}
+
+export interface DeveloperMutationResult {
+  path?: string;
+  bytes_written?: number;
+  bytes?: number;
+  created?: boolean;
+  existed?: boolean;
+  deleted?: boolean;
+  moved?: boolean;
+  source?: string;
+  destination?: string;
+  diff?: string;
+  error?: string;
+  approval_required?: boolean;
+  [key: string]: unknown;
+}
+
+export interface DeveloperRunResult {
+  output?: string;
+  stdout?: string;
+  stderr?: string;
+  error?: string;
+  returncode?: number;
+  duration_ms?: number;
+  timed_out?: boolean;
+  truncated?: boolean;
+  approval_required?: boolean;
+  [key: string]: unknown;
+}
+
+export interface ToolApprovalInfo {
+  tool_id: string;
+  action: string;
+  approved: boolean;
+}
+
 // ---------------------------------------------------------------------------
 // Mappers
 // ---------------------------------------------------------------------------
@@ -674,19 +781,28 @@ function errorDetail(error: unknown): { status: number; detail: string } {
   if (axiosError?.isAxiosError) {
     const status = axiosError.response?.status ?? 0;
     const payload = axiosError.response?.data;
+    let rawDetail: unknown;
     let detail = '';
 
     if (payload && typeof payload === 'object' && 'detail' in payload) {
-      const raw = (payload as { detail: unknown }).detail;
-      detail = typeof raw === 'string' ? raw : JSON.stringify(raw);
+      rawDetail = (payload as { detail: unknown }).detail;
+      detail = typeof rawDetail === 'string' ? rawDetail : JSON.stringify(rawDetail);
     }
     if (!detail) detail = axiosError.message;
+
+    // Approval-gated endpoints answer 403 with a structured detail object
+    // naming the action to grant. Preserve it so the workbench can offer the
+    // grant action instead of flattening it into the generic key message.
+    const structuredApproval =
+      rawDetail !== null &&
+      typeof rawDetail === 'object' &&
+      Boolean((rawDetail as { approval_required?: unknown }).approval_required);
 
     if (status === 0) {
       detail = `Cannot reach the NEXUS backend (${axiosError.message}). Is it running on port 8000?`;
     } else if (status === 401) {
       detail = 'The NEXUS API key was rejected. Set a key listed in NEXUS_API_KEYS.';
-    } else if (status === 403) {
+    } else if (status === 403 && !structuredApproval) {
       detail = 'This API key does not have access to that resource.';
     }
     return { status, detail };
@@ -1176,6 +1292,129 @@ class ApiService {
       url: '/v1/tools/execute',
       data: { tool_id: toolId, params },
       timeout: 180000,
+    });
+  }
+
+  /** Per-tool approval state for the current tenant (admin only). */
+  async getToolApprovals(): Promise<ToolApprovalInfo[]> {
+    return this.request<ToolApprovalInfo[]>({ method: 'GET', url: '/v1/tools/approvals' });
+  }
+
+  /** Grant tenant-wide approvals for selected mutating tools (admin only). */
+  async grantToolApprovals(toolIds: string[]): Promise<ToolApprovalInfo[]> {
+    return this.request<ToolApprovalInfo[]>({
+      method: 'POST',
+      url: '/v1/tools/approvals/grant',
+      data: { tool_ids: toolIds },
+    });
+  }
+
+  // ── Developer workbench ──────────────────────────────────────────────────
+
+  async getDeveloperStatus(): Promise<DeveloperStatus> {
+    return this.request<DeveloperStatus>({
+      method: 'GET',
+      url: '/v1/dev/status',
+      timeout: 10000,
+    });
+  }
+
+  async listDeveloperFiles(
+    path = '.',
+    includeHidden = true,
+    maxEntries = 300,
+  ): Promise<DeveloperDirectoryListing> {
+    return this.request<DeveloperDirectoryListing>({
+      method: 'GET',
+      url: '/v1/dev/files',
+      params: { path, include_hidden: includeHidden, max_entries: maxEntries },
+    });
+  }
+
+  async readDeveloperFile(path: string, maxChars = 100000): Promise<DeveloperFileContent> {
+    return this.request<DeveloperFileContent>({
+      method: 'GET',
+      url: '/v1/dev/file',
+      params: { path, max_chars: maxChars },
+    });
+  }
+
+  async searchDeveloperFiles(
+    pattern: string,
+    path = '.',
+    include = '',
+    maxResults = 100,
+  ): Promise<DeveloperSearchResult> {
+    return this.request<DeveloperSearchResult>({
+      method: 'GET',
+      url: '/v1/dev/search',
+      params: { pattern, path, include, max_results: maxResults },
+      timeout: 30000,
+    });
+  }
+
+  async saveDeveloperFile(payload: {
+    path: string;
+    content: string;
+    validate?: boolean;
+    dry_run?: boolean;
+  }): Promise<DeveloperMutationResult> {
+    return this.request<DeveloperMutationResult>({
+      method: 'POST',
+      url: '/v1/dev/file/save',
+      data: {
+        path: payload.path,
+        content: payload.content,
+        validate: payload.validate ?? true,
+        dry_run: payload.dry_run ?? false,
+      },
+      timeout: 60000,
+    });
+  }
+
+  async deleteDeveloperFile(path: string, confirm = true): Promise<DeveloperMutationResult> {
+    return this.request<DeveloperMutationResult>({
+      method: 'POST',
+      url: '/v1/dev/file/delete',
+      data: { path, confirm },
+    });
+  }
+
+  async createDeveloperDirectory(path: string, parents = true): Promise<DeveloperMutationResult> {
+    return this.request<DeveloperMutationResult>({
+      method: 'POST',
+      url: '/v1/dev/directory/create',
+      data: { path, parents },
+    });
+  }
+
+  async moveDeveloperPath(
+    source: string,
+    destination: string,
+    overwrite = false,
+  ): Promise<DeveloperMutationResult> {
+    return this.request<DeveloperMutationResult>({
+      method: 'POST',
+      url: '/v1/dev/file/move',
+      data: { source, destination, overwrite, create_parents: true },
+    });
+  }
+
+  async runDeveloperPython(code: string, timeout = 30): Promise<DeveloperRunResult> {
+    return this.request<DeveloperRunResult>({
+      method: 'POST',
+      url: '/v1/dev/run/python',
+      data: { code, timeout },
+      timeout: Math.max(35000, (timeout + 15) * 1000),
+    });
+  }
+
+  async runDeveloperShell(command: string, timeout = 30): Promise<DeveloperRunResult> {
+    return this.request<DeveloperRunResult>({
+      method: 'POST',
+      url: '/v1/dev/run/shell',
+      data: { command, timeout },
+      timeout: Math.max(35000, (timeout + 15) * 1000),
     });
   }
 
