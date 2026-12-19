@@ -70,6 +70,16 @@ nexus train <add|search|...> # coding-training data CLI
   resources for any MCP client
 - [REA (Reverse Engineer Anything)](rea.md) - vendored reverse-engineering MCP
   server under `vendor/rea/`, built and registered alongside `nexus`
+- [Fast Tool Execution](fast-tool-execution.md) - warm-worker Rust execution
+  daemon (`nexus-fast-exec`) and optional C helper
+- [NexusScript DSL & VM](nexus-script.md) - deterministic capability-metered
+  bytecode VM, `.nxb` binary format, and replay traces
+- [Cognitive WAL](cognitive-wal.md) - proof-carrying append-only memory log with
+  Merkle inclusion proofs and time-travel replay
+- [Swarm Mesh Protocol](swarm-mesh.md) - LWW CRDT blackboard and signed,
+  attenuated capability delegation tickets
+- [Hybrid Vector + Graph Kernel](hybrid-kernel.md) - Rust CSR k-hop graph and
+  cosine top-k kernel with pure-Python fallback
 - [RL Training](training.md) - how to train the framework: hard-question
   corpus, tool-grounded rounds, judge, reward store, and day-by-day stats
 - [Voice Architecture](voice.md) - how NEXUS listens and speaks: Web Speech

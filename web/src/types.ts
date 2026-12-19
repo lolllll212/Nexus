@@ -491,6 +491,8 @@ export type HubCategory = 'Skill Suites' | 'Local Businesses' | 'AI Workshop' | 
 
 export interface GraphNode {
   id: string;
+  label?: string;
+  color?: string;
   group: NodeGroup;
   val: number;
   hub: HubCategory;
@@ -504,8 +506,8 @@ export interface GraphNode {
 }
 
 export interface GraphLink {
-  source: string;
-  target: string;
+  source: string | GraphNode;
+  target: string | GraphNode;
   value?: number;
 }
 
@@ -519,6 +521,8 @@ export interface ForceSettings {
   distance: number;
   center: number;
   collision: number;
+  linkLength?: number;
+  repel?: number;
 }
 
 export interface SystemStates {
@@ -558,4 +562,9 @@ export interface NimStatus {
   base_url: string;
   has_key: boolean;
   models: NimModel[];
+  active_model?: string | null;
+  status?: string;
+  has_api_key?: boolean;
+  masked_key?: string | null;
+  supported_models?: NimModel[];
 }

@@ -6,132 +6,53 @@ Checks user permissions based on roles and organization membership.
 
 from __future__ import annotations
 
-from typing import Any
-
 from nexus.domain.auth import (
+    ROLE_PERMISSIONS,
     OrganizationMember,
     Permission,
     Role,
-    Role as RoleEnum,
     User,
 )
-from nexus.domain.ports.auth import PermissionService
-from nexus.infrastructure.auth.repositories import InMemoryOrganizationMemberRepository
+from nexus.domain.ports.auth import OrganizationMemberRepository, PermissionService
 
 
 class EnterprisePermissionService(PermissionService):
-    """Enterprise permission service."""
+    """Enterprise permission service backed by an OrganizationMemberRepository port."""
 
-    def __init__(self, org_member_repo: InMemoryOrganizationMemberRepository):
+    def __init__(self, org_member_repo: OrganizationMemberRepository):
         self.org_member_repo = org_member_repo
 
     async def _get_user_memberships(self, user_id: str) -> list[OrganizationMember]:
         """Get all organization memberships for a user."""
         return await self.org_member_repo.get_user_organizations(user_id)
 
+    async def resolve_user_roles(self, user_id: str) -> dict[str, Role]:
+        """Resolve active organization roles for a user from the repository."""
+        memberships = await self._get_user_memberships(user_id)
+        return {m.organization_id: m.role for m in memberships if m.is_active}
+
+    async def check_permission_async(self, user_id: str, permission: Permission, org_id: str) -> bool:
+        """Fail-closed permission check against persisted organization membership."""
+        member = await self.org_member_repo.get_by_org_and_user(org_id, user_id)
+        if not member or not member.is_active:
+            return False
+        return role_has_permission(member.role, permission)
+
     def check_permission(self, user: User, permission: Permission, org_id: str) -> bool:
-        """Check if user has specific permission in an organization."""
-        # In a real implementation, this would check the user's role in the org
-        # For now, we check if user has the permission in any org
+        """Sync fail-closed check (use ``check_permission_async`` for repo lookup)."""
         return user.has_permission(permission, {})
 
     def check_permission_any_org(self, user: User, permission: Permission) -> bool:
-        """Check if user has permission in any organization."""
-        # This would check across all user's organizations
-        return True  # Simplified for now
+        """Sync fail-closed check across organizations."""
+        return user.has_permission(permission, {})
 
     def get_user_roles(self, user_id: str) -> dict[str, Role]:
-        """Get user's roles across all organizations."""
-        # In a real implementation, this would query the org member repo
+        """Sync fallback (use ``resolve_user_roles`` for async repo lookup)."""
         return {}
 
     def get_user_permissions(self, user_id: str, org_id: str) -> set[Permission]:
-        """Get all permissions for a user in an organization."""
-        # In a real implementation, this would compute from role
+        """Sync fallback (use ``check_permission_async`` for async repo lookup)."""
         return set()
-
-
-# Role permission mapping (from domain)
-ROLE_PERMISSIONS = {
-    Role.OWNER: set(Permission),
-    Role.ADMIN: {
-        Permission.ORG_READ,
-        Permission.ORG_UPDATE,
-        Permission.ORG_MANAGE_MEMBERS,
-        Permission.ORG_MANAGE_BILLING,
-        Permission.PROJECT_CREATE,
-        Permission.PROJECT_READ,
-        Permission.PROJECT_UPDATE,
-        Permission.PROJECT_DELETE,
-        Permission.PROJECT_SHARE,
-        Permission.CONV_CREATE,
-        Permission.CONV_READ,
-        Permission.CONV_UPDATE,
-        Permission.CONV_DELETE,
-        Permission.CONV_SHARE,
-        Permission.CONV_EXPORT,
-        Permission.TOOL_EXECUTE,
-        Permission.TOOL_CREATE,
-        Permission.TOOL_INSTALL,
-        Permission.SKILL_INSTALL,
-        Permission.SKILL_CREATE,
-        Permission.MEMORY_READ,
-        Permission.MEMORY_WRITE,
-        Permission.MEMORY_DELETE,
-        Permission.MEMORY_SEARCH,
-        Permission.ADMIN_USERS,
-        Permission.ADMIN_ANALYTICS,
-        Permission.ADMIN_AUDIT,
-        Permission.API_KEY_CREATE,
-        Permission.API_KEY_READ,
-        Permission.API_KEY_REVOKE,
-    },
-    Role.DEVELOPER: {
-        Permission.ORG_READ,
-        Permission.PROJECT_CREATE,
-        Permission.PROJECT_READ,
-        Permission.PROJECT_UPDATE,
-        Permission.PROJECT_SHARE,
-        Permission.CONV_CREATE,
-        Permission.CONV_READ,
-        Permission.CONV_UPDATE,
-        Permission.CONV_SHARE,
-        Permission.CONV_EXPORT,
-        Permission.TOOL_EXECUTE,
-        Permission.TOOL_CREATE,
-        Permission.TOOL_INSTALL,
-        Permission.SKILL_INSTALL,
-        Permission.MEMORY_READ,
-        Permission.MEMORY_WRITE,
-        Permission.MEMORY_SEARCH,
-        Permission.API_KEY_CREATE,
-        Permission.API_KEY_READ,
-    },
-    Role.MEMBER: {
-        Permission.ORG_READ,
-        Permission.PROJECT_READ,
-        Permission.PROJECT_UPDATE,
-        Permission.CONV_CREATE,
-        Permission.CONV_READ,
-        Permission.CONV_UPDATE,
-        Permission.CONV_SHARE,
-        Permission.TOOL_EXECUTE,
-        Permission.TOOL_INSTALL,
-        Permission.SKILL_INSTALL,
-        Permission.MEMORY_READ,
-        Permission.MEMORY_SEARCH,
-    },
-    Role.VIEWER: {
-        Permission.ORG_READ,
-        Permission.PROJECT_READ,
-        Permission.CONV_READ,
-        Permission.CONV_SHARE,
-        Permission.MEMORY_READ,
-        Permission.MEMORY_SEARCH,
-    },
-    Role.SYSTEM: set(Permission),
-    Role.ANONYMOUS: set(),
-}
 
 
 def get_role_permissions(role: Role) -> set[Permission]:

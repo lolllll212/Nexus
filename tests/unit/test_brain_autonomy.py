@@ -12,27 +12,9 @@ T7: Habituation (repeated non-reinforcement decays salience to HABITUATED)
 """
 
 import asyncio
-from datetime import timedelta
+
 import pytest
 
-from nexus.domain.entities.drive import Affordance, Drive, Forecast, WorldState
-from nexus.domain.entities.goal import (
-    CheckResult,
-    Goal,
-    GoalCheck,
-    GoalEvaluation,
-    GoalOrigin,
-    GoalPriority,
-    GoalProposal,
-    GoalStatus,
-    PredictionError,
-    StepStatus,
-)
-from nexus.domain.ports.goal_check import GoalCheckRunnerPort
-from nexus.domain.ports.world_model import PredictiveModelPort
-from nexus.domain.value_objects.clock import utc_now
-
-from nexus.application.autonomy.drive_kernel import HomeostaticDriveKernel
 from nexus.application.autonomy.goal_evaluator import RPEGoalEvaluator
 from nexus.application.autonomy.goal_selector import BasalGangliaGoalSelector
 from nexus.application.autonomy.goals import (
@@ -40,10 +22,20 @@ from nexus.application.autonomy.goals import (
     CreateGoalUseCase,
     StepOutcome,
 )
+from nexus.domain.entities.drive import Forecast, WorldState
+from nexus.domain.entities.goal import (
+    CheckResult,
+    Goal,
+    GoalCheck,
+    GoalEvaluation,
+    GoalStatus,
+    StepStatus,
+)
+from nexus.domain.ports.goal_check import GoalCheckRunnerPort
+from nexus.domain.ports.world_model import PredictiveModelPort
 from nexus.infrastructure.adapters.autonomy.goal_repository import InMemoryGoalRepository
 from nexus.infrastructure.adapters.autonomy.policy import DefaultAutonomyPolicy
 from nexus.infrastructure.adapters.security.rate_limiter import SlidingWindowRateLimiter
-
 
 # --------------------------------------------------------------------------- #
 #  Fakes
@@ -101,7 +93,9 @@ def test_t1_failure_is_representable():
     """A failed step is marked FAILED and goal reaches STALLED, not COMPLETED."""
     repo = InMemoryGoalRepository()
     policy = DefaultAutonomyPolicy(rate_limiter=SlidingWindowRateLimiter(), hourly_budget=0)
-    goal = asyncio.run(CreateGoalUseCase(repo).execute("repair service", "t1", "u1", 5, requires_approval=False))
+    goal = asyncio.run(
+        CreateGoalUseCase(repo).execute("repair service", "t1", "u1", 5, requires_approval=False)
+    )
     goal.mark_active("u1")
 
     loop = AutonomyLoopUseCase(repo, policy, StepFailingExecutor())
@@ -259,7 +253,9 @@ def test_t7_habituation_salience_decay():
         salience_prune_threshold=0.1,
     )
 
-    check = GoalCheck(kind="verifier", spec="test_service", baseline=0.0, target=1.0, forecast=(1.0, 1.0, 1.0))
+    check = GoalCheck(
+        kind="verifier", spec="test_service", baseline=0.0, target=1.0, forecast=(1.0, 1.0, 1.0)
+    )
     goal = Goal(
         statement="flaky feature",
         tenant_id="t1",
@@ -271,12 +267,12 @@ def test_t7_habituation_salience_decay():
     goal.salience = 0.35
 
     # Evaluation 1: failure -> salience 0.35 * 0.5 = 0.175
-    ev1 = asyncio.run(evaluator.evaluate(goal, "t1"))
+    asyncio.run(evaluator.evaluate(goal, "t1"))
     assert goal.salience == pytest.approx(0.175, 0.01)
     assert goal.status == GoalStatus.ACTIVE
 
     # Evaluation 2: failure -> salience 0.175 * 0.5 = 0.0875 < 0.1 epsilon
-    ev2 = asyncio.run(evaluator.evaluate(goal, "t1"))
+    asyncio.run(evaluator.evaluate(goal, "t1"))
     assert goal.salience == pytest.approx(0.0875, 0.01)
     assert goal.status == GoalStatus.HABITUATED
     assert any("Pruned by habituation" in e.detail for e in goal.history)

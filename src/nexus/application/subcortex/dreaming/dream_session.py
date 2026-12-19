@@ -121,11 +121,11 @@ class DreamSessionUseCase:
         self._metrics = metrics or NoopMetrics()
 
     async def run(self, emotional_intensity: float = 0.0, tenant_id: str = "default") -> DreamSessionResult:
+        result = DreamSessionResult(
+            session_id=f"dream-{int(utc_now().timestamp())}",
+            tenant_id=tenant_id,
+        )
         async with self._tracer.span("dream_session", {"tenant_id": tenant_id}):
-            result = DreamSessionResult(
-                session_id=f"dream-{int(utc_now().timestamp())}",
-                tenant_id=tenant_id,
-            )
 
             await self._event_bus.publish(
                 Event(topic=EventTopic.DREAM_TRIGGERED, payload={"session_id": result.session_id})
@@ -183,7 +183,7 @@ class DreamSessionUseCase:
                     payload=result.to_dict(),
                 )
             )
-            return result
+        return result
 
     async def _measure_recall(self, probes: list[str], tenant_id: str = "default") -> float | None:
         """Fraction of probe queries that retrieve at least one memory.
@@ -207,10 +207,10 @@ class DreamSessionUseCase:
         return hits / len(probes)
 
     @staticmethod
-    def next_dream_time(now: datetime | None = None) -> datetime:
-        """Next 3 AM UTC boundary - drives the cron scheduling."""
+    def next_dream_time(now: datetime | None = None, hour: int = 3) -> datetime:
+        """Next UTC dream hour boundary - drives the cron scheduling."""
         now = now or utc_now()
-        nxt = now.replace(hour=3, minute=0, second=0, microsecond=0)
+        nxt = now.replace(hour=hour, minute=0, second=0, microsecond=0)
         if nxt <= now:
             nxt += timedelta(days=1)
         return nxt

@@ -9,19 +9,23 @@ These tests enforce the critical invariants that prevent unbounded goal creation
 5. TTL expiration (no immortal goals)
 """
 
-import pytest
-import time
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
-from nexus.domain.entities.goal import (
-    Goal, GoalCheck, GoalOrigin, GoalPriority, GoalStatus,
-    GoalEvaluation, CheckResult
-)
-from nexus.application.autonomy.goal_screener import GoalScreener
+import pytest
+
 from nexus.application.autonomy.goal_pivot import GoalPivotUseCase
+from nexus.application.autonomy.goal_screener import GoalScreener
 from nexus.application.autonomy.goal_shadow import GoalShadowUseCase
-from nexus.application.autonomy.goal_check_runner import GoalCheckRunnerUseCase
 from nexus.application.interfaces.subconscious_coordinator import SubconsciousCoordinator
+from nexus.domain.entities.goal import (
+    CheckResult,
+    Goal,
+    GoalCheck,
+    GoalEvaluation,
+    GoalOrigin,
+    GoalPriority,
+    GoalStatus,
+)
 
 
 class TestProliferationInvariants:
@@ -80,11 +84,23 @@ class TestProliferationInvariants:
 
         # Setup: 100 total budget, 15 autonomous (15% > 10%)
         human_goals = [
-            Goal(statement=f"human {i}", tenant_id="test", owner_id="user", budget_units=10, origin=GoalOrigin.HUMAN)
+            Goal(
+                statement=f"human {i}",
+                tenant_id="test",
+                owner_id="user",
+                budget_units=10,
+                origin=GoalOrigin.HUMAN,
+            )
             for i in range(5)
         ]
         auto_goals = [
-            Goal(statement=f"auto {i}", tenant_id="test", owner_id="user", budget_units=3, origin=GoalOrigin.PATTERN_DETECTION)
+            Goal(
+                statement=f"auto {i}",
+                tenant_id="test",
+                owner_id="user",
+                budget_units=3,
+                origin=GoalOrigin.PATTERN_DETECTION,
+            )
             for i in range(5)
         ]
         mock_repo.list_all.return_value = human_goals + auto_goals
@@ -98,13 +114,13 @@ class TestProliferationInvariants:
     @pytest.mark.asyncio
     async def test_pivot_budget_limit(self):
         """Invariant: pivot budget limits chain length."""
-        from nexus.domain.entities.goal import GoalEvaluation, CheckResult
+        from nexus.domain.entities.goal import CheckResult
 
         mock_repo = AsyncMock()
         mock_event_bus = AsyncMock()
         mock_proposer = AsyncMock()
 
-        pivot_uc = GoalPivotUseCase(mock_repo, mock_proposer, mock_event_bus)
+        GoalPivotUseCase(mock_repo, mock_proposer, mock_event_bus)
 
         # Goal with pivot_budget=2
         goal = Goal(
@@ -120,10 +136,12 @@ class TestProliferationInvariants:
         )
 
         # Provide a mock check result for valid evaluation
-        mock_check = GoalCheck(kind="gate", spec="predicate::True", baseline=1.0, target=1.0, forecast=(1.0,), weight=1.0)
+        mock_check = GoalCheck(
+            kind="gate", spec="predicate::True", baseline=1.0, target=1.0, forecast=(1.0,), weight=1.0
+        )
         mock_check_result = CheckResult(check=mock_check, observed=1.0, passed=True, evidence_ref="mock")
 
-        evaluation = GoalEvaluation(
+        GoalEvaluation(
             goal_id=goal.id,
             check_results=(mock_check_result,),
             progress=0.1,
@@ -151,6 +169,7 @@ class TestProliferationInvariants:
     async def test_ttl_expiration(self):
         """Invariant: goals expire and are abandoned."""
         from datetime import timedelta
+
         from nexus.domain.value_objects.clock import utc_now
 
         goal = Goal(
@@ -214,8 +233,17 @@ class TestProliferationInvariants:
 
         # Goal with checks
         checks = (
-            GoalCheck(kind="verifier", spec="pytest::test_x", baseline=0.0, target=1.0, forecast=(0.5, 1.0), weight=1.0),
-            GoalCheck(kind="metric", spec="sql::query", baseline=0.2, target=0.8, forecast=(0.5, 0.8), weight=1.0),
+            GoalCheck(
+                kind="verifier",
+                spec="pytest::test_x",
+                baseline=0.0,
+                target=1.0,
+                forecast=(0.5, 1.0),
+                weight=1.0,
+            ),
+            GoalCheck(
+                kind="metric", spec="sql::query", baseline=0.2, target=0.8, forecast=(0.5, 0.8), weight=1.0
+            ),
         )
 
         goal = Goal(
@@ -242,8 +270,7 @@ class TestProliferationInvariants:
     @pytest.mark.asyncio
     async def test_pivot_supersedes_not_proliferates(self):
         """Invariant: pivot replaces parent, doesn't create sibling."""
-        from nexus.application.autonomy.goal_pivot import PivotResult
-        from nexus.domain.entities.goal import GoalEvaluation, CheckResult
+        from nexus.domain.entities.goal import CheckResult
 
         mock_repo = AsyncMock()
         mock_event_bus = AsyncMock()
@@ -261,10 +288,16 @@ class TestProliferationInvariants:
             pivots_used=0,
             status=GoalStatus.STALLED,
             origin=GoalOrigin.PATTERN_DETECTION,
-            checks=(GoalCheck(kind="gate", spec="predicate::True", baseline=1.0, target=1.0, forecast=(1.0,), weight=1.0),),
+            checks=(
+                GoalCheck(
+                    kind="gate", spec="predicate::True", baseline=1.0, target=1.0, forecast=(1.0,), weight=1.0
+                ),
+            ),
         )
 
-        mock_check = GoalCheck(kind="gate", spec="predicate::True", baseline=1.0, target=1.0, forecast=(1.0,), weight=1.0)
+        mock_check = GoalCheck(
+            kind="gate", spec="predicate::True", baseline=1.0, target=1.0, forecast=(1.0,), weight=1.0
+        )
         mock_check_result = CheckResult(check=mock_check, observed=1.0, passed=True, evidence_ref="mock")
 
         evaluation = GoalEvaluation(
@@ -279,6 +312,7 @@ class TestProliferationInvariants:
 
         # Mock pivot proposal
         from nexus.domain.entities.goal import GoalProposal
+
         mock_proposal = GoalProposal(
             statement="pivot goal",
             origin=GoalOrigin.SELF_GENERATED,
@@ -288,7 +322,11 @@ class TestProliferationInvariants:
             priority=GoalPriority.NORMAL,
             rationale="pivot",
             parent_goal_id=parent.id,
-            checks=(GoalCheck(kind="gate", spec="predicate::True", baseline=1.0, target=1.0, forecast=(1.0,), weight=1.0),),
+            checks=(
+                GoalCheck(
+                    kind="gate", spec="predicate::True", baseline=1.0, target=1.0, forecast=(1.0,), weight=1.0
+                ),
+            ),
             ttl_days=30,
             pivot_budget=1,
         )
@@ -311,19 +349,21 @@ class TestProliferationInvariants:
     @pytest.mark.asyncio
     async def test_shadow_mode_no_execution(self):
         """Invariant: shadow mode evaluates but doesn't execute steps or spend budget."""
-        from unittest.mock import MagicMock
-
         mock_repo = AsyncMock()
         mock_event_bus = AsyncMock()
 
         # Create a proper mock check runner that returns CheckResult
         mock_runner = MagicMock()
-        mock_runner.run_check = AsyncMock(return_value=CheckResult(
-            check=GoalCheck(kind="gate", spec="predicate::True", baseline=1.0, target=1.0, forecast=(1.0,), weight=1.0),
-            observed=1.0,
-            passed=True,
-            evidence_ref="mock_ref",
-        ))
+        mock_runner.run_check = AsyncMock(
+            return_value=CheckResult(
+                check=GoalCheck(
+                    kind="gate", spec="predicate::True", baseline=1.0, target=1.0, forecast=(1.0,), weight=1.0
+                ),
+                observed=1.0,
+                passed=True,
+                evidence_ref="mock_ref",
+            )
+        )
 
         shadow_uc = GoalShadowUseCase(mock_runner, mock_repo, mock_event_bus, enabled=True)
 
@@ -335,7 +375,9 @@ class TestProliferationInvariants:
             budget_spent=0,
             status=GoalStatus.SHADOWED,
             checks=(
-                GoalCheck(kind="gate", spec="predicate::True", baseline=1.0, target=1.0, forecast=(1.0,), weight=1.0),
+                GoalCheck(
+                    kind="gate", spec="predicate::True", baseline=1.0, target=1.0, forecast=(1.0,), weight=1.0
+                ),
             ),
         )
 
@@ -374,6 +416,7 @@ class TestProliferationInvariants:
         ]
 
         from nexus.domain.entities.goal import GoalProposal
+
         proposal = GoalProposal(
             statement="optimize database queries for performance",  # Nearly identical
             origin=GoalOrigin.PATTERN_DETECTION,
@@ -382,7 +425,11 @@ class TestProliferationInvariants:
             suggested_budget=5,
             priority=GoalPriority.NORMAL,
             rationale="similar to existing",
-            checks=(GoalCheck(kind="gate", spec="predicate::True", baseline=1.0, target=1.0, forecast=(1.0,), weight=1.0),),
+            checks=(
+                GoalCheck(
+                    kind="gate", spec="predicate::True", baseline=1.0, target=1.0, forecast=(1.0,), weight=1.0
+                ),
+            ),
         )
 
         report = await screener.screen(proposal, "test")

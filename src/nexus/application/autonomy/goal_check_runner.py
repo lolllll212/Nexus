@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import subprocess
 import time
 from dataclasses import dataclass
 from typing import Protocol
@@ -69,7 +68,6 @@ class GoalCheckRunnerUseCase(GoalCheckRunnerPort):
             else:
                 raise ValueError(f"Unknown check kind: {check.kind}")
 
-            elapsed = time.time() - start
             evidence_ref = f"check_{check.kind}_{goal.id}_{int(start * 1000)}"
 
             return CheckResult(
@@ -79,7 +77,7 @@ class GoalCheckRunnerUseCase(GoalCheckRunnerPort):
                 evidence_ref=evidence_ref,
             )
 
-        except Exception as e:
+        except Exception:
             # Check execution failure = not passed, score 0
             return CheckResult(
                 check=check,
@@ -114,7 +112,12 @@ class GoalCheckRunnerUseCase(GoalCheckRunnerPort):
         """Run a pytest test and return pass/fail."""
         try:
             proc = await asyncio.create_subprocess_exec(
-                "python", "-m", "pytest", test_path, "-v", "--tb=short",
+                "python",
+                "-m",
+                "pytest",
+                test_path,
+                "-v",
+                "--tb=short",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd="C:/Users/ashut/nexus",  # TODO: make configurable
@@ -138,7 +141,8 @@ class GoalCheckRunnerUseCase(GoalCheckRunnerPort):
         """Run a Python script and check exit code."""
         try:
             proc = await asyncio.create_subprocess_exec(
-                "python", script_path,
+                "python",
+                script_path,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd="C:/Users/ashut/nexus",
@@ -167,7 +171,7 @@ class GoalCheckRunnerUseCase(GoalCheckRunnerPort):
             args = json.loads(parts[1]) if len(parts) > 1 else {}
 
             # Execute tool
-            result = await self._tool_executor.execute(tool_name, args, tenant_id=tenant_id)
+            result = await self._tool_executor.execute(tool_name, args)
 
             # Tool result interpretation: success = passed, extract numeric if possible
             passed = not getattr(result, "error", None)
@@ -220,9 +224,13 @@ class GoalCheckRunnerUseCase(GoalCheckRunnerPort):
             try:
                 score = float(result.evidence.strip())
                 passed = score >= check.target
-                return VerifierResult(passed=passed, score=min(max(score, 0.0), 1.0), evidence=result.evidence)
+                return VerifierResult(
+                    passed=passed, score=min(max(score, 0.0), 1.0), evidence=result.evidence
+                )
             except ValueError:
-                return VerifierResult(passed=False, score=0.0, evidence=f"tool returned non-numeric: {result.evidence}")
+                return VerifierResult(
+                    passed=False, score=0.0, evidence=f"tool returned non-numeric: {result.evidence}"
+                )
         elif spec.startswith("python::"):
             return await self._run_python_metric(spec[8:])
         else:
@@ -241,8 +249,6 @@ class GoalCheckRunnerUseCase(GoalCheckRunnerPort):
     async def _run_python_metric(self, expression: str) -> VerifierResult:
         """Evaluate a Python expression in the sandbox."""
         try:
-            # Use sandbox to evaluate
-            code = f"result = {expression}\nprint(result)"
             # This is a placeholder - real implementation would use sandbox
             return VerifierResult(passed=False, score=0.0, evidence="Python metrics need sandbox integration")
         except Exception as e:
@@ -264,7 +270,9 @@ class GoalCheckRunnerUseCase(GoalCheckRunnerPort):
                 # For now, simple eval with restricted globals
                 result = eval(expr, {"__builtins__": {}}, {"goal": goal, "tenant_id": tenant_id})
                 passed = bool(result)
-                return VerifierResult(passed=passed, score=1.0 if passed else 0.0, evidence=f"predicate={expr} result={result}")
+                return VerifierResult(
+                    passed=passed, score=1.0 if passed else 0.0, evidence=f"predicate={expr} result={result}"
+                )
             except Exception as e:
                 return VerifierResult(passed=False, score=0.0, evidence=f"predicate error: {e}")
 
@@ -277,7 +285,9 @@ class GoalCheckRunnerUseCase(GoalCheckRunnerPort):
                 max_pct = float(spec[8:])
                 spent_pct = goal.budget_spent / max(goal.budget_units, 1)
                 passed = spent_pct <= max_pct
-                return VerifierResult(passed=passed, score=1.0 - spent_pct, evidence=f"budget {spent_pct:.0%} <= {max_pct:.0%}")
+                return VerifierResult(
+                    passed=passed, score=1.0 - spent_pct, evidence=f"budget {spent_pct:.0%} <= {max_pct:.0%}"
+                )
             except ValueError:
                 return VerifierResult(passed=False, score=0.0, evidence=f"invalid budget spec: {spec}")
 
@@ -331,7 +341,9 @@ class GoalCheckSuiteRunnerUseCase:
         if not forecast_values:
             return 0.0
 
-        expected = sum(f * c.weight for f, c in zip(forecast_values, goal.checks)) / sum(c.weight for c in goal.checks)
+        expected = sum(f * c.weight for f, c in zip(forecast_values, goal.checks)) / sum(
+            c.weight for c in goal.checks
+        )
         actual = self.compute_progress(goal, results)
 
         return actual - expected  # positive = ahead, negative = behind

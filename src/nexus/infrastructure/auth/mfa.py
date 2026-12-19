@@ -13,10 +13,8 @@ import io
 import secrets
 import time
 from dataclasses import dataclass
-from typing import Any
 
 import qrcode
-from PIL import Image
 
 from nexus.infrastructure.auth.password import hash_password, verify_password
 
@@ -136,9 +134,6 @@ class MFAService:
         """Set up TOTP for a user."""
         secret = self.totp.generate_secret()
         backup_codes = self.totp.generate_backup_codes()
-
-        # Hash backup codes for storage
-        hashed_backup_codes = [hash_password(code) for code in backup_codes]
 
         uri = self.totp.get_provisioning_uri(secret, email)
         qr_code = self.totp.generate_qr_code(uri)

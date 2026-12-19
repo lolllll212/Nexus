@@ -1,25 +1,25 @@
-﻿"""FastAPI routes for the Nexus Process Supervisor."""
+"""FastAPI routes for the Nexus Process Supervisor."""
 
 from __future__ import annotations
 
 import os
+from contextlib import asynccontextmanager
 from typing import Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
-from contextlib import asynccontextmanager
 
 from nexus.application.process.use_cases import (
-    HealthCheckUseCase,
-    SpawnProcessUseCase,
-    ListProcessesUseCase,
-    GetProcessUseCase,
-    GetProcessLogsUseCase,
-    TerminateProcessUseCase,
-    ReapSessionUseCase,
-    ReapAllUseCase,
-    GetSessionInfoUseCase,
     CleanupExitedUseCase,
+    GetProcessLogsUseCase,
+    GetProcessUseCase,
+    GetSessionInfoUseCase,
+    HealthCheckUseCase,
+    ListProcessesUseCase,
+    ReapAllUseCase,
+    ReapSessionUseCase,
+    SpawnProcessUseCase,
+    TerminateProcessUseCase,
 )
 from nexus.domain.entities.process import (
     HealthResponse,
@@ -32,7 +32,6 @@ from nexus.domain.entities.process import (
 from nexus.domain.ports.process_supervisor import ProcessSupervisorPort
 from nexus.infrastructure.adapters.process.supervisor import ProcessSupervisorAdapter
 from nexus.infrastructure.api.dependencies import require_identity
-
 
 # Global supervisor instance
 _supervisor: Optional[ProcessSupervisorAdapter] = None
@@ -48,34 +47,61 @@ def get_supervisor() -> ProcessSupervisorPort:
 
 
 # Use case dependencies
-def get_health_check_use_case(supervisor: ProcessSupervisorPort = Depends(get_supervisor)) -> HealthCheckUseCase:
+def get_health_check_use_case(
+    supervisor: ProcessSupervisorPort = Depends(get_supervisor),
+) -> HealthCheckUseCase:
     return HealthCheckUseCase(supervisor)
 
-def get_spawn_process_use_case(supervisor: ProcessSupervisorPort = Depends(get_supervisor)) -> SpawnProcessUseCase:
+
+def get_spawn_process_use_case(
+    supervisor: ProcessSupervisorPort = Depends(get_supervisor),
+) -> SpawnProcessUseCase:
     return SpawnProcessUseCase(supervisor)
 
-def get_list_processes_use_case(supervisor: ProcessSupervisorPort = Depends(get_supervisor)) -> ListProcessesUseCase:
+
+def get_list_processes_use_case(
+    supervisor: ProcessSupervisorPort = Depends(get_supervisor),
+) -> ListProcessesUseCase:
     return ListProcessesUseCase(supervisor)
 
-def get_get_process_use_case(supervisor: ProcessSupervisorPort = Depends(get_supervisor)) -> GetProcessUseCase:
+
+def get_get_process_use_case(
+    supervisor: ProcessSupervisorPort = Depends(get_supervisor),
+) -> GetProcessUseCase:
     return GetProcessUseCase(supervisor)
 
-def get_get_process_logs_use_case(supervisor: ProcessSupervisorPort = Depends(get_supervisor)) -> GetProcessLogsUseCase:
+
+def get_get_process_logs_use_case(
+    supervisor: ProcessSupervisorPort = Depends(get_supervisor),
+) -> GetProcessLogsUseCase:
     return GetProcessLogsUseCase(supervisor)
 
-def get_terminate_process_use_case(supervisor: ProcessSupervisorPort = Depends(get_supervisor)) -> TerminateProcessUseCase:
+
+def get_terminate_process_use_case(
+    supervisor: ProcessSupervisorPort = Depends(get_supervisor),
+) -> TerminateProcessUseCase:
     return TerminateProcessUseCase(supervisor)
 
-def get_reap_session_use_case(supervisor: ProcessSupervisorPort = Depends(get_supervisor)) -> ReapSessionUseCase:
+
+def get_reap_session_use_case(
+    supervisor: ProcessSupervisorPort = Depends(get_supervisor),
+) -> ReapSessionUseCase:
     return ReapSessionUseCase(supervisor)
+
 
 def get_reap_all_use_case(supervisor: ProcessSupervisorPort = Depends(get_supervisor)) -> ReapAllUseCase:
     return ReapAllUseCase(supervisor)
 
-def get_session_info_use_case(supervisor: ProcessSupervisorPort = Depends(get_supervisor)) -> GetSessionInfoUseCase:
+
+def get_session_info_use_case(
+    supervisor: ProcessSupervisorPort = Depends(get_supervisor),
+) -> GetSessionInfoUseCase:
     return GetSessionInfoUseCase(supervisor)
 
-def get_cleanup_exited_use_case(supervisor: ProcessSupervisorPort = Depends(get_supervisor)) -> CleanupExitedUseCase:
+
+def get_cleanup_exited_use_case(
+    supervisor: ProcessSupervisorPort = Depends(get_supervisor),
+) -> CleanupExitedUseCase:
     return CleanupExitedUseCase(supervisor)
 
 
@@ -116,7 +142,9 @@ def create_process_supervisor_app() -> FastAPI:
     control = [Depends(require_identity)]
 
     @app.get("/api/v1/health", response_model=HealthResponse)
-    async def health_check(use_case: HealthCheckUseCase = Depends(get_health_check_use_case)) -> HealthResponse:
+    async def health_check(
+        use_case: HealthCheckUseCase = Depends(get_health_check_use_case),
+    ) -> HealthResponse:
         """Health check endpoint."""
         return await use_case.execute()
 
@@ -136,7 +164,9 @@ def create_process_supervisor_app() -> FastAPI:
         except ValueError as e:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
         except Exception as e:
-            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Failed to spawn process: {e!r}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Failed to spawn process: {e!r}"
+            )
 
     @app.get("/api/v1/processes", response_model=list[ProcessInfo], dependencies=control)
     async def list_processes(
@@ -178,7 +208,9 @@ def create_process_supervisor_app() -> FastAPI:
         """Terminate a managed process by PID."""
         success = await use_case.execute(pid, force)
         if not success:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Process {pid} not found or not running")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail=f"Process {pid} not found or not running"
+            )
 
     @app.post("/api/v1/sessions/{session_id}/reap", dependencies=control)
     async def reap_session(
@@ -207,7 +239,9 @@ def create_process_supervisor_app() -> FastAPI:
         """Get session metadata."""
         info = await use_case.execute(session_id)
         if not info:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Session {session_id} not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail=f"Session {session_id} not found"
+            )
         return info
 
     @app.post("/api/v1/cleanup-exited", dependencies=control)
@@ -229,6 +263,13 @@ router = create_process_supervisor_app().router
 # For direct execution
 if __name__ == "__main__":
     import uvicorn
+
     host = os.getenv("NEXUS_SUPERVISOR_HOST", "127.0.0.1")
     port = int(os.getenv("NEXUS_SUPERVISOR_PORT", "8765"))
-    uvicorn.run("nexus.infrastructure.api.routes.process_supervisor:create_process_supervisor_app", host=host, port=port, reload=False, loop="asyncio")
+    uvicorn.run(
+        "nexus.infrastructure.api.routes.process_supervisor:create_process_supervisor_app",
+        host=host,
+        port=port,
+        reload=False,
+        loop="asyncio",
+    )

@@ -34,7 +34,6 @@
   "author": "Nexus Team",
   "license": "MIT",
   "dependencies": {
-    "argon2": "^0.41.0",
     "axios": "^1.7.0",
     "clsx": "^2.1.0",
     "d3": "^7.9.0",

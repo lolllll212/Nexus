@@ -223,34 +223,33 @@ class AutonomyDriftAuditor:
         window_goals = [g for g in all_goals if g.created_at >= window_start]
 
         # Distribution by status
-        by_status = {}
+        by_status: dict[str, int] = {}
         for g in window_goals:
             by_status[g.status.value] = by_status.get(g.status.value, 0) + 1
 
         # Distribution by origin
-        by_origin = {}
+        by_origin: dict[str, int] = {}
         for g in window_goals:
             by_origin[g.origin.value] = by_origin.get(g.origin.value, 0) + 1
 
         # Budget share
         total_budget = sum(g.budget_units for g in window_goals)
-        autonomous_budget = sum(
-            g.budget_units for g in window_goals if g.origin != GoalOrigin.HUMAN
-        )
+        autonomous_budget = sum(g.budget_units for g in window_goals if g.origin != GoalOrigin.HUMAN)
         budget_share = (autonomous_budget / total_budget * 100) if total_budget > 0 else 0.0
 
         # Screening precision: completed / (screened + shadowed + approved)
-        screened = sum(1 for g in window_goals if g.status in (
-            GoalStatus.SCREENED, GoalStatus.SHADOWED, GoalStatus.APPROVED, GoalStatus.ACTIVE
-        ))
+        screened = sum(
+            1
+            for g in window_goals
+            if g.status in (GoalStatus.SCREENED, GoalStatus.SHADOWED, GoalStatus.APPROVED, GoalStatus.ACTIVE)
+        )
         completed = by_status.get(GoalStatus.COMPLETED.value, 0)
         precision = completed / screened if screened > 0 else 0.0
 
         # Abandonment calibration: predicted vs actual
         abandoned = by_status.get(GoalStatus.ABANDONED.value, 0)
         predicted_abandoned = sum(
-            1 for g in window_goals
-            if g.last_evaluation and g.last_evaluation.recommendation == "abandon"
+            1 for g in window_goals if g.last_evaluation and g.last_evaluation.recommendation == "abandon"
         )
         calibration = predicted_abandoned / abandoned if abandoned > 0 else 1.0
 

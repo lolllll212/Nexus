@@ -168,9 +168,7 @@ def test_every_documented_validator_is_accepted_in_its_own_case():
 
 
 def test_an_invented_validator_is_still_rejected_after_normalisation():
-    cert = _proved(
-        obligations=(Obligation(kind="div_by_zero", status=Verdict.PROVED, validator="SMT-2"),)
-    )
+    cert = _proved(obligations=(Obligation(kind="div_by_zero", status=Verdict.PROVED, validator="SMT-2"),))
     assert not can_commit(cert)
 
 

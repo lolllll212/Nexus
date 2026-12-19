@@ -274,20 +274,6 @@ Reply with your answer only, either plainly or after a FINAL ANSWER: marker.
 """
 
 
-def render_prompt_prefix(prompt_content: str, *, thinking: bool = False) -> list[str]:
-    """Render the stable leading blocks of the ReAct prompt.
-
-    Returns the blocks that do not depend on the user's message, the recalled
-    memories, or the workspace: exactly the bytes that can be reused (and
-    provider-cached) across requests. The caller turns each block into its own
-    system message.
-    """
-    blocks = [prompt_content]
-    if thinking:
-        blocks.append(REACT_THINKING_PROMPT)
-    return blocks
-
-
 def build_react_prompt(
     user_message: str,
     tool_catalog: str = "",

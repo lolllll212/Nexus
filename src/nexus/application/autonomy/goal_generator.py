@@ -9,13 +9,21 @@ analyze memory, dream simulations, and pattern insights to propose new goals.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Literal, Protocol
 
-from nexus.domain.entities.concept import Concept
-from nexus.domain.entities.goal import Goal, GoalEvaluation, GoalEvent, GoalOrigin, GoalProposal, GoalPriority, GoalStatus
+from nexus.domain.entities.goal import (
+    Goal,
+    GoalCheck,
+    GoalEvaluation,
+    GoalEvent,
+    GoalOrigin,
+    GoalPriority,
+    GoalProposal,
+    GoalStatus,
+    PredictionError,
+)
 from nexus.domain.ports.event_bus import Event, EventBus, EventTopic
-from nexus.domain.ports.goal_generator import GoalGeneratorPort, GoalEvaluatorPort
-from nexus.domain.ports.llm_provider import LLMProvider
+from nexus.domain.ports.goal_generator import GoalEvaluatorPort, GoalGeneratorPort
 from nexus.domain.ports.memory_repository import MemoryRepository
 from nexus.domain.ports.subcortex import (
     DreamSessionUseCase,
@@ -23,7 +31,6 @@ from nexus.domain.ports.subcortex import (
     PatternDetectionUseCase,
 )
 from nexus.domain.value_objects.schema import JSONSchema
-
 
 _GENERATE_FROM_PATTERNS_SCHEMA = JSONSchema(
     type="object",
@@ -120,9 +127,7 @@ _EVALUATE_GOAL_SCHEMA = JSONSchema(
 class LLMProviderProtocol(Protocol):
     """Minimal LLM interface for structured extraction."""
 
-    async def extract_structured(
-        self, prompt: str, schema: JSONSchema, instructions: str = ""
-    ) -> dict: ...
+    async def extract_structured(self, prompt: str, schema: JSONSchema, instructions: str = "") -> dict: ...
 
 
 class GoalGeneratorUseCase(GoalGeneratorPort):
@@ -176,7 +181,9 @@ class GoalGeneratorUseCase(GoalGeneratorPort):
 
         try:
             structured = await self._llm.extract_structured(
-                prompt, _GENERATE_FROM_PATTERNS_SCHEMA, instructions="Generate up to 3 autonomous goal proposals."
+                prompt,
+                _GENERATE_FROM_PATTERNS_SCHEMA,
+                instructions="Generate up to 3 autonomous goal proposals.",
             )
         except Exception:
             return []
@@ -184,6 +191,9 @@ class GoalGeneratorUseCase(GoalGeneratorPort):
         proposals = []
         for p in structured.get("proposals", [])[:limit]:
             priority = GoalPriority(p.get("priority", "normal"))
+            default_check = (
+                GoalCheck(kind="metric", spec=f"progress:{p['statement'][:48]}", baseline=0.0, target=1.0),
+            )
             proposal = GoalProposal(
                 statement=p["statement"],
                 origin=GoalOrigin.PATTERN_DETECTION,
@@ -192,6 +202,7 @@ class GoalGeneratorUseCase(GoalGeneratorPort):
                 suggested_budget=p["suggested_budget"],
                 priority=priority,
                 rationale=p["rationale"],
+                checks=default_check,
                 metadata={"source_insight": p.get("statement", "")},
             )
             proposals.append(proposal)
@@ -210,9 +221,7 @@ class GoalGeneratorUseCase(GoalGeneratorPort):
 
         return proposals
 
-    async def generate_from_dreams(
-        self, tenant_id: str, owner_id: str, limit: int = 3
-    ) -> list[GoalProposal]:
+    async def generate_from_dreams(self, tenant_id: str, owner_id: str, limit: int = 3) -> list[GoalProposal]:
         """Generate goals from DreamSessionUseCase simulation findings."""
         # Get recent dream sessions from event bus or memory
         # For now, we'll query memories for dream simulation results
@@ -233,7 +242,9 @@ class GoalGeneratorUseCase(GoalGeneratorPort):
 
         try:
             structured = await self._llm.extract_structured(
-                prompt, _GENERATE_FROM_DREAMS_SCHEMA, instructions="Generate up to 3 autonomous goal proposals from dream simulations."
+                prompt,
+                _GENERATE_FROM_DREAMS_SCHEMA,
+                instructions="Generate up to 3 autonomous goal proposals from dream simulations.",
             )
         except Exception:
             return []
@@ -241,6 +252,9 @@ class GoalGeneratorUseCase(GoalGeneratorPort):
         proposals = []
         for p in structured.get("proposals", [])[:limit]:
             priority = GoalPriority(p.get("priority", "normal"))
+            default_check = (
+                GoalCheck(kind="metric", spec=f"progress:{p['statement'][:48]}", baseline=0.0, target=1.0),
+            )
             proposal = GoalProposal(
                 statement=p["statement"],
                 origin=GoalOrigin.DREAM_SIMULATION,
@@ -249,6 +263,7 @@ class GoalGeneratorUseCase(GoalGeneratorPort):
                 suggested_budget=p["suggested_budget"],
                 priority=priority,
                 rationale=p["rationale"],
+                checks=default_check,
                 metadata={"source_simulation": p.get("statement", "")},
             )
             proposals.append(proposal)
@@ -271,9 +286,7 @@ class GoalGeneratorUseCase(GoalGeneratorPort):
     ) -> list[GoalProposal]:
         """Decompose a parent goal into autonomous subgoals."""
         # Build context from parent goal's plan and history
-        plan_text = "\n".join(
-            f"  - {step.description} [{step.status.value}]" for step in parent_goal.plan
-        )
+        plan_text = "\n".join(f"  - {step.description} [{step.status.value}]" for step in parent_goal.plan)
         history_text = "\n".join(f"  - {evt.kind}: {evt.detail}" for evt in parent_goal.history[-5:])
 
         prompt = (
@@ -296,15 +309,19 @@ class GoalGeneratorUseCase(GoalGeneratorPort):
         proposals = []
         for p in structured.get("subgoals", [])[:limit]:
             priority = GoalPriority(p.get("priority", "normal"))
+            default_check = (
+                GoalCheck(kind="metric", spec=f"progress:{p['statement'][:48]}", baseline=0.0, target=1.0),
+            )
             proposal = GoalProposal(
                 statement=p["statement"],
-                origin=GoalOrigin.SUBGOAL,
+                origin=GoalOrigin.SELF_GENERATED,
                 tenant_id=tenant_id,
                 owner_id=parent_goal.owner_id,
                 suggested_budget=p["suggested_budget"],
                 priority=priority,
                 rationale=p["rationale"],
                 parent_goal_id=parent_goal.id,
+                checks=default_check,
                 metadata={"parent_goal": parent_goal.statement},
             )
             proposals.append(proposal)
@@ -314,7 +331,7 @@ class GoalGeneratorUseCase(GoalGeneratorPort):
                 topic=EventTopic.GOAL_GENERATED,
                 payload={
                     "count": len(proposals),
-                    "origin": GoalOrigin.SUBGOAL.value,
+                    "origin": GoalOrigin.SELF_GENERATED.value,
                     "parent_goal_id": parent_goal.id,
                     "tenant_id": tenant_id,
                 },
@@ -335,7 +352,8 @@ class GoalGeneratorUseCase(GoalGeneratorPort):
 
         # Build prompt from new entities
         entities_text = "\n".join(
-            f"- {c.label}: {c.properties.get('description', '')[:200]}" for c in concepts[:10]
+            f"- {c.label}: {str(c.properties.get('description', ''))[:200] if isinstance(c.properties, dict) else ''}"
+            for c in concepts[:10]
         )
 
         prompt = (
@@ -348,7 +366,9 @@ class GoalGeneratorUseCase(GoalGeneratorPort):
 
         try:
             structured = await self._llm.extract_structured(
-                prompt, _GENERATE_FROM_SYNTHESIS_SCHEMA, instructions="Generate up to 3 autonomous goal proposals from synthesis."
+                prompt,
+                _GENERATE_FROM_SYNTHESIS_SCHEMA,
+                instructions="Generate up to 3 autonomous goal proposals from synthesis.",
             )
         except Exception:
             return []
@@ -356,6 +376,9 @@ class GoalGeneratorUseCase(GoalGeneratorPort):
         proposals = []
         for p in structured.get("proposals", [])[:limit]:
             priority = GoalPriority(p.get("priority", "normal"))
+            default_check = (
+                GoalCheck(kind="metric", spec=f"progress:{p['statement'][:48]}", baseline=0.0, target=1.0),
+            )
             proposal = GoalProposal(
                 statement=p["statement"],
                 origin=GoalOrigin.SELF_GENERATED,
@@ -364,6 +387,7 @@ class GoalGeneratorUseCase(GoalGeneratorPort):
                 suggested_budget=p["suggested_budget"],
                 priority=priority,
                 rationale=p["rationale"],
+                checks=default_check,
                 metadata={"source_entities": [c.label for c in concepts[:5]]},
             )
             proposals.append(proposal)
@@ -431,20 +455,45 @@ class GoalEvaluatorUseCase(GoalEvaluatorPort):
             progress_score = min(goal.budget_spent / max(goal.budget_units, 1), 1.0)
             if goal.status == GoalStatus.COMPLETED:
                 progress_score = 1.0
+            heuristic_error = PredictionError(
+                goal_id=goal.id,
+                predicted=progress_score,
+                observed=progress_score,
+                horizon=1,
+                rpe=0.0,
+            )
             return GoalEvaluation(
                 goal_id=goal.id,
-                progress_score=progress_score,
-                should_pivot=False,
-                pivot_reason="",
-                suggested_subgoals=[],
+                progress=progress_score,
+                observed_vs_forecast=0.0,
+                recommendation="continue" if progress_score > 0.1 else "replan",
+                rationale="Fallback heuristic evaluation (LLM unavailable).",
+                errors=(heuristic_error,),
             )
 
+        progress_score = float(structured["progress_score"])
+        should_pivot = bool(structured["should_pivot"])
+        pivot_reason = str(structured.get("pivot_reason", ""))
+        expected = min(goal.budget_spent / max(goal.budget_units, 1), 1.0)
+        rpe = progress_score - expected
+        recommendation: Literal["continue", "replan", "pivot", "abandon"] = (
+            "pivot" if should_pivot else ("continue" if progress_score > 0.1 else "replan")
+        )
         evaluation = GoalEvaluation(
             goal_id=goal.id,
-            progress_score=structured["progress_score"],
-            should_pivot=structured["should_pivot"],
-            pivot_reason=structured.get("pivot_reason", ""),
-            suggested_subgoals=structured.get("suggested_subgoals", []),
+            progress=progress_score,
+            observed_vs_forecast=rpe,
+            recommendation=recommendation,
+            rationale=pivot_reason or f"LLM progress evaluation: {progress_score:.2f}",
+            errors=(
+                PredictionError(
+                    goal_id=goal.id,
+                    predicted=expected,
+                    observed=progress_score,
+                    horizon=1,
+                    rpe=rpe,
+                ),
+            ),
         )
 
         await self._event_bus.publish(
@@ -452,8 +501,8 @@ class GoalEvaluatorUseCase(GoalEvaluatorPort):
                 topic=EventTopic.GOAL_EVALUATED,
                 payload={
                     "goal_id": goal.id,
-                    "progress_score": evaluation.progress_score,
-                    "should_pivot": evaluation.should_pivot,
+                    "progress_score": evaluation.progress,
+                    "should_pivot": evaluation.recommendation == "pivot",
                     "tenant_id": tenant_id,
                 },
             )
@@ -471,19 +520,21 @@ class GoalEvaluatorUseCase(GoalEvaluatorPort):
         evaluation = await self.evaluate(goal, tenant_id)
 
         # Continue if making progress or if pivot is suggested (we'll pivot)
-        if evaluation.progress_score > 0.1:
+        if evaluation.progress > 0.1:
             return True
 
         # If stalled but pivot suggested, continue to allow pivot
-        if evaluation.should_pivot:
+        if evaluation.recommendation == "pivot":
             return True
 
         # If stalled and no pivot, stop
         return False
 
-    async def propose_pivot(self, goal: Goal, evaluation: GoalEvaluation, tenant_id: str) -> GoalProposal | None:
+    async def propose_pivot(
+        self, goal: Goal, evaluation: GoalEvaluation, tenant_id: str
+    ) -> GoalProposal | None:
         """Generate a pivot proposal when evaluation suggests a direction change."""
-        if not evaluation.should_pivot:
+        if evaluation.recommendation != "pivot":
             return None
 
         # Build prompt for pivot proposal
@@ -494,8 +545,8 @@ class GoalEvaluatorUseCase(GoalEvaluatorPort):
 
         prompt = (
             f"Original goal: {goal.statement}\n"
-            f"Pivot reason: {evaluation.pivot_reason}\n"
-            f"Progress so far: {evaluation.progress_score:.0%}\n"
+            f"Pivot reason: {evaluation.rationale}\n"
+            f"Progress so far: {evaluation.progress:.0%}\n"
             f"Plan executed:\n{plan_text}\n\n"
             "Propose a NEW goal that pivots from the original direction. "
             "The new goal should address the pivot reason while building on progress made. "
@@ -515,6 +566,9 @@ class GoalEvaluatorUseCase(GoalEvaluatorPort):
 
         p = proposals[0]
         priority = GoalPriority(p.get("priority", "normal"))
+        default_check = (
+            GoalCheck(kind="metric", spec=f"progress:{p['statement'][:48]}", baseline=0.0, target=1.0),
+        )
 
         return GoalProposal(
             statement=p["statement"],
@@ -523,9 +577,10 @@ class GoalEvaluatorUseCase(GoalEvaluatorPort):
             owner_id=goal.owner_id,
             suggested_budget=p["suggested_budget"],
             priority=priority,
-            rationale=f"Pivot from '{goal.statement}': {evaluation.pivot_reason}. {p['rationale']}",
+            rationale=f"Pivot from '{goal.statement}': {evaluation.rationale}. {p['rationale']}",
             parent_goal_id=goal.id,
-            metadata={"pivot_from": goal.id, "pivot_reason": evaluation.pivot_reason},
+            checks=default_check,
+            metadata={"pivot_from": goal.id, "pivot_reason": evaluation.rationale},
         )
 
 
@@ -575,7 +630,12 @@ class AutonomousGoalCycleUseCase:
         all_proposals.extend(synthesis_proposals)
 
         # Sort by priority and take top N
-        priority_order = {GoalPriority.CRITICAL: 0, GoalPriority.HIGH: 1, GoalPriority.NORMAL: 2, GoalPriority.LOW: 3}
+        priority_order = {
+            GoalPriority.CRITICAL: 0,
+            GoalPriority.HIGH: 1,
+            GoalPriority.NORMAL: 2,
+            GoalPriority.LOW: 3,
+        }
         all_proposals.sort(key=lambda p: priority_order.get(p.priority, 99))
 
         created_goals = []

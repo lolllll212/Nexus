@@ -17,8 +17,8 @@ class ReplayItem:
     state_before: Any
     action: Any
     state_after: Any
-    rpe: float                     # signed prediction error
-    abs_rpe: float                 # surprise priority |rpe|
+    rpe: float  # signed prediction error
+    abs_rpe: float  # surprise priority |rpe|
 
 
 class ReplayBufferPort(ABC):

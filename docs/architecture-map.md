@@ -41,17 +41,23 @@ the `Container` class. See [Ops configuration](#ops-configuration).
 | `ports/auth.py` | `AuthProvider` | `EnterpriseAuthProvider` | same |
 | `ports/auth.py` | `TokenService` | `JWTTokenService` / `HS256TokenService` | same |
 | `ports/auth.py` | `PermissionService` | `EnterprisePermissionService` | same |
-| `ports/auth.py` | `UserRepository` | `InMemoryUserRepository` | same |
-| `ports/auth.py` | `OrganizationRepository` | `InMemoryOrganizationRepository` | same |
-| `ports/auth.py` | `OrganizationMemberRepository` | `InMemoryOrganizationMemberRepository` | same |
-| `ports/auth.py` | `ProjectRepository` | `InMemoryProjectRepository` | same |
-| `ports/auth.py` | `ProjectMemberRepository` | `InMemoryProjectMemberRepository` | same |
-| `ports/auth.py` | `APIKeyRepository` | `InMemoryAPIKeyRepository` | same |
-| `ports/auth.py` | `SessionRepository` | `InMemorySessionRepository` | same |
-| `ports/auth.py` | `AuditLogRepository` | `InMemoryAuditLogRepository` | same |
+| `ports/auth.py` | `UserRepository` | `RedisUserRepository` | `InMemoryUserRepository` |
+| `ports/auth.py` | `OrganizationRepository` | `RedisOrganizationRepository` | `InMemoryOrganizationRepository` |
+| `ports/auth.py` | `OrganizationMemberRepository` | `RedisOrganizationMemberRepository` | `InMemoryOrganizationMemberRepository` |
+| `ports/auth.py` | `ProjectRepository` | `RedisProjectRepository` | `InMemoryProjectRepository` |
+| `ports/auth.py` | `ProjectMemberRepository` | `RedisProjectMemberRepository` | `InMemoryProjectMemberRepository` |
+| `ports/auth.py` | `APIKeyRepository` | `RedisAPIKeyRepository` | `InMemoryAPIKeyRepository` |
+| `ports/auth.py` | `SessionRepository` | `RedisSessionRepository` | `InMemorySessionRepository` |
+| `ports/auth.py` | `AuditLogRepository` | `RedisAuditLogRepository` | `InMemoryAuditLogRepository` |
 | `ports/observability.py` | `Tracer` | `OTELTracer` if `config.otel_enabled`, else `LoggingTracer` | same |
 | `ports/observability.py` | `Metrics` | `OTELMetrics` if `config.otel_enabled`, else `InMemoryMetrics` | same |
-| `ports/activity_feed.py` | `ActivityFeed` | `InMemoryActivityFeed` | same |
+| `ports/activity_feed.py` | `ActivityFeed` | `RedisActivityFeed` | `InMemoryActivityFeed` |
+| `ports/clarification.py` | `ClarificationStore` | `RedisClarificationStore` | `InMemoryClarificationStore` |
+| `ports/cost_tracker.py` | `CostTracker` | `RedisCostTracker` | `InMemoryCostTracker` |
+| `ports/prompt_store.py` | `PromptStore` | `RedisPromptStore` | `InMemoryPromptStore` |
+| `ports/prompt_cache.py` | `PromptCache` | `RedisPromptCache` | `InMemoryPromptCache` |
+| `ports/workspace_repository.py` | `WorkspaceRepository` | `RedisWorkspaceRepository` | `InMemoryWorkspaceRepository` |
+| `ports/project_repository.py` | `ProjectRepository` | `RedisProjectRepository` | `InMemoryProjectRepository` |
 | `ports/rate_limiter.py` | `RateLimiter` | `RedisRateLimiter` | `InMemoryRateLimiter` |
 | `ports/quota.py` | `QuotaService` | `RateLimitQuota` (wraps `RateLimiter`) | same |
 | `ports/event_bus.py` | `EventBus` (`EventPublisher` + `EventSubscriber`) | `RedisEventBus` | `InMemoryEventBus` |
@@ -326,13 +332,13 @@ file, the line, a snippet and the score. `graph_index` rebuilds the graph
 from the files on every call, so it never goes stale. `memory_score` ranks
 the candidates it is handed.
 
-## Built-in tools (107)
+## Built-in tools (108)
 
 Registered by `BuiltinToolRegistry(default_builtin_tools())`; handlers live in
 `infrastructure/adapters/execution/extended_tools.py`.
 
 `todo_write`, `todo_read`, `use_skill`, `web_search`, `web_fetch`, `web_markdown`, `deep_research`, `inspect_local_web`, `calculator`, `run_python`,
-`run_tool_script`, `run_shell`, `read_file`,
+`run_tool_script`, `run_nexus_script`, `run_shell`, `read_file`,
 `write_file`, `list_directory`, `edit_file`, `delete_file`, `create_directory`,
 `create_repository`, `project_scan`, `find_files`, `directory_tree`,
 `read_files`, `file_outline`, `find_symbol`, `code_diagnostics`, `git_diff`,
@@ -636,7 +642,13 @@ mentions a variable the code never reads.
 | `NEXUS_QUOTA_TOOL_GEN_PER_DAY` | Per-tenant daily generated-tool cap (`0` = unlimited). |
 | `NEXUS_QUOTA_MEMORIES_PER_DAY` | Per-tenant daily memory-write cap (`0` = unlimited). |
 | `NEXUS_GOALS_MAX_ACTIVE` | Ceiling on simultaneously active autonomous goals (`10`), enforced in `CreateGoalUseCase`. |
-| `NEXUS_SANDBOX_BACKEND` | `docker` (default), `fast`/`rust`/`native` (warm-worker Rust daemon; falls back to `subprocess` when the native binary is missing), or `subprocess`. |
+| `NEXUS_SANDBOX_BACKEND` | `docker` (default), `remote` (HTTP RPC worker via `RemoteSandbox` — no `/var/run/docker.sock` mount), `fast`/`rust`/`native` (warm-worker Rust daemon; falls back to `subprocess` when the native binary is missing), or `subprocess`. |
+| `NEXUS_REMOTE_SANDBOX_URL` | Base URL for the remote sandbox runner when `NEXUS_SANDBOX_BACKEND=remote`. |
+| `NEXUS_REMOTE_SANDBOX_TOKEN` | Optional bearer token sent by `RemoteSandbox` to authenticate against the remote sandbox runner. |
+| `NEXUS_VAULT_SECRET_PATH` | Vault KV v2 secret path used by `VaultSecretStore` when `NEXUS_SECRET_BACKEND=vault` (default `secret/data/nexus`). |
+| `VAULT_ADDR` | HashiCorp Vault base URL consumed by `VaultSecretStore`. |
+| `VAULT_TOKEN` | Vault token consumed by `VaultSecretStore` (takes precedence over `VAULT_TOKEN_FILE`). |
+| `VAULT_TOKEN_FILE` | Path to a file containing the Vault token for `VaultSecretStore`. |
 | `NEXUS_FAST_EXEC_BIN` | Optional override path for the `nexus-fast-exec` daemon binary (default `scripts/native/bin/nexus-fast-exec(.exe)`). |
 | `NEXUS_FAST_EXEC_NATIVE_LIB` | Optional override path for the C helper library (default `scripts/native/bin/nexus_exec_native.dll` or `libnexus_exec_native.so`). |
 | `NEXUS_FAST_EXEC_WORKERS` | Worker pool size for the fast sandbox (default `min(8, max(2, available_parallelism))`). |
@@ -648,6 +660,8 @@ mentions a variable the code never reads.
 | `NEXUS_LLM_BASE_URL` | Points the OpenAI-compatible adapters at a local server (LM Studio, Ollama). |
 | `NEXUS_NIM_TIMEOUT` | Per-request timeout in seconds for the NVIDIA NIM client (`600`). Hard turns on the large hosted models need more than the default client timeout. |
 | `NEXUS_API_KEYS` | JSON map of key to `{user_id, tenant_id, role}`. Empty means fail-closed: every request gets 401. |
+| `NEXUS_ENV` | Deployment environment label (`prod` / `production` enforces fail-closed JWT secret configuration in `HS256TokenService`, requires `NEXUS_BACKEND_TOKEN` on mutating legacy `backend/` routes, and disables dev-mode write auto-approval). |
+| `NEXUS_BACKEND_TOKEN` | Bearer token guarding mutating routes (`POST`/`PUT`/`PATCH`/`DELETE`) on the legacy Cosmos `backend/main.py` server; required when `NEXUS_ENV` is `prod`/`production`. |
 | `NEXUS_AGENT_CARD_KEY` | Shared HMAC key (at least 32 bytes) for signing A2A agent-card JWS tokens; unset means the card is served unsigned. |
 | `NEXUS_SKILLS_DIR` | Directory of `<skill-name>/SKILL.md` packages advertised to the ReAct loop and loaded through `use_skill` (default `.opencode/skills`). Empty, `none`, `off`, or `disabled` turns discovery off. |
 | `NEXUS_MCP_SERVERS` | JSON map of external MCP servers to import tools from: `{name: {command, args, env, cwd, tool_prefix, allowed_tools, timeout}}`. Tools are namespaced `mcp_<server>_<tool>` and imported at startup; a server that fails to start is skipped, never fatal. |
@@ -655,9 +669,10 @@ mentions a variable the code never reads.
 | `NEXUS_COMPUTER_USE_AUTO_APPROVE` | Comma-separated action kinds that may run without a human decision (for example `screenshot,list_windows`). Clicks, typing and key presses can never be auto-approved. |
 | `NEXUS_COMPUTER_USE_APPROVAL_TIMEOUT` | How long a pending desktop action waits for a human decision, in seconds (`120`). After that the request expires and the action never runs. |
 | `NEXUS_COMPUTER_USE_BACKEND` | Desktop driver: `windows` (default - `ctypes` + `SendInput`/GDI) or `none` (no desktop at all; every action refuses). |
-| `NEXUS_REPO_SEARCH_BACKEND` | Implementation behind the repo-search port: `tfidf` (default - the in-process reference). An unknown value logs a warning and falls back to the reference. |
+| `NEXUS_REPO_SEARCH_BACKEND` | Implementation behind the repo-search port: `tfidf` (default - the in-process reference) or `native`/`rust` (loads `nexus_native_core` cdylib via `NativeTfidfRepoSearch` with transparent Python fallback). An unknown value logs a warning and falls back to the reference. |
 | `NEXUS_GRAPH_INDEX_BACKEND` | Implementation behind the graph-index port: `cooccurrence` (default - the in-process reference). An unknown value logs a warning and falls back to the reference. |
-| `NEXUS_MEMORY_SCORING_BACKEND` | Implementation behind the memory-scoring port: `tfidf` (default - the in-process reference). An unknown value logs a warning and falls back to the reference. |
+| `NEXUS_MEMORY_SCORING_BACKEND` | Implementation behind the memory-scoring port: `tfidf` (default - the in-process reference) or `native`/`rust` (loads `nexus_native_core` cdylib via `NativeTfidfMemoryScorer` with transparent Python fallback). An unknown value logs a warning and falls back to the reference. |
+| `NEXUS_NATIVE_CORE_LIB` | Optional explicit path override to the compiled `nexus_native_core` shared library (`dll`/`so`/`dylib`). |
 | `NEXUS_API_URL` | Base URL of the running NEXUS backend that the MCP server (`scripts/nexus_mcp.py`) proxies its backend tools to (`http://127.0.0.1:8000` by default). Used by `nexus_chat`, `nexus_web_search`, `nexus_memory_search` and `nexus_status`. |
 | `NEXUS_API_KEY` | API key the MCP server sends to that backend (`sk-local-dev` by default - the local development key). It must match one of the keys in `NEXUS_API_KEYS`. |
 | `NEXUS_TENANTS` | Comma-separated tenant ids; each one gets its memory collection pre-created at startup. |

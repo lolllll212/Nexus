@@ -46,7 +46,7 @@ from nexus.infrastructure.adapters.swarm.consensus import ConsensusProtocol  # n
 from nexus.infrastructure.adapters.swarm.planning import PlanningBoard  # noqa: E402
 
 PROTOCOL_VERSION = "2024-11-05"
-SERVER_NAME = "idle"
+SERVER_NAME = "nexus"
 SERVER_VERSION = "1.0.0"
 
 

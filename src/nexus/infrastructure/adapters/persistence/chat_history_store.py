@@ -71,9 +71,7 @@ def _normalize_message(raw: dict[str, Any]) -> dict[str, Any]:
     return msg
 
 
-def _collapse_duplicate_turns(
-    session_id: str, messages: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
+def _collapse_duplicate_turns(session_id: str, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Drop the earlier copy of a turn that two writers stored twice.
 
     The chat stream persists each exchange through the session manager (ids
@@ -167,9 +165,7 @@ class ChatHistoryStore(ConversationStore):
 
     @staticmethod
     def _summary(session: dict[str, Any]) -> dict[str, Any]:
-        messages = _collapse_duplicate_turns(
-            str(session.get("id") or ""), session.get("messages") or []
-        )
+        messages = _collapse_duplicate_turns(str(session.get("id") or ""), session.get("messages") or [])
         preview = ""
         for msg in reversed(messages):
             if str(msg.get("content") or "").strip():

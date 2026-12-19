@@ -476,7 +476,7 @@ class RegistryBackedToolExecutor(ToolExecutor):
 
         # Built-in or dynamically registered native handler
         if tool_id in self._builtins:
-            if tool_id == "run_tool_script":
+            if tool_id in {"run_tool_script", "run_nexus_script"}:
                 # Hand the turn's sink to the runner for the duration of this
                 # call; sub-call events stream while the script is running.
                 from nexus.infrastructure.adapters.sandbox.programmatic_tool_runner import (

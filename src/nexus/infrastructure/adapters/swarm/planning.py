@@ -81,6 +81,11 @@ PLAN_EDITABLE_ROOTS = (
     # It is a first-class deployment surface for the web_search fallback, so it
     # needs the same explicit plan coverage as the other roots.
     "searxng",
+    # Training ecosystem, nginx gateway config, and hardware sketch approved for
+    # Phase 2 hardening.
+    "training",
+    "nginx",
+    "robotic_car",
 )
 
 _STATUSES = ("draft", "in_progress", "done", "abandoned")

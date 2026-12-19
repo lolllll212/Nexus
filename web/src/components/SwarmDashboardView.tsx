@@ -1,4 +1,3 @@
-// @ts-nocheck
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Radio,
@@ -59,7 +58,7 @@ export interface ConsensusProposal {
   description?: string;
   author?: string;
   status: 'draft' | 'under_review' | 'awaiting_ceo' | 'approved' | 'rejected';
-  reviews?: Record<string, 'approved' | 'request_changes' | 'pending'>;
+  reviews?: Record<string, 'approved' | 'passed' | 'request_changes' | 'pending'>;
   evidence?: Record<string, string>;
   files?: string[];
   created_at?: string;

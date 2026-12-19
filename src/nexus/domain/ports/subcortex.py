@@ -12,7 +12,6 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from nexus.domain.entities.concept import Concept
-from nexus.domain.entities.memory import Memory
 
 
 @dataclass
@@ -77,14 +76,18 @@ class DreamSessionResult:
 class DreamSessionUseCase(Protocol):
     """The full dreaming cycle, run nightly."""
 
-    async def run(self, emotional_intensity: float = 0.0, tenant_id: str = "default") -> DreamSessionResult: ...
+    async def run(
+        self, emotional_intensity: float = 0.0, tenant_id: str = "default"
+    ) -> DreamSessionResult: ...
 
 
 class DreamSessionPort(ABC):
     """Port for dream session use case."""
 
     @abstractmethod
-    async def run(self, emotional_intensity: float = 0.0, tenant_id: str = "default") -> DreamSessionResult: ...
+    async def run(
+        self, emotional_intensity: float = 0.0, tenant_id: str = "default"
+    ) -> DreamSessionResult: ...
 
 
 class EntitySynthesisUseCase(Protocol):

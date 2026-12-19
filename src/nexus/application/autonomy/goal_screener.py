@@ -16,11 +16,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Protocol
 
-from nexus.domain.entities.goal import Goal, GoalCheck, GoalOrigin, GoalPriority, GoalProposal, GoalStatus
-from nexus.domain.ports.llm_provider import EmbeddingProvider
+from nexus.domain.entities.goal import GoalPriority, GoalProposal
 from nexus.domain.ports.goal_repository import GoalRepository
+from nexus.domain.ports.llm_provider import EmbeddingProvider
 from nexus.domain.ports.memory_repository import MemoryRepository
 
 
@@ -265,7 +264,7 @@ class GoalScreener:
         active_goals = await self._goal_repo.list_active(tenant_id=tenant_id, limit=100)
 
         # Count by priority
-        priority_counts = {}
+        priority_counts: dict[GoalPriority, int] = {}
         for goal in active_goals:
             priority_counts[goal.priority] = priority_counts.get(goal.priority, 0) + 1
 

@@ -1549,9 +1549,7 @@ def _script_observation(sub_calls, output="ok", error=None):
         payload["error"] = error
     return (
         "[OBSERVATION - UNTRUSTED DATA FROM run_tool_script]\n"
-        '<tool_output name="run_tool_script">\n'
-        + json.dumps(payload)
-        + "\n</tool_output>\n[END OBSERVATION]"
+        '<tool_output name="run_tool_script">\n' + json.dumps(payload) + "\n</tool_output>\n[END OBSERVATION]"
     )
 
 
@@ -1646,4 +1644,3 @@ def test_a_failed_outer_script_marks_the_wrapper_as_failed():
 
     assert any('name="run_tool_script"' in text for text in failed)
     assert any('name="read_file"' in text for text in successful)
-

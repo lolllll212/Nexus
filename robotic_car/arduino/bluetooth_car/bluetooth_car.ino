@@ -1,4 +1,4 @@
-include <WiFi.h>
+#include <WiFi.h>
 
 #include <HTTPClient.h>
 
@@ -192,7 +192,7 @@ void loop() {
 
 bool detectVoice() {
 
-  int16_t sampleBuffer;
+  int16_t sampleBuffer[64];
 
   size_t bytesRead = 0;
 
@@ -232,6 +232,7 @@ String recordAndSendToWit() {
 
   WiFiClientSecure client;
 
+  // TODO: pin Wit.ai root CA certificate with client.setCACert(...) instead of setInsecure().
   client.setInsecure();
 
  
@@ -356,7 +357,7 @@ void processCommand(String command) {
 
   // Relay 2 (Fan / Dusri Light)
 
-  else if (command.indexOf("fan on") >= 0 || command.indexOf("pankha") >= 0 && command.indexOf("on") >= 0) {
+  else if (command.indexOf("fan on") >= 0 || (command.indexOf("pankha") >= 0 && command.indexOf("on") >= 0)) {
 
     digitalWrite(RELAY_2, LOW);
 
@@ -364,7 +365,7 @@ void processCommand(String command) {
 
   }
 
-  else if (command.indexOf("fan off") >= 0 || command.indexOf("pankha") >= 0 && command.indexOf("off") >= 0) {
+  else if (command.indexOf("fan off") >= 0 || (command.indexOf("pankha") >= 0 && command.indexOf("off") >= 0)) {
 
     digitalWrite(RELAY_2, HIGH);
 
@@ -394,7 +395,7 @@ String askGemini(String question) {
 
   HTTPClient http;
 
-  String url = "https://googleapis.com" + String(geminiApiKey);
+  String url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=" + String(geminiApiKey);
 
  
 
@@ -424,7 +425,7 @@ String askGemini(String question) {
 
     deserializeJson(doc, response);
 
-    answer = doc["candidates"]["content"]["parts"]["text"].as<String>();
+    answer = doc["candidates"][0]["content"]["parts"][0]["text"].as<String>();
 
     answer.replace("\n", " ");
 
@@ -448,7 +449,7 @@ void speakText(String text) {
 
   text.replace(" ", "%20");
 
-  String ttsUrl = "http://google.com" + text;
+  String ttsUrl = "http://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=hi&q=" + text;
 
  
 

@@ -219,8 +219,32 @@ def tool_run_python(code: str) -> dict[str, Any]:
     ok = True
     try:
         with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
+            safe_builtins = {
+                "abs": abs,
+                "all": all,
+                "any": any,
+                "bool": bool,
+                "dict": dict,
+                "enumerate": enumerate,
+                "float": float,
+                "int": int,
+                "len": len,
+                "list": list,
+                "max": max,
+                "min": min,
+                "print": print,
+                "range": range,
+                "round": round,
+                "set": set,
+                "sorted": sorted,
+                "str": str,
+                "sum": sum,
+                "tuple": tuple,
+                "zip": zip,
+            }
             exec_globals = {
                 "__name__": "__main__",
+                "__builtins__": safe_builtins,
                 "math": math,
                 "time": time,
                 "json": json,

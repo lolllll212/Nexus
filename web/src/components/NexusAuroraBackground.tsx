@@ -34,13 +34,16 @@ export const NexusAuroraBackground: React.FC<NexusAuroraBackgroundProps> = ({
   }, [active]);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return undefined;
-    const context = canvas.getContext('2d', { alpha: true, desynchronized: true });
-    if (!context) return undefined;
+    const rawCanvas = canvasRef.current;
+    if (!rawCanvas) return undefined;
+    const canvas: HTMLCanvasElement = rawCanvas;
+    const rawContext = canvas.getContext('2d', { alpha: true, desynchronized: true });
+    if (!rawContext) return undefined;
+    const context: CanvasRenderingContext2D = rawContext;
 
-    const parent = canvas.parentElement;
-    if (!parent) return undefined;
+    const rawParent = canvas.parentElement;
+    if (!rawParent) return undefined;
+    const parent: HTMLElement = rawParent;
 
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let width = 0;

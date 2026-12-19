@@ -25,6 +25,7 @@ from nexus.domain.ports.process_supervisor import ProcessSupervisorPort
 @dataclass
 class LogBuffer:
     """Ring buffer for process output."""
+
     max_lines: int
     stdout: collections.deque = field(default_factory=lambda: collections.deque(maxlen=1000))
     stderr: collections.deque = field(default_factory=lambda: collections.deque(maxlen=1000))
@@ -55,6 +56,7 @@ class LogBuffer:
 @dataclass
 class ProcessHandle:
     """Runtime handle for a managed subprocess."""
+
     info: ProcessInfo
     process: asyncio.subprocess.Process
     log_buffer: LogBuffer
@@ -317,7 +319,8 @@ class ProcessSupervisorAdapter(ProcessSupervisorPort):
             to_remove = [
                 pid
                 for pid, handle in self._processes.items()
-                if handle.info.status in (ProcessStatus.EXITED, ProcessStatus.TERMINATED, ProcessStatus.FAILED)
+                if handle.info.status
+                in (ProcessStatus.EXITED, ProcessStatus.TERMINATED, ProcessStatus.FAILED)
                 and handle.info.exited_at is not None
                 and (now - handle.info.exited_at) > max_age_seconds
             ]

@@ -2,28 +2,23 @@
 Tests for Extended Thinking Mode in ProcessMessageUseCase.
 """
 
+from unittest.mock import AsyncMock
+
 import pytest
-import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
 
 from nexus.application.cortex.process_message import ProcessMessageUseCase
-from nexus.domain.entities.conversation import Conversation, MessageRole
-from nexus.domain.entities.memory import Memory, MemoryType
-from nexus.domain.entities.thought import Thought, ThoughtType
-from nexus.domain.ports.llm_provider import LLMProvider
-from nexus.domain.ports.memory_repository import MemoryRepository, ShortTermMemory
-from nexus.domain.ports.tool_registry import ToolRegistry
-from nexus.domain.ports.prompt_store import PromptStore
-from nexus.domain.ports.prompt_cache import PromptCache
-from nexus.domain.ports.observability import Metrics, Tracer
+from nexus.domain.ports.cost_tracker import CostTracker
 from nexus.domain.ports.event_bus import EventBus
 from nexus.domain.ports.execution import ToolExecutor
-from nexus.domain.ports.workspace_repository import WorkspaceRepository
+from nexus.domain.ports.llm_provider import LLMProvider
+from nexus.domain.ports.memory_repository import MemoryRepository, ShortTermMemory
+from nexus.domain.ports.observability import Metrics, Tracer
 from nexus.domain.ports.project_repository import ProjectRepository
-from nexus.domain.ports.cost_tracker import CostTracker
-from nexus.domain.ports.quota import QuotaService
+from nexus.domain.ports.prompt_cache import PromptCache
+from nexus.domain.ports.prompt_store import PromptStore
+from nexus.domain.ports.tool_registry import ToolRegistry
+from nexus.domain.ports.workspace_repository import WorkspaceRepository
 from nexus.domain.value_objects.ai_guardrails import GuardrailPolicy
-from nexus.domain.value_objects.clock import utc_now
 
 
 class TestExtendedThinkingMode:
@@ -87,7 +82,9 @@ class TestExtendedThinkingMode:
         assert profile.thinking_budget == 2000
 
         # Test extended_thinking overrides low effort
-        profile = build_execution_profile("task", requested_effort="fast", thinking_effort="low", extended_thinking=True)
+        profile = build_execution_profile(
+            "task", requested_effort="fast", thinking_effort="low", extended_thinking=True
+        )
         assert profile.thinking_budget >= 1000
 
     @pytest.mark.asyncio
@@ -149,7 +146,6 @@ class TestExtendedThinkingMode:
     @pytest.mark.asyncio
     async def test_effort_to_thinking_effort_mapping(self):
         """Test that effective effort maps to thinking effort correctly."""
-        from nexus.application.cortex.process_message import ProcessMessageUseCase
 
         effort_map = {"fast": "low", "balanced": "medium", "deep": "high", "max": "max"}
 
@@ -160,12 +156,12 @@ class TestExtendedThinkingMode:
     @pytest.mark.asyncio
     async def test_streaming_thinking_effort_param(self):
         """Test that thinking_effort is passed through streaming endpoint."""
-        from nexus.infrastructure.api.routes.chat import chat_stream
         # This test verifies the parameter is accepted and passed through
         # Full integration test would require running FastAPI app
 
         # Verify the parameter exists in ChatRequest model
         from nexus.infrastructure.api.routes.chat import ChatRequest
+
         req = ChatRequest(message="test", thinking_effort="high")
         assert req.thinking_effort == "high"
 

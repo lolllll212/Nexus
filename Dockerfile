@@ -37,7 +37,6 @@ COPY config/ ./config/
 
 # Copy compiled production UI assets from Stage 1
 COPY --from=ui-builder /frontend/dist/ ./frontend/dist/
-COPY --from=ui-builder /frontend/dist/ ./frontend/
 
 # Run as an unprivileged user. The workspace stays writable because the agent's
 # file tools work inside it; /app/data is the durable state volume.
@@ -59,7 +58,7 @@ STOPSIGNAL SIGTERM
 EXPOSE 8000
 
 HEALTHCHECK --interval=20s --timeout=5s --start-period=10s --retries=3 \
-  CMD-SHELL curl -f "http://localhost:${PORT:-8000}/healthz" || exit 1
+  CMD sh -c 'curl -f "http://localhost:${PORT:-8000}/healthz" || exit 1'
 
 # Honor $PORT (Render, Railway) and fall back to 8000 locally. One worker:
 # the default in-memory event bus and session state live in this process.

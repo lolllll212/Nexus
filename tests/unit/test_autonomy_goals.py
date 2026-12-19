@@ -480,12 +480,15 @@ def test_autonomy_loop_handles_step_exception():
 
 def test_autonomy_loop_enforces_deadline():
     from datetime import timedelta
+
     from nexus.domain.value_objects.clock import utc_now
 
     repo = InMemoryGoalRepository()
     policy = DefaultAutonomyPolicy(rate_limiter=SlidingWindowRateLimiter(), hourly_budget=0)
     past = utc_now() - timedelta(hours=2)
-    goal = asyncio.run(CreateGoalUseCase(repo).execute("past task", "t1", "u1", 5, requires_approval=False, deadline=past))
+    goal = asyncio.run(
+        CreateGoalUseCase(repo).execute("past task", "t1", "u1", 5, requires_approval=False, deadline=past)
+    )
     goal.mark_active("u1")
 
     executor = _CountingExecutor()
@@ -519,9 +522,8 @@ def test_approve_goal_respects_max_active():
     create_uc = CreateGoalUseCase(repo, max_active=0)  # no ceiling at creation
     approve_uc = ApproveGoalUseCase(repo, max_active=1)  # ceiling at approval
 
-    g1 = asyncio.run(create_uc.execute("g1", "t1", "u1", 3, requires_approval=False))
+    asyncio.run(create_uc.execute("g1", "t1", "u1", 3, requires_approval=False))
     g2 = asyncio.run(create_uc.execute("g2", "t1", "u1", 3, requires_approval=True))
 
     with pytest.raises(QuotaExceededError):
         asyncio.run(approve_uc.execute(g2.id, "t1", "admin"))
-

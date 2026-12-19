@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { nexusChatStream, nexusJson, type ChatStreamEvent, type CompactionReport, undoFileOperation, editSystemPrompt } from '../api';
 import {
@@ -65,6 +64,7 @@ interface QueuedChatCommand {
   model: string;
   capabilities: ChatCapabilities;
   sessionId: string;
+  imageUrls?: string[];
 }
 
 interface CheckpointRecord {
@@ -559,10 +559,11 @@ export function useStandaloneChatController() {
             if (event.type === 'tool_call' && event.tool_id) toolsUsed.add(event.tool_id);
 
             if (event.type === 'checkpoint' && event.step != null) {
+              const step = event.step;
               setCheckpoints((prev) => [
                 ...prev,
                 {
-                  step: event.step,
+                  step,
                   tool_id: event.tool_id || 'tool',
                   tool_name: event.tool_name || 'tool',
                   target: event.target ?? null,
@@ -575,7 +576,8 @@ export function useStandaloneChatController() {
             }
 
             if (event.type === 'artifact' && event.artifact) {
-              setArtifacts((prev) => [...prev, event.artifact]);
+              const artifact = event.artifact;
+              setArtifacts((prev) => [...prev, artifact]);
             }
 
             // Context compaction is visible while it happens: the backend emits

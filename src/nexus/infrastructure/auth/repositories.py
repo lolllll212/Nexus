@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
+from dataclasses import replace
 from datetime import datetime
-from typing import Any
 
 from nexus.domain.auth import (
     APIKey,
@@ -18,7 +18,6 @@ from nexus.domain.auth import (
     OrganizationMember,
     Project,
     ProjectMember,
-    Role,
     Session,
     User,
 )
@@ -199,7 +198,9 @@ class InMemoryProjectRepository(ProjectRepository):
         return self._projects.get(project_id)
 
     async def get_by_org(self, org_id: str, include_archived: bool = False) -> list[Project]:
-        projects = [self._projects[pid] for pid in self._org_projects.get(org_id, []) if pid in self._projects]
+        projects = [
+            self._projects[pid] for pid in self._org_projects.get(org_id, []) if pid in self._projects
+        ]
         if not include_archived:
             projects = [p for p in projects if p.archived_at is None]
         return projects
@@ -246,7 +247,9 @@ class InMemoryProjectMemberRepository(ProjectMemberRepository):
         return self._members.get(member_id)
 
     async def get_members(self, project_id: str) -> list[ProjectMember]:
-        return [self._members[mid] for mid in self._project_members.get(project_id, []) if mid in self._members]
+        return [
+            self._members[mid] for mid in self._project_members.get(project_id, []) if mid in self._members
+        ]
 
     async def get_user_projects(self, user_id: str) -> list[ProjectMember]:
         return [self._members[mid] for mid in self._user_projects.get(user_id, []) if mid in self._members]
@@ -307,8 +310,8 @@ class InMemoryAPIKeyRepository(APIKeyRepository):
     async def revoke(self, key_id: str) -> bool:
         async with self._lock:
             key = self._keys.get(key_id)
-            if key:
-                key.revoked_at = datetime.utcnow()
+            if key and key.revoked_at is None:
+                self._keys[key_id] = replace(key, revoked_at=datetime.utcnow())
                 return True
         return False
 
@@ -359,8 +362,8 @@ class InMemorySessionRepository(SessionRepository):
     async def revoke(self, session_id: str) -> bool:
         async with self._lock:
             session = self._sessions.get(session_id)
-            if session:
-                session.revoked_at = datetime.utcnow()
+            if session and session.revoked_at is None:
+                self._sessions[session_id] = replace(session, revoked_at=datetime.utcnow())
                 self._access_token_index.pop(session.access_token, None)
                 self._refresh_token_index.pop(session.refresh_token, None)
                 return True
@@ -369,21 +372,24 @@ class InMemorySessionRepository(SessionRepository):
     async def revoke_user_sessions(self, user_id: str, except_session: str | None = None) -> int:
         async with self._lock:
             count = 0
+            now = datetime.utcnow()
             for sid in self._user_sessions.get(user_id, []):
                 if sid != except_session and sid in self._sessions:
-                    self._sessions[sid].revoked_at = datetime.utcnow()
-                    self._access_token_index.pop(self._sessions[sid].access_token, None)
-                    self._refresh_token_index.pop(self._sessions[sid].refresh_token, None)
-                    count += 1
+                    session = self._sessions[sid]
+                    if session.revoked_at is None:
+                        self._sessions[sid] = replace(session, revoked_at=now)
+                        self._access_token_index.pop(session.access_token, None)
+                        self._refresh_token_index.pop(session.refresh_token, None)
+                        count += 1
             return count
 
     async def cleanup_expired(self) -> int:
         async with self._lock:
             count = 0
             now = datetime.utcnow()
-            for session in list(self._sessions.values()):
+            for sid, session in list(self._sessions.items()):
                 if session.expires_at < now and not session.revoked_at:
-                    session.revoked_at = now
+                    self._sessions[sid] = replace(session, revoked_at=now)
                     self._access_token_index.pop(session.access_token, None)
                     self._refresh_token_index.pop(session.refresh_token, None)
                     count += 1
@@ -417,18 +423,18 @@ class InMemoryAuditLogRepository(AuditLogRepository):
             logs = self._logs
 
             if organization_id:
-                logs = [l for l in logs if l.organization_id == organization_id]
+                logs = [entry for entry in logs if entry.organization_id == organization_id]
             if user_id:
-                logs = [l for l in logs if l.user_id == user_id]
+                logs = [entry for entry in logs if entry.user_id == user_id]
             if action:
-                logs = [l for l in logs if l.action == action]
+                logs = [entry for entry in logs if entry.action == action]
             if resource_type:
-                logs = [l for l in logs if l.resource_type == resource_type]
+                logs = [entry for entry in logs if entry.resource_type == resource_type]
             if start_date:
-                logs = [l for l in logs if l.created_at >= start_date]
+                logs = [entry for entry in logs if entry.created_at >= start_date]
             if end_date:
-                logs = [l for l in logs if l.created_at <= end_date]
+                logs = [entry for entry in logs if entry.created_at <= end_date]
 
             # Sort by created_at descending
-            logs.sort(key=lambda l: l.created_at, reverse=True)
+            logs.sort(key=lambda entry: entry.created_at, reverse=True)
             return logs[offset : offset + limit]

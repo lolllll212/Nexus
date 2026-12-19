@@ -1,7 +1,5 @@
-version: '3.8'
-
 # NEXUS Training Ecosystem - Safe Distributed Training
-# Run with: docker-compose -f training/docker-compose.yml up
+# Run with: docker compose -f training/docker-compose.yml up
 
 services:
   # ==========================================================================
@@ -61,7 +59,6 @@ services:
         reservations:
           memory: 256M
           cpus: '0.5'
-    deploy:
       restart_policy:
         condition: on-failure
         delay: 5s
@@ -170,7 +167,6 @@ services:
         reservations:
           memory: 2G
           cpus: '1.0'
-    deploy:
       restart_policy:
         condition: on-failure
         delay: 10s
@@ -213,9 +209,9 @@ services:
   model-registry:
     image: mlflow/mlflow:2.8.0
     container_name: nexus-model-registry
-    command: mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri postgresql://nexus:nexus@postgres:5432/nexus --default-artifact-root s3://nexus-models/
+    command: mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri postgresql://nexus:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/nexus --default-artifact-root s3://nexus-models/
     environment:
-      - MLFLOW_TRACKING_URI=postgresql://nexus:nexus@postgres:5432/nexus
+      - MLFLOW_TRACKING_URI=postgresql://nexus:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/nexus
       - AWS_ACCESS_KEY_ID_FILE=/run/secrets/minio_access_key
       - AWS_SECRET_ACCESS_KEY_FILE=/run/secrets/minio_secret_key
       - MLFLOW_S3_ENDPOINT_URL=http://minio:9000
@@ -409,7 +405,7 @@ services:
     image: vault:1.14
     container_name: nexus-vault
     environment:
-      - VAULT_DEV_ROOT_TOKEN_ID=root-token
+      - VAULT_DEV_ROOT_TOKEN_ID=${VAULT_DEV_ROOT_TOKEN_ID:?set VAULT_DEV_ROOT_TOKEN_ID}
       - VAULT_DEV_LISTEN_ADDRESS=0.0.0.0:8200
     cap_add:
       - IPC_LOCK
@@ -420,8 +416,6 @@ services:
     ports:
       - "8200:8200"
     restart: unless-stopped
-    cap_add:
-      - IPC_LOCK
 
   # ==========================================================================
   # Cert Manager - TLS certificates
@@ -455,8 +449,8 @@ services:
       - AWS_SECRET_ACCESS_KEY_FILE=/run/secrets/minio_secret_key
     volumes:
       - nexus-postgres-data:/var/lib/postgresql/data:ro
-      - nexus-redis-data:/data:ro
-      - nexus-minio-data:/data:ro
+      - nexus-redis-data:/backup/redis:ro
+      - nexus-minio-data:/backup/minio:ro
     networks:
       - nexus-internal
     deploy:
@@ -507,15 +501,6 @@ volumes:
       o: bind
   nexus-redis-data:
   nexus-postgres-data:
-  nexus-mlflow:
-  nexus-minio-data:
-  nexus-prometheus-data:
-  nexus-grafana-data:
-  nexus-alertmanager-data:
-  nexus-loki-data:
-  nexus-jaeger-data:
-  nexus-vault-data:
-  nexus-redis-data:
   nexus-mlflow:
   nexus-minio-data:
   nexus-prometheus-data:

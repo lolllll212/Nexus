@@ -27,6 +27,8 @@ NATIVE_DIR = ROOT / "scripts" / "native"
 BIN_DIR = NATIVE_DIR / "bin"
 RUST_DIR = NATIVE_DIR / "nexus_fast_exec"
 RUST_MANIFEST = RUST_DIR / "Cargo.toml"
+RUST_CORE_DIR = NATIVE_DIR / "nexus_native_core"
+RUST_CORE_MANIFEST = RUST_CORE_DIR / "Cargo.toml"
 C_SOURCE = NATIVE_DIR / "nexus_exec_native" / "nexus_exec_native.c"
 IS_WINDOWS = os.name == "nt"
 IS_MACOS = sys.platform == "darwin"
@@ -86,6 +88,43 @@ def build_rust(*, release: bool, best_effort: bool) -> Path | None:
     return target
 
 
+def _core_lib_name() -> str:
+    if IS_WINDOWS:
+        return "nexus_native_core.dll"
+    if IS_MACOS:
+        return "libnexus_native_core.dylib"
+    return "libnexus_native_core.so"
+
+
+def build_rust_core(*, release: bool, best_effort: bool) -> Path | None:
+    cargo = _find_cargo()
+    if not cargo:
+        message = "cargo not found on PATH; skip rust core"
+        if best_effort:
+            print(f"[native] skip rust core: {message}")
+            return None
+        raise SystemExit(f"[native] {message}")
+    if not RUST_CORE_MANIFEST.exists():
+        return None
+    command = [cargo, "build", "--offline", "--manifest-path", str(RUST_CORE_MANIFEST)]
+    if release:
+        command.append("--release")
+    print("[native] " + " ".join(command))
+    result = subprocess.run(command, cwd=str(ROOT))
+    if result.returncode != 0:
+        raise SystemExit(f"[native] cargo core build failed with {result.returncode}")
+    profile = "release" if release else "debug"
+    lib_name = _core_lib_name()
+    source = RUST_CORE_DIR / "target" / profile / lib_name
+    if not source.exists():
+        raise SystemExit(f"[native] built core library not found: {source}")
+    BIN_DIR.mkdir(parents=True, exist_ok=True)
+    target = BIN_DIR / lib_name
+    shutil.copy2(source, target)
+    print(f"[native] rust core library -> {target}")
+    return target
+
+
 def _c_output_name() -> str:
     if IS_WINDOWS:
         return "nexus_exec_native.dll"
@@ -137,6 +176,7 @@ def main() -> int:
     outputs: list[Path | None] = []
     if not args.c_only:
         outputs.append(build_rust(release=not args.debug, best_effort=args.best_effort))
+        outputs.append(build_rust_core(release=not args.debug, best_effort=args.best_effort))
     if not args.rust_only:
         outputs.append(build_c(best_effort=args.best_effort))
     built = [path for path in outputs if path is not None]

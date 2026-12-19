@@ -337,7 +337,7 @@ def search_knowledge(query: str, limit: int = 5) -> list[dict[str, Any]]:
             }
         )
 
-    hits.sort(key=lambda h: h["score"], reverse=True)
+    hits.sort(key=lambda h: (h["match"], h["score"]), reverse=True)
     return hits[:limit]
 
 

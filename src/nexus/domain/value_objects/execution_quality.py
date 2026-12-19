@@ -1126,9 +1126,7 @@ def _sub_calls_of(text: str) -> list[dict[str, Any]]:
     if not isinstance(calls, list):
         return []
     return [
-        entry
-        for entry in calls
-        if isinstance(entry, Mapping) and str(entry.get("tool") or "").strip()
+        dict(entry) for entry in calls if isinstance(entry, Mapping) and str(entry.get("tool") or "").strip()
     ]
 
 
@@ -1176,9 +1174,7 @@ def _contradicting_failure(observations: Sequence[str]) -> str | None:
         # A failed sub-call inside a script is only resolved by a later
         # success of that same tool (or verification). An unrelated read that
         # happened afterwards did not fix the failed edit.
-        strict_sub_call = bool(
-            isinstance(payload_data, dict) and payload_data.get("nexus_sub_call")
-        )
+        strict_sub_call = bool(isinstance(payload_data, dict) and payload_data.get("nexus_sub_call"))
         superseded = False
         for later_index, later_text in entries:
             if later_index <= index:
@@ -1712,16 +1708,8 @@ def assess_response_quality(
     lower = candidate.lower()
     brief = profile.brief
     observation_texts = _observation_texts(observations)
-    sub_call_tools = [
-        str(entry.get("tool"))
-        for text in observation_texts
-        for entry in _sub_calls_of(text)
-    ]
-    tools = tuple(
-        dict.fromkeys(
-            [str(tool) for tool in tools_used if str(tool)] + sub_call_tools
-        )
-    )
+    sub_call_tools = [str(entry.get("tool")) for text in observation_texts for entry in _sub_calls_of(text)]
+    tools = tuple(dict.fromkeys([str(tool) for tool in tools_used if str(tool)] + sub_call_tools))
     tool_set = set(tools)
     word_count = len(re.findall(r"\S+", candidate))
     issues: list[QualityIssue] = []

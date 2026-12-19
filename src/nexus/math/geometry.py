@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any, List, Optional, Tuple, Union
+from typing import List, Tuple, Union
 
 import numpy as np
 import numpy.linalg as la
@@ -23,24 +23,25 @@ logger = logging.getLogger(__name__)
 @dataclass
 class Multivector:
     """Multivector in geometric algebra.
-    
+
     Stores components for each grade:
     - Grade 0: scalar
     - Grade 1: vector
     - Grade 2: bivector
     - Grade 3: trivector (pseudoscalar in 3D)
     """
+
     scalar: float = 0.0
     vector: np.ndarray = None  # shape (n,)
     bivector: np.ndarray = None  # shape (n, n) antisymmetric
     trivector: float = 0.0  # pseudoscalar in 3D
-    
+
     def __post_init__(self):
         if self.vector is None:
             self.vector = np.zeros(3)
         if self.bivector is None:
             self.bivector = np.zeros((3, 3))
-    
+
     def __add__(self, other: "Multivector") -> "Multivector":
         return Multivector(
             scalar=self.scalar + other.scalar,
@@ -48,7 +49,7 @@ class Multivector:
             bivector=self.bivector + other.bivector,
             trivector=self.trivector + other.trivector,
         )
-    
+
     def __mul__(self, other: Union["Multivector", float]) -> "Multivector":
         if isinstance(other, (int, float)):
             return Multivector(
@@ -58,10 +59,10 @@ class Multivector:
                 trivector=self.trivector * other,
             )
         return geometric_product(self, other)
-    
+
     def __rmul__(self, other: float) -> "Multivector":
         return self.__mul__(other)
-    
+
     def __neg__(self) -> "Multivector":
         return Multivector(
             scalar=-self.scalar,
@@ -69,7 +70,7 @@ class Multivector:
             bivector=-self.bivector,
             trivector=-self.trivector,
         )
-    
+
     def grade(self, k: int) -> Union[float, np.ndarray]:
         """Extract grade-k component."""
         if k == 0:
@@ -81,7 +82,7 @@ class Multivector:
         elif k == 3:
             return self.trivector
         return 0
-    
+
     def reverse(self) -> "Multivector":
         """Reverse (reversion) - reverses order of basis vectors."""
         return Multivector(
@@ -90,11 +91,11 @@ class Multivector:
             bivector=-self.bivector,
             trivector=-self.trivector,
         )
-    
+
     def norm(self) -> float:
         """Norm squared."""
         return self.scalar**2 + np.sum(self.vector**2) + 0.5 * np.sum(self.bivector**2) + self.trivector**2
-    
+
     def normalized(self) -> "Multivector":
         """Normalize multivector."""
         n = np.sqrt(self.norm())
@@ -119,36 +120,46 @@ e23 = np.array([[0, 0, 0], [0, 0, 1], [0, -1, 0]])
 e31 = np.array([[0, 0, -1], [0, 0, 0], [1, 0, 0]])
 
 # Pseudoscalar
-I3 = np.array([[[0, 0, 0], [0, 0, 0], [0, 0, 0]],
-               [[0, 0, 0], [0, 0, 0], [0, 0, 0]],
-               [[0, 0, 0], [0, 0, 0], [0, 0, 0]]])  # Placeholder
+I3 = np.array(
+    [[[0, 0, 0], [0, 0, 0], [0, 0, 0]], [[0, 0, 0], [0, 0, 0], [0, 0, 0]], [[0, 0, 0], [0, 0, 0], [0, 0, 0]]]
+)  # Placeholder
 
 
 def geometric_product(a: Multivector, b: Multivector) -> Multivector:
     """Geometric product of two multivectors in 3D.
-    
+
     AB = A·B + A∧B (inner + outer product)
     """
     # Scalar part
-    scalar = (a.scalar * b.scalar + 
-              np.dot(a.vector, b.vector) -
-              0.5 * np.trace(a.bivector @ b.bivector.T) +
-              a.trivector * b.trivector)
-    
+    scalar = (
+        a.scalar * b.scalar
+        + np.dot(a.vector, b.vector)
+        - 0.5 * np.trace(a.bivector @ b.bivector.T)
+        + a.trivector * b.trivector
+    )
+
     # Vector part
-    vector = (a.scalar * b.vector + b.scalar * a.vector +
-              cross(a.vector, b.vector) +
-              a.trivector * b.vector - b.trivector * a.vector)
-    
+    vector = (
+        a.scalar * b.vector
+        + b.scalar * a.vector
+        + cross(a.vector, b.vector)
+        + a.trivector * b.vector
+        - b.trivector * a.vector
+    )
+
     # Bivector part
-    bivector = (a.scalar * b.bivector + b.scalar * a.bivector +
-                outer(a.vector, b.vector) - outer(b.vector, a.vector))
-    
+    bivector = (
+        a.scalar * b.bivector + b.scalar * a.bivector + outer(a.vector, b.vector) - outer(b.vector, a.vector)
+    )
+
     # Trivector part
-    trivector = (a.scalar * b.trivector + b.scalar * a.trivector +
-                 np.dot(a.vector, cross(b.vector, e3)) * e3[2] +
-                 np.dot(b.vector, cross(a.vector, e3)) * e3[2])  # Simplified
-    
+    trivector = (
+        a.scalar * b.trivector
+        + b.scalar * a.trivector
+        + np.dot(a.vector, cross(b.vector, e3)) * e3[2]
+        + np.dot(b.vector, cross(a.vector, e3)) * e3[2]
+    )  # Simplified
+
     return Multivector(scalar, vector, bivector, trivector)
 
 
@@ -169,10 +180,12 @@ def cross(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 def dot(a: Multivector, b: Multivector) -> float:
     """Scalar product of multivectors."""
-    return (a.scalar * b.scalar + 
-            np.dot(a.vector, b.vector) + 
-            0.5 * np.trace(a.bivector @ b.bivector.T) +
-            a.trivector * b.trivector)
+    return (
+        a.scalar * b.scalar
+        + np.dot(a.vector, b.vector)
+        + 0.5 * np.trace(a.bivector @ b.bivector.T)
+        + a.trivector * b.trivector
+    )
 
 
 def wedge(a: Multivector, b: Multivector) -> Multivector:
@@ -245,12 +258,14 @@ def rotate_vector(v: np.ndarray, rotor: Multivector) -> np.ndarray:
     def mul(a: np.ndarray, b: np.ndarray) -> np.ndarray:
         aw, ax, ay, az = a
         bw, bx, by, bz = b
-        return np.array([
-            aw * bw - ax * bx - ay * by - az * bz,
-            aw * bx + ax * bw + ay * bz - az * by,
-            aw * by - ax * bz + ay * bw + az * bx,
-            aw * bz + ax * by - ay * bx + az * bw,
-        ])
+        return np.array(
+            [
+                aw * bw - ax * bx - ay * by - az * bz,
+                aw * bx + ax * bw + ay * bz - az * by,
+                aw * by - ax * bz + ay * bw + az * bx,
+                aw * bz + ax * by - ay * bx + az * bw,
+            ]
+        )
 
     return mul(mul(w, np.array([0.0, *v])), conj)[1:]
 
@@ -265,30 +280,31 @@ def translator(vector: np.ndarray) -> Multivector:
 @dataclass
 class GeometricAlgebra:
     """Geometric Algebra context for a given dimension."""
+
     dimension: int = 3
     signature: Tuple[int, ...] = (1, 1, 1)  # Euclidean
-    
+
     def __post_init__(self):
         self.dim = self.dimension
         self.sig = self.signature
-    
+
     def vector(self, components: List[float]) -> Multivector:
         """Create vector from components."""
         return Multivector(vector=np.array(components, dtype=float))
-    
+
     def bivector(self, components: np.ndarray) -> Multivector:
         """Create bivector from antisymmetric matrix."""
         return Multivector(bivector=components)
-    
+
     def rotor(self, angle: float, plane: Tuple[int, int]) -> Multivector:
         """Create rotor for rotation in plane."""
         # Simplified
-        return Multivector(scalar=np.cos(angle/2))
-    
+        return Multivector(scalar=np.cos(angle / 2))
+
     def translator(self, vector: np.ndarray) -> Multivector:
         """Create translator."""
         return translator(vector)
-    
+
     def motor(self, rotor: Multivector, translator: Multivector) -> Multivector:
         """Combine rotor and translator into motor."""
         return geometric_product(rotor, translator)
@@ -299,9 +315,11 @@ def vector(*components: float) -> Multivector:
     """Create vector from components."""
     return Multivector(vector=np.array(components, dtype=float))
 
+
 def bivector_from_vectors(a: np.ndarray, b: np.ndarray) -> Multivector:
     """Create bivector from two vectors (a ∧ b)."""
     return Multivector(bivector=outer(a, b))
+
 
 def rotor_3d(angle: float, axis: np.ndarray) -> Multivector:
     """3D rotor for rotation by angle around axis."""
@@ -311,30 +329,26 @@ def rotor_3d(angle: float, axis: np.ndarray) -> Multivector:
 # 2D Geometric Algebra (complex numbers isomorphic)
 class ComplexGA:
     """2D Geometric Algebra (isomorphic to complex numbers)."""
-    
+
     def __init__(self, real: float = 0, imag: float = 0):
         self.real = real
         self.imag = imag
-    
+
     def __mul__(self, other: "ComplexGA") -> "ComplexGA":
         return ComplexGA(
-            self.real * other.real - self.imag * other.imag,
-            self.real * other.imag + self.imag * other.real
+            self.real * other.real - self.imag * other.imag, self.real * other.imag + self.imag * other.real
         )
-    
+
     def __add__(self, other: "ComplexGA") -> "ComplexGA":
         return ComplexGA(self.real + other.real, self.imag + other.imag)
-    
+
     def conjugate(self) -> "ComplexGA":
         return ComplexGA(self.real, -self.imag)
-    
+
     def norm(self) -> float:
         return self.real**2 + self.imag**2
-    
+
     def rotate(self, angle: float) -> "ComplexGA":
         """Rotate by angle."""
         c, s = np.cos(angle), np.sin(angle)
-        return ComplexGA(
-            self.real * c - self.imag * s,
-            self.real * s + self.imag * c
-        )
+        return ComplexGA(self.real * c - self.imag * s, self.real * s + self.imag * c)

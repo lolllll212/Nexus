@@ -39,7 +39,6 @@ from nexus.application.cortex.react_prompt import (
     REACT_CASUAL_PROMPT_NAME,
     REACT_PROMPT_NAME,
     REACT_SYSTEM_PROMPT,
-    REACT_THINKING_PROMPT,
     get_thinking_prompt,
 )
 from nexus.application.skills.skill_service import SkillService
@@ -52,6 +51,7 @@ from nexus.domain.exceptions import (
     LLMUnavailableError,
     QuotaExceededError,
 )
+from nexus.domain.ports.clarification import ClarificationStore
 from nexus.domain.ports.cognition import ActionPolicyStore
 from nexus.domain.ports.cost_tracker import CostTracker
 from nexus.domain.ports.event_bus import Event, EventBus, EventPriority, EventTopic
@@ -648,6 +648,7 @@ class ProcessMessageUseCase:
         policy_store: ActionPolicyStore | None = None,
         compaction_tracker: CompactionTracker | None = None,
         skill_service: SkillService | None = None,
+        clarification_store: ClarificationStore | None = None,
     ) -> None:
         self._llm = llm
         self._memory_repo = memory_repo
@@ -678,6 +679,7 @@ class ProcessMessageUseCase:
         self._policy_store: ActionPolicyStore | None = policy_store
         self._compaction = compaction_tracker or CompactionTracker()
         self._skill_service = skill_service
+        self._clarification_store: ClarificationStore | None = clarification_store
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self._artifacts: list[dict[str, Any]] = []
         # Undo history: session_id -> list of file operations (most recent last).
@@ -817,7 +819,7 @@ class ProcessMessageUseCase:
             conversation = await self._sessions.get_or_create(session_id, user_id, tenant_id)
             # Apply per-session system prompt override (edit-prompt feature) when
             # the caller did not supply an explicit system prompt.
-            if system_prompt is None:
+            if system_prompt is None and session_id is not None:
                 override = self.get_system_prompt(session_id)
                 if override is not None:
                     system_prompt = override
@@ -2724,13 +2726,9 @@ class ProcessMessageUseCase:
                         # the framed observation is truncated: the compact copy
                         # drops the bulk output and preserves the outcomes and
                         # any outer error.
-                        compact = {
-                            key: value for key, value in result.items() if key != "output"
-                        }
+                        compact = {key: value for key, value in result.items() if key != "output"}
                         observations_for_quality.append(
-                            self._frame_observation(
-                                "run_tool_script", json.dumps(compact, default=str)
-                            )
+                            self._frame_observation("run_tool_script", json.dumps(compact, default=str))
                         )
                     if on_event is not None:
                         await on_event({"type": "observation", "content": observation})
@@ -2760,17 +2758,18 @@ class ProcessMessageUseCase:
                             else:
                                 state_key += ":generic_error"
                         reward = 1.0 if ok else -1.0
-                        await self._policy_store.record_outcome(
-                            state_key,
-                            tool_name,
-                            reward,
-                            succeeded=ok,
-                            context={
-                                "tool_name": tool_name,
-                                "session_id": session_id,
-                                "error": result.get("error") if isinstance(result, dict) else None,
-                            },
-                        )
+                        if self._policy_store is not None:
+                            await self._policy_store.record_outcome(
+                                state_key,
+                                tool_name,
+                                reward,
+                                succeeded=ok,
+                                context={
+                                    "tool_name": tool_name,
+                                    "session_id": session_id,
+                                    "error": result.get("error") if isinstance(result, dict) else None,
+                                },
+                            )
                     except Exception:
                         # RL recording must never break the main loop
                         pass
@@ -2871,9 +2870,12 @@ class ProcessMessageUseCase:
                                     "ts": time.time(),
                                 }
                             )
-                            # Cap history per session.
+                            # Cap history per session and total tracked sessions.
                             if len(self._undo_history[session_id]) > 50:
                                 self._undo_history[session_id] = self._undo_history[session_id][-50:]
+                            while len(self._undo_history) > 256:
+                                oldest_key = next(iter(self._undo_history))
+                                self._undo_history.pop(oldest_key, None)
 
                     return observation
 
@@ -2978,7 +2980,7 @@ class ProcessMessageUseCase:
         # answer; if synthesis fails, say so without leaking tool internals.
         # Either way, preserve the quality-aware ``(answer, report)`` contract
         # and mark the report exhausted so callers see this was a cap hit.
-        report: ResponseQualityReport | None = None
+        fallback_report: ResponseQualityReport | None = None
         try:
             context.append(
                 {
@@ -3008,7 +3010,7 @@ class ProcessMessageUseCase:
             # quality gate, run one or two additional focused refinement turns
             # over the same observations so complex multi-tool answers improve
             # before we give up.
-            report = self._assess_candidate(
+            fallback_report = self._assess_candidate(
                 profile,
                 fallback,
                 tools_used,
@@ -3018,7 +3020,7 @@ class ProcessMessageUseCase:
                 exhausted=False,
             )
             for _ in range(self.QUALITY_REASONING_PASSES):
-                if report.passed:
+                if fallback_report.passed:
                     break
                 context.append(
                     {
@@ -3026,7 +3028,7 @@ class ProcessMessageUseCase:
                         "content": (
                             "The draft answer below did not pass the quality "
                             "gate. Issues: "
-                            + ", ".join(i.code for i in report.blocking_issues)
+                            + ", ".join(i.code for i in fallback_report.blocking_issues)
                             + ". Rewrite a stronger, complete final answer that "
                             "covers every part of the user's request and cites "
                             "the concrete file paths / tool observations above. "
@@ -3046,7 +3048,7 @@ class ProcessMessageUseCase:
                 )
                 if not fallback:
                     break
-                report = self._assess_candidate(
+                fallback_report = self._assess_candidate(
                     profile,
                     fallback,
                     tools_used,
@@ -3061,8 +3063,8 @@ class ProcessMessageUseCase:
                 "completing the synthesis. Please rephrase or narrow the "
                 "question and I'll try again."
             )
-        if report is None:
-            report = self._assess_candidate(
+        if fallback_report is None:
+            fallback_report = self._assess_candidate(
                 profile,
                 fallback,
                 tools_used,
@@ -3073,7 +3075,7 @@ class ProcessMessageUseCase:
             )
         return self._finalize_answer(
             fallback,
-            report,
+            fallback_report,
             profile=profile,
             tools_used=tools_used,
             observations=observations_for_quality,
@@ -3375,7 +3377,8 @@ class ProcessMessageUseCase:
         if thinking_enabled:
             # Map effective_effort to thinking effort level
             effort_map = {"fast": "low", "balanced": "medium", "deep": "high", "max": "max"}
-            thinking_effort = effort_map.get(execution_profile.effective_effort, "medium")
+            eff = execution_profile.effective_effort if execution_profile is not None else "balanced"
+            thinking_effort = effort_map.get(eff, "medium")
             sys_msgs.append({"role": "system", "content": get_thinking_prompt(thinking_effort)})
 
         # System messages always precede the conversation so providers can
@@ -3731,27 +3734,10 @@ class ProcessMessageUseCase:
         timeout: float = 300.0,
     ) -> str:
         """Wait for user to answer a clarification question."""
-        from nexus.infrastructure.api.routes.chat import (
-            _pending_questions as pending_questions,
-        )
-        from nexus.infrastructure.api.routes.chat import (
-            _question_answers as question_answers,
-        )
-
+        if self._clarification_store is None:
+            return "[UNAVAILABLE] Clarification store not configured"
         key = f"{tenant_id}:{session_id}:{response_id}"
-        event = asyncio.Event()
-        pending_questions[key] = event
-
-        try:
-            await asyncio.wait_for(event.wait(), timeout=timeout)
-            answer = question_answers.pop(key, "")
-            pending_questions.pop(key, None)
-            return answer
-        except asyncio.TimeoutError:
-            pending_questions.pop(key, None)
-            return "[TIMEOUT] User did not respond in time"
-        finally:
-            pending_questions.pop(key, None)
+        return await self._clarification_store.wait_for_answer(key, timeout=timeout)
 
     async def _summarize_context(
         self,

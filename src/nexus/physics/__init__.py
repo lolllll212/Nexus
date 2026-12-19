@@ -10,10 +10,23 @@ Core physics simulation capabilities:
 - Statistical mechanics
 """
 
-from nexus.physics.classical import ClassicalMechanics, HamiltonianSystem, LagrangianSystem, harmonic_oscillator, State
-from nexus.physics.integrators import SymplecticIntegrator, VerletIntegrator, LeapfrogIntegrator, RungeKutta4, RungeKutta45, IntegratorFactory
-from nexus.physics.rigid_body import RigidBody, RigidBodySystem, Contact
+from nexus.physics.classical import (
+    ClassicalMechanics,
+    HamiltonianSystem,
+    LagrangianSystem,
+    State,
+    harmonic_oscillator,
+)
 from nexus.physics.differentiable import DifferentiablePhysics, DiffSim
+from nexus.physics.integrators import (
+    IntegratorFactory,
+    LeapfrogIntegrator,
+    RungeKutta4,
+    RungeKutta45,
+    SymplecticIntegrator,
+    VerletIntegrator,
+)
+from nexus.physics.rigid_body import Contact, RigidBody, RigidBodySystem
 
 __all__ = [
     "ClassicalMechanics",

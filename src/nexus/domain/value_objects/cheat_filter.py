@@ -673,9 +673,7 @@ def build_change_certificate(
     }
     if smt_obligations:
         info["smt_obligations"] = len(smt_obligations)
-        info["smt_proved"] = sum(
-            1 for item in smt_obligations if item.status is Verdict.PROVED
-        )
+        info["smt_proved"] = sum(1 for item in smt_obligations if item.status is Verdict.PROVED)
     if subject:
         info["subject"] = subject
     if metadata:

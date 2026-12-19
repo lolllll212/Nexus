@@ -71,7 +71,7 @@ def test_mcp_subprocess_handshake_and_ping(mcp_server_process):
     assert resp.get("id") == 1
     result = resp.get("result", {})
     assert result.get("protocolVersion") == "2024-11-05"
-    assert result.get("serverInfo", {}).get("name") == "idle"
+    assert result.get("serverInfo", {}).get("name") == "nexus"
     assert result.get("serverInfo", {}).get("version") == "1.0.0"
     assert "tools" in result.get("capabilities", {})
     assert "resources" in result.get("capabilities", {})
@@ -489,9 +489,7 @@ def test_nexus_web_search_formats_the_results(monkeypatch):
 
     monkeypatch.setattr(nexus_mcp, "_nexus_api", fake_api)
 
-    result = nexus_mcp.handle_tool_call(
-        "nexus_web_search", {"query": "dav school bhabua", "max_results": 3}
-    )
+    result = nexus_mcp.handle_tool_call("nexus_web_search", {"query": "dav school bhabua", "max_results": 3})
 
     assert "source: searxng" in result
     assert "DAV School Jaddupur (Bhabua)." in result

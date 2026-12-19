@@ -11,7 +11,7 @@ import type {
 
 const configuredKey = import.meta.env.VITE_NEXUS_API_KEY as string | undefined;
 const API_KEY_STORAGE_KEY = 'nexus_api_key';
-const DEFAULT_API_KEY = 'sk-local-dev';
+const DEFAULT_API_KEY = import.meta.env.DEV ? 'sk-local-dev' : '';
 
 function getStoredApiKey(): string | null {
   try {

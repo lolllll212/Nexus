@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Sequence
+from typing import Literal
 
 from nexus.domain.entities.goal import (
     CheckResult,
@@ -99,6 +99,7 @@ class RPEGoalEvaluator(GoalEvaluatorPort):
             residual_trend = abs(avg_rpe) - abs(prev_avg_rpe)
 
         # Recommendation logic with hysteresis (§4.2)
+        recommendation: Literal["continue", "replan", "pivot", "abandon"]
         if abs(avg_rpe) <= self._rpe_tolerance and (state_change or progress >= 0.7):
             recommendation = "continue"
             goal.consecutive_stalls = 0
@@ -141,7 +142,10 @@ class RPEGoalEvaluator(GoalEvaluatorPort):
         goal.record_evaluation(evaluation)
 
         # If salience fell below threshold, transition to HABITUATED/ABANDONED
-        if goal.salience < self._prune_thresh and goal.status not in (GoalStatus.COMPLETED, GoalStatus.PIVOTED):
+        if goal.salience < self._prune_thresh and goal.status not in (
+            GoalStatus.COMPLETED,
+            GoalStatus.PIVOTED,
+        ):
             goal.status = GoalStatus.HABITUATED
             goal.log("habituated", f"Pruned by habituation: salience < {self._prune_thresh}")
 

@@ -6,26 +6,28 @@ filesystem protection, and runtime monitoring for safe training execution.
 """
 
 import os
-import sys
+import ipaddress
 import json
+import re
 import asyncio
 import subprocess
 import tempfile
 import shutil
-import resource
+try:
+    import resource
+except ImportError:
+    resource = None  # type: ignore[assignment]
 import signal
 import psutil
 import docker
 import logging
+from collections import defaultdict
 from pathlib import Path
-from typing import Dict, List, Any, Optional, Dict, Set, Callable
-from dataclasses import dataclass, field, asdict
+from typing import Dict, List, Any, Optional, Set, Tuple
+from dataclasses import dataclass, field
 from datetime import datetime
-from contextlib import asynccontextmanager, contextmanager
 from abc import ABC, abstractmethod
-import threading
 import time
-import hashlib
 import secrets
 
 logger = logging.getLogger(__name__)
@@ -66,8 +68,8 @@ class FilesystemPolicy:
     ])
     max_file_size_mb: int = 100
     allowed_extensions: List[str] = field(default_factory=lambda: [
-        ".py", ".txt", ".json", ".yaml", ".yml", ".md", ".txt",
-        ".csv", ".txt", ".log", ".ckpt", ".pt", ".pth"
+        ".py", ".txt", ".json", ".yaml", ".yml", ".md",
+        ".csv", ".log", ".ckpt", ".pt", ".pth"
     ])
     blocked_extensions: List[str] = field(default_factory=lambda: [
         ".exe", ".dll", ".so", ".dylib", ".bin", ".sh", ".bat",
@@ -311,6 +313,9 @@ class ProcessSandbox(SandboxBase):
     
     def _setup_process_limits(self):
         """Setup resource limits for child process."""
+        if resource is None:
+            logger.warning("POSIX resource module unavailable; skipping rlimit enforcement")
+            return
         try:
             # Memory limit
             resource.setrlimit(
@@ -330,7 +335,7 @@ class ProcessSandbox(SandboxBase):
             resource.setrlimit(
                 resource.RLIMIT_FSIZE,
                 (self.config.filesystem_policy.max_file_size_mb * 1024 * 1024,
-                 self.config.resource_limits.max_file_size_mb * 1024 * 1024)
+                 self.config.filesystem_policy.max_file_size_mb * 1024 * 1024)
             )
             
             # Open files limit
@@ -601,7 +606,6 @@ class DockerSandbox(SandboxBase):
             cap_add=["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"],
             user="1000:1000",  # non-root user
             working_dir="/workspace",
-            command="sleep infinity"
         )
         
         self.containers[sandbox_id] = container

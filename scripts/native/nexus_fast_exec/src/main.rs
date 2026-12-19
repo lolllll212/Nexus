@@ -34,6 +34,9 @@ const CLIENT_MAGIC: &[u8; 4] = b"NFX1";
 const MAX_FIELD_BYTES: u64 = 1 << 30; // protocol integrity cap per field (1 GiB)
 const MAX_TOKEN_BYTES: usize = 4096;
 const MAX_WORKERS: usize = 512;
+const SOCKET_IO_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_ACTIVE_CLIENTS_FLOOR: usize = 16;
+const MAX_ACTIVE_CLIENTS_CEIL: usize = 128;
 
 const STATUS_ERROR: u8 = 1;
 const STATUS_TIMEOUT: u8 = 2;
@@ -170,18 +173,26 @@ impl Pool {
     }
 
     fn acquire(&self) -> Option<Worker> {
-        let rx = self.rx.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        match rx.recv_timeout(Duration::from_secs(2)) {
-            Ok(worker) => Some(worker),
-            Err(RecvTimeoutError::Timeout) => {
-                if self.live.load(Ordering::SeqCst) < self.target {
-                    if let Ok(worker) = self.spawn_tracked() {
-                        return Some(worker);
+        let wait_started = Instant::now();
+        loop {
+            let poll = {
+                let rx = self.rx.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                rx.try_recv()
+            };
+            match poll {
+                Ok(worker) => return Some(worker),
+                Err(mpsc::TryRecvError::Disconnected) => return self.spawn_tracked().ok(),
+                Err(mpsc::TryRecvError::Empty) => {
+                    if wait_started.elapsed() >= Duration::from_secs(2)
+                        && self.live.load(Ordering::SeqCst) < self.target
+                    {
+                        if let Ok(worker) = self.spawn_tracked() {
+                            return Some(worker);
+                        }
                     }
+                    thread::sleep(Duration::from_millis(5));
                 }
-                rx.recv().ok()
             }
-            Err(RecvTimeoutError::Disconnected) => self.spawn_tracked().ok(),
         }
     }
 
@@ -503,6 +514,8 @@ fn execute(pool: &Pool, req: &ClientRequest) -> (u8, u64, i32, Vec<u8>, Vec<u8>)
 
 fn handle_client(mut stream: TcpStream, pool: Arc<Pool>, token: Arc<Vec<u8>>) {
     let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(SOCKET_IO_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(SOCKET_IO_TIMEOUT));
     match read_client_request(&mut stream, &token) {
         Ok(Some(req)) => {
             let (status, duration_ms, returncode, output, error) = execute(&pool, &req);
@@ -637,12 +650,41 @@ fn main() {
         std::process::exit(1);
     }
     let token = Arc::new(config.token);
+    let max_clients = config
+        .workers
+        .saturating_mul(8)
+        .clamp(MAX_ACTIVE_CLIENTS_FLOOR, MAX_ACTIVE_CLIENTS_CEIL);
+    let active_clients = Arc::new(AtomicUsize::new(0));
     for incoming in listener.incoming() {
         match incoming {
-            Ok(stream) => {
+            Ok(mut stream) => {
+                let current = active_clients.fetch_add(1, Ordering::SeqCst);
+                if current >= max_clients {
+                    active_clients.fetch_sub(1, Ordering::SeqCst);
+                    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                    let _ = write_client_response(
+                        &mut stream,
+                        STATUS_ERROR,
+                        0,
+                        -1,
+                        b"",
+                        b"daemon busy: too many active connections",
+                    );
+                    continue;
+                }
                 let pool = Arc::clone(&pool);
                 let token = Arc::clone(&token);
-                thread::spawn(move || handle_client(stream, pool, token));
+                let counter = Arc::clone(&active_clients);
+                thread::spawn(move || {
+                    struct Guard(Arc<AtomicUsize>);
+                    impl Drop for Guard {
+                        fn drop(&mut self) {
+                            self.0.fetch_sub(1, Ordering::SeqCst);
+                        }
+                    }
+                    let _guard = Guard(counter);
+                    handle_client(stream, pool, token);
+                });
             }
             Err(err) => eprintln!("nexus-fast-exec: accept failed: {err}"),
         }

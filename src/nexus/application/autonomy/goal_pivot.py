@@ -15,7 +15,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
-from nexus.domain.entities.goal import Goal, GoalCheck, GoalEvaluation, GoalOrigin, GoalProposal, GoalStatus
+from nexus.domain.entities.goal import (
+    Goal,
+    GoalCheck,
+    GoalEvaluation,
+    GoalOrigin,
+    GoalPriority,
+    GoalProposal,
+    GoalStatus,
+)
 from nexus.domain.ports.event_bus import Event, EventBus, EventTopic
 from nexus.domain.ports.goal_repository import GoalRepository
 from nexus.domain.ports.llm_provider import LLMProvider
@@ -79,6 +87,7 @@ class LLMPivotProposer:
 
         # Schema for structured output
         from nexus.domain.value_objects.schema import JSONSchema
+
         pivot_schema = JSONSchema(
             type="object",
             properties={
@@ -115,14 +124,16 @@ class LLMPivotProposer:
         # Build new checks from LLM proposal
         new_checks = []
         for c in structured.get("new_checks", []):
-            new_checks.append(GoalCheck(
-                kind=c["kind"],
-                spec=c["spec"],
-                baseline=c["baseline"],
-                target=c["target"],
-                forecast=tuple(c.get("forecast", [])),
-                weight=c.get("weight", 1.0),
-            ))
+            new_checks.append(
+                GoalCheck(
+                    kind=c["kind"],
+                    spec=c["spec"],
+                    baseline=c["baseline"],
+                    target=c["target"],
+                    forecast=tuple(c.get("forecast", [])),
+                    weight=c.get("weight", 1.0),
+                )
+            )
 
         if not new_checks:
             return None
@@ -184,7 +195,9 @@ class GoalPivotUseCase:
         self._pivot_proposer = pivot_proposer
         self._event_bus = event_bus
 
-    async def execute_pivot(self, goal: Goal, evaluation: GoalEvaluation, tenant_id: str) -> PivotResult | None:
+    async def execute_pivot(
+        self, goal: Goal, evaluation: GoalEvaluation, tenant_id: str
+    ) -> PivotResult | None:
         """Execute pivot if conditions are met."""
         # Preconditions
         if goal.status != GoalStatus.STALLED:

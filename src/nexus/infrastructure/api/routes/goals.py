@@ -468,7 +468,9 @@ async def create_from_proposal(
         )
 
     # Create goal (starts as SCREENED)
-    goal = await container.create_goal_from_proposal.execute(proposal, identity.tenant_id, requires_approval=True)
+    goal = await container.create_goal_from_proposal.execute(
+        proposal, identity.tenant_id, requires_approval=True
+    )
 
     # Enter shadow mode if enabled
     goal = await container.goal_shadow.enter_shadow(goal, identity.tenant_id)
@@ -492,7 +494,10 @@ async def shadow_evaluate(
         raise HTTPException(status_code=404, detail=f"Goal not found: {goal_id}")
 
     if goal.status != GoalStatus.SHADOWED:
-        raise HTTPException(status_code=409, detail=f"Goal must be SHADOWED for shadow evaluation, current: {goal.status.value}")
+        raise HTTPException(
+            status_code=409,
+            detail=f"Goal must be SHADOWED for shadow evaluation, current: {goal.status.value}",
+        )
 
     evaluation = await container.goal_shadow.run_shadow_evaluation(goal, identity.tenant_id)
 
@@ -563,7 +568,9 @@ async def execute_pivot(
         raise HTTPException(status_code=404, detail=f"Goal not found: {goal_id}")
 
     if not goal.can_pivot:
-        raise HTTPException(status_code=409, detail="Goal cannot pivot (exhausted pivot budget or terminal state)")
+        raise HTTPException(
+            status_code=409, detail="Goal cannot pivot (exhausted pivot budget or terminal state)"
+        )
 
     # Evaluate first
     evaluation = await container.goal_evaluation_use_case.evaluate(goal, identity.tenant_id)
@@ -577,6 +584,7 @@ async def execute_pivot(
     if dry_run:
         # Return what the pivot would look like without executing
         from nexus.application.autonomy.goal_pivot import LLMPivotProposer
+
         proposer = LLMPivotProposer(llm=container.background_llm)
         proposal = await proposer.propose_pivot(goal, evaluation, identity.tenant_id)
         if not proposal:

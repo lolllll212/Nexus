@@ -20,10 +20,10 @@ from nexus.application.autonomy.goal_pivot import (
 )
 from nexus.application.autonomy.goal_screener import (
     GoalScreener,
-    ScreenGate,
-    ScreenResult,
-    ScreeningReport,
     ScreenedProposal,
+    ScreenGate,
+    ScreeningReport,
+    ScreenResult,
 )
 from nexus.application.autonomy.goal_selector import BasalGangliaGoalSelector
 from nexus.application.autonomy.goal_shadow import (
@@ -34,8 +34,8 @@ from nexus.application.autonomy.goals import (
     ApproveGoalUseCase,
     AutonomyLoopUseCase,
     CancelGoalUseCase,
-    CreateGoalUseCase,
     CreateGoalFromProposalUseCase,
+    CreateGoalUseCase,
     GetGoalUseCase,
     GoalEvaluationUseCase,
     ListGoalsUseCase,
@@ -60,6 +60,7 @@ __all__ = [
     "AutonomyLoopUseCase",
     "AutonomyMetrics",
     "AutonomyMetricsPort",
+    "BasalGangliaGoalSelector",
     "CancelGoalUseCase",
     "CreateGoalUseCase",
     "CreateGoalFromProposalUseCase",
@@ -73,10 +74,12 @@ __all__ = [
     "GoalScreener",
     "GoalShadowUseCase",
     "GetGoalUseCase",
+    "HomeostaticDriveKernel",
     "LLMPivotProposer",
     "ListGoalsUseCase",
     "PivotProposer",
     "PivotResult",
+    "RPEGoalEvaluator",
     "ScreenGate",
     "ScreenResult",
     "ScreenedProposal",

@@ -35,7 +35,7 @@ class Drive:
     setpoint: float
     value: Callable[[WorldState], float]
     deficiency: Callable[[float, float], float]  # (measured_value, setpoint) -> float >= 0
-    satiation: float = 1.0                       # gain in [0, 1], decays when satisfied
+    satiation: float = 1.0  # gain in [0, 1], decays when satisfied
     learnability: Callable[[WorldState], float] = field(default_factory=lambda: (lambda s: 1.0))
 
     def compute_deficiency(self, state: WorldState) -> float:
@@ -56,8 +56,8 @@ class Affordance:
     """An actionable option present in the environment or agent toolset."""
 
     id: str
-    action_type: str        # e.g. "tool", "workflow", "repair", "probe"
-    target: str             # e.g. "pytest::test_foo", "tool::csv_query"
+    action_type: str  # e.g. "tool", "workflow", "repair", "probe"
+    target: str  # e.g. "pytest::test_foo", "tool::csv_query"
     params: Mapping[str, Any] = field(default_factory=dict)
     cost_estimate: float = 1.0
 
@@ -66,10 +66,10 @@ class Affordance:
 class Forecast:
     """Expected outcome and calibrated uncertainty for a candidate goal."""
 
-    expected_outcome: float                  # predicted outcome/improvement [0, 1]
-    uncertainty: float                       # calibrated uncertainty [0, 1]
+    expected_outcome: float  # predicted outcome/improvement [0, 1]
+    uncertainty: float  # calibrated uncertainty [0, 1]
     horizon_steps: int = 1
-    trajectory: tuple[float, ...] = ()       # expected progress curve across steps
+    trajectory: tuple[float, ...] = ()  # expected progress curve across steps
 
 
 @dataclass(frozen=True)
@@ -77,6 +77,6 @@ class EvidenceRef:
     """Append-only reference to an externally verified outcome."""
 
     ref_id: str = field(default_factory=lambda: str(uuid4()))
-    kind: str = "check_result"               # "check_result", "audit_log", "sandbox_run"
+    kind: str = "check_result"  # "check_result", "audit_log", "sandbox_run"
     detail: str = ""
     ts: datetime = field(default_factory=utc_now)

@@ -63,7 +63,11 @@ def test_the_prompt_pays_a_fraction_of_the_old_tool_bill():
         return json.dumps(ProcessMessageUseCase._native_tool_definitions(entities, profile))
 
     full = _payload(tools)
-    selected = _payload(ProcessMessageUseCase.__new__(ProcessMessageUseCase)._select_tools_for_turn(tools, profile, profile.request_text))
+    selected = _payload(
+        ProcessMessageUseCase.__new__(ProcessMessageUseCase)._select_tools_for_turn(
+            tools, profile, profile.request_text
+        )
+    )
 
     assert len(selected) < len(full) / 2
 

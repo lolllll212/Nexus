@@ -301,4 +301,3 @@ def test_simulation_routes_and_formats_project_intelligence_tools() -> None:
     assert "## Added" in reconstructed
     assert "add calculator (`abc123`)" in reconstructed
     assert "bounded tool observation" in reconstructed
-

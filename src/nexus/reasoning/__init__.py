@@ -8,10 +8,10 @@ Core reasoning capabilities:
 - Symbolic reasoning (sympy-based)
 """
 
-from nexus.reasoning.logic import LogicEngine, prove, verify, Theorem, Proof
-from nexus.reasoning.probabilistic import ProbabilisticEngine, BayesianNetwork, infer, sample
-from nexus.reasoning.causal import CausalEngine, CausalModel, intervene, counterfactual
-from nexus.reasoning.symbolic import SymbolicReasoner, ReasoningChain, derive
+from nexus.reasoning.causal import CausalEngine, CausalModel, counterfactual, intervene
+from nexus.reasoning.logic import LogicEngine, Proof, Theorem, prove, verify
+from nexus.reasoning.probabilistic import BayesianNetwork, ProbabilisticEngine, infer, sample
+from nexus.reasoning.symbolic import ReasoningChain, SymbolicReasoner, derive
 
 __all__ = [
     "LogicEngine",

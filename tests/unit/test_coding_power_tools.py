@@ -680,4 +680,3 @@ async def test_frontend_and_polyglot_repository_templates_are_clean(tmp_path: Pa
             assert item["passed"] is True, item
         else:
             assert item["tool_available"] is False
-

@@ -3,14 +3,24 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from datetime import datetime
+from typing import Literal, Protocol
 
-from nexus.domain.entities.goal import Goal, GoalEvaluation, GoalOrigin, GoalPriority, GoalProposal, GoalStatus, GoalStep, StepStatus
-from nexus.domain.value_objects.clock import utc_now
+from nexus.domain.entities.goal import (
+    Goal,
+    GoalEvaluation,
+    GoalOrigin,
+    GoalPriority,
+    GoalProposal,
+    GoalStatus,
+    GoalStep,
+    StepStatus,
+)
 from nexus.domain.exceptions import GoalNotFoundError, GoalStatusError, QuotaExceededError
 from nexus.domain.ports.autonomy import AutonomyPolicy
 from nexus.domain.ports.goal_check import GoalCheckRunnerPort
 from nexus.domain.ports.goal_repository import GoalRepository
+from nexus.domain.value_objects.clock import utc_now
 
 
 class StepExecutor(Protocol):
@@ -110,7 +120,12 @@ class ApproveGoalUseCase:
         goal = await self._repo.get(goal_id, tenant_id=tenant_id)
         if goal is None:
             raise GoalNotFoundError(goal_id)
-        if goal.status not in (GoalStatus.PROPOSED, GoalStatus.SCREENED, GoalStatus.SHADOWED, GoalStatus.APPROVED):
+        if goal.status not in (
+            GoalStatus.PROPOSED,
+            GoalStatus.SCREENED,
+            GoalStatus.SHADOWED,
+            GoalStatus.APPROVED,
+        ):
             raise GoalStatusError(f"goal {goal_id} is {goal.status.value}, cannot approve")
         if self._max_active > 0:
             existing = await self._repo.list_active(tenant_id=tenant_id, limit=self._max_active)
@@ -279,12 +294,16 @@ class GoalEvaluationUseCase:
         if not forecast_values:
             return 0.0
 
-        expected = sum(f * c.weight for f, c in zip(forecast_values, goal.checks)) / sum(c.weight for c in goal.checks)
+        expected = sum(f * c.weight for f, c in zip(forecast_values, goal.checks)) / sum(
+            c.weight for c in goal.checks
+        )
         actual = self._compute_progress(goal, results)
 
         return actual - expected  # positive = ahead, negative = behind
 
-    def _recommend(self, goal: Goal, progress: float, forecast_residual: float) -> str:
+    def _recommend(
+        self, goal: Goal, progress: float, forecast_residual: float
+    ) -> Literal["continue", "replan", "pivot", "abandon"]:
         """Determine recommendation based on progress and forecast."""
         if progress >= self._continue_threshold:
             return "continue"
@@ -353,7 +372,11 @@ class AutonomyLoopUseCase:
             return goal
 
         if goal.is_expired:
-            reason = f"Deadline expired ({goal.deadline.isoformat()})" if (goal.deadline and utc_now() >= goal.deadline) else f"TTL expired ({goal.ttl_days} days)"
+            reason = (
+                f"Deadline expired ({goal.deadline.isoformat()})"
+                if (goal.deadline and utc_now() >= goal.deadline)
+                else f"TTL expired ({goal.ttl_days} days)"
+            )
             goal.status = GoalStatus.ABANDONED
             goal.log("abandoned", reason)
             await self._repo.save(goal, tenant_id=tenant_id)
@@ -363,7 +386,11 @@ class AutonomyLoopUseCase:
 
         while goal.has_budget and goal.status == GoalStatus.ACTIVE:
             if goal.is_expired:
-                reason = f"Deadline expired ({goal.deadline.isoformat()})" if (goal.deadline and utc_now() >= goal.deadline) else f"TTL expired ({goal.ttl_days} days)"
+                reason = (
+                    f"Deadline expired ({goal.deadline.isoformat()})"
+                    if (goal.deadline and utc_now() >= goal.deadline)
+                    else f"TTL expired ({goal.ttl_days} days)"
+                )
                 goal.status = GoalStatus.ABANDONED
                 goal.log("abandoned", reason)
                 break
@@ -406,7 +433,11 @@ class AutonomyLoopUseCase:
 
             # Also check for expiry
             if goal.is_expired:
-                reason = f"Deadline expired ({goal.deadline.isoformat()})" if (goal.deadline and utc_now() >= goal.deadline) else f"TTL expired ({goal.ttl_days} days)"
+                reason = (
+                    f"Deadline expired ({goal.deadline.isoformat()})"
+                    if (goal.deadline and utc_now() >= goal.deadline)
+                    else f"TTL expired ({goal.ttl_days} days)"
+                )
                 goal.status = GoalStatus.ABANDONED
                 goal.log("abandoned", reason)
                 break

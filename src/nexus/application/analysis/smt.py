@@ -1,4 +1,4 @@
-﻿"""Discharge arithmetic proof obligations with an SMT solver.
+"""Discharge arithmetic proof obligations with an SMT solver.
 
 ``trust_certificate`` reserves an ``smt`` validator and a ``div_by_zero``
 obligation class, but nothing ever implemented them, so that half of the gate

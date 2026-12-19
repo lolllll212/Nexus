@@ -14,23 +14,23 @@ from nexus.domain.value_objects.clock import utc_now
 class GoalStatus(Enum):
     """Lifecycle states of a goal."""
 
-    PROPOSED = "proposed"          # created, awaiting screening
-    SCREENED = "screened"          # passed verifiability/value/redundancy gates
-    SHADOWED = "shadowed"          # shadow mode: logged only, not executed
-    APPROVED = "approved"          # human/admin approved for execution
-    CRAVING = "craving"            # high urgency, no actionable affordance (never executed)
-    SEEKING = "seeking"            # urgency + affordance present (only executing state)
-    ACTIVE = "active"              # backwards-compatible synonym for SEEKING
-    PAUSED = "paused"              # low urgency or externally blocked, subject to decay
-    BLOCKED = "blocked"            # needs human input / budget exhausted (legacy)
-    STALLED = "stalled"            # progress < threshold for N consecutive evaluations
-    PIVOTED = "pivoted"            # superseded by a pivot goal (terminal)
-    COMPLETED = "completed"        # achieved target
-    ACHIEVED = "achieved"          # synonym for completed
-    FAILED = "failed"              # check failed definitively
-    HABITUATED = "habituated"      # salience below epsilon, pruned without ceremony
-    ABANDONED = "abandoned"        # TTL expired or pivot budget exhausted
-    CANCELLED = "cancelled"        # explicit human cancellation
+    PROPOSED = "proposed"  # created, awaiting screening
+    SCREENED = "screened"  # passed verifiability/value/redundancy gates
+    SHADOWED = "shadowed"  # shadow mode: logged only, not executed
+    APPROVED = "approved"  # human/admin approved for execution
+    CRAVING = "craving"  # high urgency, no actionable affordance (never executed)
+    SEEKING = "seeking"  # urgency + affordance present (only executing state)
+    ACTIVE = "active"  # backwards-compatible synonym for SEEKING
+    PAUSED = "paused"  # low urgency or externally blocked, subject to decay
+    BLOCKED = "blocked"  # needs human input / budget exhausted (legacy)
+    STALLED = "stalled"  # progress < threshold for N consecutive evaluations
+    PIVOTED = "pivoted"  # superseded by a pivot goal (terminal)
+    COMPLETED = "completed"  # achieved target
+    ACHIEVED = "achieved"  # synonym for completed
+    FAILED = "failed"  # check failed definitively
+    HABITUATED = "habituated"  # salience below epsilon, pruned without ceremony
+    ABANDONED = "abandoned"  # TTL expired or pivot budget exhausted
+    CANCELLED = "cancelled"  # explicit human cancellation
 
 
 class GoalPriority(Enum):
@@ -71,11 +71,11 @@ class GoalCheck:
     """
 
     kind: Literal["verifier", "metric", "gate"]
-    spec: str                    # executable identifier
-    baseline: float              # value at goal creation
-    target: float                # success threshold
+    spec: str  # executable identifier
+    baseline: float  # value at goal creation
+    target: float  # success threshold
     forecast: tuple[float, ...] = ()  # expected trajectory per evaluation window
-    weight: float = 1.0          # relative importance when multiple checks
+    weight: float = 1.0  # relative importance when multiple checks
     forecast_curve: tuple[float, ...] = ()
     ttl: datetime | None = None  # expires the check, not the goal
 
@@ -88,7 +88,7 @@ class CheckResult:
     observed: float
     passed: bool
     executed_at: datetime = field(default_factory=utc_now)
-    evidence_ref: str = ""       # e.g., pytest run ID, log line, artifact hash
+    evidence_ref: str = ""  # e.g., pytest run ID, log line, artifact hash
 
 
 @dataclass(frozen=True)
@@ -99,11 +99,11 @@ class PredictionError:
     """
 
     goal_id: str
-    predicted: float            # forecast at commitment time
-    observed: float             # verified outcome, post-hoc
-    horizon: int                # steps from commitment to observation
-    rpe: float                  # observed - predicted
-    uncertainty: float = 0.0    # model's own, calibrated
+    predicted: float  # forecast at commitment time
+    observed: float  # verified outcome, post-hoc
+    horizon: int  # steps from commitment to observation
+    rpe: float  # observed - predicted
+    uncertainty: float = 0.0  # model's own, calibrated
     evidence_refs: tuple[str, ...] = ()
 
 
@@ -116,14 +116,14 @@ class GoalEvaluation:
 
     goal_id: str
     check_results: tuple[CheckResult, ...] = ()
-    progress: float = 0.0                   # weighted aggregate of check outcomes
-    observed_vs_forecast: float = 0.0       # calibration: how far off prediction
+    progress: float = 0.0  # weighted aggregate of check outcomes
+    observed_vs_forecast: float = 0.0  # calibration: how far off prediction
     recommendation: Literal["continue", "replan", "pivot", "abandon"] = "continue"
     rationale: str = ""
     evidence_refs: tuple[str, ...] = ()
     errors: tuple[PredictionError, ...] = ()  # Reward Prediction Errors
-    residual_trend: float = 0.0             # slope of |rpe| over window
-    state_change: bool = True               # did any verified fact change?
+    residual_trend: float = 0.0  # slope of |rpe| over window
+    state_change: bool = True  # did any verified fact change?
     evaluated_at: datetime = field(default_factory=utc_now)
 
     def __post_init__(self):
@@ -175,6 +175,8 @@ class GoalProposal:
     checks: tuple[GoalCheck, ...] = field(default_factory=tuple)  # required at proposal
     ttl_days: int = 30
     pivot_budget: int = 2  # max pivots allowed
+    _id: str = field(default_factory=lambda: str(uuid4()), init=False, repr=False, compare=False)
+    _created_at: datetime = field(default_factory=utc_now, init=False, repr=False, compare=False)
 
     def __post_init__(self):
         if not self.checks:
@@ -186,14 +188,10 @@ class GoalProposal:
 
     @property
     def id(self) -> str:
-        if not hasattr(self, "_id"):
-            object.__setattr__(self, "_id", str(uuid4()))
         return self._id
 
     @property
     def created_at(self) -> datetime:
-        if not hasattr(self, "_created_at"):
-            object.__setattr__(self, "_created_at", utc_now())
         return self._created_at
 
     def to_goal(self, requires_approval: bool = True) -> Goal:
@@ -265,7 +263,12 @@ class Goal:
         salience <- salience * decay * (1 + eta * rpe+)
         """
         self.salience = max(0.0, self.salience * decay * (1.0 + eta * max(0.0, rpe_positive)))
-        if self.salience < 0.05 and self.status in (GoalStatus.ACTIVE, GoalStatus.SEEKING, GoalStatus.PAUSED, GoalStatus.STALLED):
+        if self.salience < 0.05 and self.status in (
+            GoalStatus.ACTIVE,
+            GoalStatus.SEEKING,
+            GoalStatus.PAUSED,
+            GoalStatus.STALLED,
+        ):
             self.status = GoalStatus.HABITUATED
             self.log("habituated", f"salience collapsed below epsilon ({self.salience:.4f})")
         return self.salience
@@ -291,7 +294,10 @@ class Goal:
     @property
     def can_pivot(self) -> bool:
         return self.pivots_used < self.pivot_budget and self.status not in (
-            GoalStatus.COMPLETED, GoalStatus.FAILED, GoalStatus.ABANDONED, GoalStatus.PIVOTED
+            GoalStatus.COMPLETED,
+            GoalStatus.FAILED,
+            GoalStatus.ABANDONED,
+            GoalStatus.PIVOTED,
         )
 
     def log(self, kind: str, detail: str, actor: str = "system") -> None:
@@ -329,7 +335,13 @@ class Goal:
         self.log("pivoted", f"superseded by goal {pivot_goal_id}")
 
     def cancel(self, actor: str) -> None:
-        if self.status in (GoalStatus.COMPLETED, GoalStatus.FAILED, GoalStatus.CANCELLED, GoalStatus.ABANDONED, GoalStatus.PIVOTED):
+        if self.status in (
+            GoalStatus.COMPLETED,
+            GoalStatus.FAILED,
+            GoalStatus.CANCELLED,
+            GoalStatus.ABANDONED,
+            GoalStatus.PIVOTED,
+        ):
             raise ValueError(f"Cannot cancel goal in state {self.status.value}")
         self.status = GoalStatus.CANCELLED
         self.log("cancelled", f"cancelled by {actor}", actor=actor)

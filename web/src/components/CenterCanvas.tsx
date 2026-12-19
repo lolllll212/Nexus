@@ -1,4 +1,3 @@
-// @ts-nocheck
 import React, { useRef, useEffect, useState, useCallback } from 'react';
 import * as d3 from 'd3';
 import { GraphNode, GraphLink, GraphData, NodeGroup, HubCategory, ForceSettings, SystemStates } from '../types';
@@ -103,9 +102,9 @@ export const CenterCanvas: React.FC<CenterCanvasProps> = ({
         d3
           .forceLink<GraphNode, GraphLink>(links)
           .id((d) => d.id)
-          .distance(forces.linkLength)
+          .distance(forces.linkLength ?? forces.distance)
       )
-      .force('charge', d3.forceManyBody().strength(forces.repel))
+      .force('charge', d3.forceManyBody().strength(forces.repel ?? forces.charge))
       .force('center', d3.forceCenter(width / 2, height / 2).strength(0.05))
       .force('collide', d3.forceCollide<GraphNode>().radius((d) => Math.max(8, d.val * 1.5 + 4)))
       .force('cluster', (alpha) => {
@@ -132,11 +131,11 @@ export const CenterCanvas: React.FC<CenterCanvasProps> = ({
     const sim = simulationRef.current;
     const linkForce = sim.force('link') as d3.ForceLink<GraphNode, GraphLink> | undefined;
     if (linkForce) {
-      linkForce.distance(forces.linkLength);
+      linkForce.distance(forces.linkLength ?? forces.distance);
     }
     const chargeForce = sim.force('charge') as d3.ForceManyBody<GraphNode> | undefined;
     if (chargeForce) {
-      chargeForce.strength(forces.repel);
+      chargeForce.strength(forces.repel ?? forces.charge);
     }
     sim.alpha(0.3).restart();
   }, [forces]);
@@ -275,8 +274,9 @@ export const CenterCanvas: React.FC<CenterCanvasProps> = ({
 
       // 1. Draw Links
       links.forEach((link, idx) => {
-        const source = link.source as GraphNode;
-        const target = link.target as GraphNode;
+        if (typeof link.source !== 'object' || typeof link.target !== 'object' || !link.source || !link.target) return;
+        const source = link.source;
+        const target = link.target;
         if (source.x === undefined || source.y === undefined || target.x === undefined || target.y === undefined) return;
 
         const isConnectedToSelected =

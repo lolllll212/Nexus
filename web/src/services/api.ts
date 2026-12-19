@@ -1,5 +1,5 @@
-﻿/**
- * Enterprise API service â€” talks to the NEXUS backend that actually exists.
+/**
+ * Enterprise API service — talks to the NEXUS backend that actually exists.
  *
  * ---------------------------------------------------------------------------
  * Why this file was rewritten
@@ -39,7 +39,7 @@ export const API_ORIGIN = `${typeof window === 'undefined' ? '' : window.locatio
 const API_KEY_STORAGE = 'nexus_api_key';
 /** The backend accepts `Authorization: Bearer <key>` and `X-API-Key: <key>`. */
 const LEGACY_TOKEN_STORAGE = 'access_token';
-const DEFAULT_API_KEY = 'sk-local-dev';
+const DEFAULT_API_KEY = import.meta.env.DEV ? 'sk-local-dev' : '';
 
 /** Raised for any non-2xx response so callers can render the real reason. */
 export class ApiError extends Error {

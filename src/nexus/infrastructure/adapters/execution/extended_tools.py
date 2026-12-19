@@ -29,8 +29,8 @@ import tempfile
 import time
 import tomllib
 import uuid
-import zipfile
 import xml.etree.ElementTree as ET
+import zipfile
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
@@ -41,13 +41,11 @@ from urllib.parse import parse_qs, quote_plus, unquote, urlencode, urljoin, urlp
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import numpy as np
-import numpy.linalg as la
 
 from nexus.domain.entities.tool import Tool, ToolStatus
 from nexus.domain.value_objects.schema import JSONSchema
 from nexus.infrastructure.adapters.execution.local_web_tools import inspect_local_web
 from nexus.infrastructure.adapters.execution.patch_engine import (
-    STRATEGY_EXACT,
     apply_text_edit,
     atomic_write_text,
     closest_regions,
@@ -70,7 +68,6 @@ from nexus.infrastructure.adapters.execution.searxng_instances import (
     resolve_instances,
 )
 from nexus.infrastructure.adapters.execution.todo_store import (
-    MAX_TODOS,
     TodoStore,
     render_todos,
     summarize_todos,
@@ -1470,6 +1467,43 @@ TOOL_DEFS: list[dict[str, Any]] = [
         },
     },
     {
+        "id": "run_nexus_script",
+        "name": "run_nexus_script",
+        "description": (
+            "Execute a deterministic, capability-metered NexusScript program or pre-compiled "
+            ".nxb bytecode in-process (zero subprocess spawn). Enforces fuel, stack, heap, and "
+            "capability intersection with ALLOWED_SCRIPT_TOOLS, and returns a SHA-256 "
+            "bytecode_hash, trace_hash, and offline replay_log. Host approvals remain enforced "
+            "through the tool executor."
+        ),
+        "input": {
+            "source": {"type": "string", "description": "NexusScript source code."},
+            "bytecode_b64": {"type": "string", "description": "Base64-encoded .nxb bytecode blob."},
+            "inputs": {"type": "object", "description": "Optional read-only map exposed as `input`."},
+            "capabilities": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Requested tool allowlist (intersected with host allowlist).",
+            },
+            "max_fuel": {"type": "integer", "description": "Instruction fuel budget (clamped to 500000)."},
+            "max_tool_calls": {"type": "integer", "description": "Max host tool calls (clamped to 20)."},
+            "emit_disassembly": {"type": "boolean"},
+        },
+        "required": [],
+        "output": {
+            "ok": {"type": "boolean"},
+            "result": {},
+            "fuel_used": {"type": "integer"},
+            "steps": {"type": "integer"},
+            "tool_calls": {"type": "integer"},
+            "bytecode_hash": {"type": "string"},
+            "trace_hash": {"type": "string"},
+            "cache_hit": {"type": "boolean"},
+            "replay_log": {"type": "array"},
+            "error": {"type": "string"},
+        },
+    },
+    {
         "id": "read_file",
         "name": "read_file",
         "description": (
@@ -2243,12 +2277,15 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "depth": {"type": "integer"},
             "min_weight": {"type": "number"},
             "tenant_id": {"type": "string"},
+            "query_vector": {"type": "array"},
+            "vector_weight": {"type": "number"},
         },
         "output": {
             "concept": {"type": "object"},
             "neighbors": {"type": "array"},
             "connections": {"type": "array"},
             "memories": {"type": "array"},
+            "ranker": {"type": "object"},
         },
     },
     {
@@ -3283,6 +3320,10 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "agent_id": {"type": "string"},
             "branch_id": {"type": "string"},
             "db_path": {"type": "string"},
+            "verify_smt": {
+                "type": "boolean",
+                "description": "Gate code payloads through Z3 arithmetic proof verification before appending.",
+            },
         },
         "required": ["kind"],
         "output": {
@@ -3290,6 +3331,10 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "short": {"type": "string"},
             "deduplicated": {"type": "boolean"},
             "records": {"type": "integer"},
+            "wal_seq": {"type": "integer"},
+            "wal_merkle_root": {"type": "string"},
+            "proof_status": {"type": "string"},
+            "proof_digest": {"type": "string"},
             "db_path": {"type": "string"},
             "error": {"type": "string"},
         },
@@ -3299,9 +3344,9 @@ TOOL_DEFS: list[dict[str, Any]] = [
         "name": "ledger_recall",
         "description": (
             "Read the workspace ledger instead of re-reading your own transcript: the latest states "
-            "of a kind, the parent chain of one state, a run's chronological receipts, or store "
-            "totals. Every payload is hash-verified on read, so a tampered record raises instead of "
-            "returning wrong content."
+            "of a kind, the parent chain of one state, a run's chronological receipts, store "
+            "totals, or mode='wal_verify' to verify the sibling Cognitive WAL hash chain and "
+            "generate Merkle inclusion proofs."
         ),
         "input": {
             "mode": {"type": "string"},
@@ -3311,6 +3356,7 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "limit": {"type": "integer"},
             "min_eta": {"type": "number"},
             "scale": {"type": "integer"},
+            "proof_for_seq": {"type": "integer"},
             "db_path": {"type": "string"},
         },
         "required": [],
@@ -5533,6 +5579,42 @@ async def _run_tool_script(params: dict[str, Any]) -> dict[str, Any]:
         str(params.get("code") or ""),
         timeout_s=params.get("timeout_s", 30),
         invoker=invoker,
+    )
+
+
+_NEXUS_SCRIPT_RUNNER_SINGLETON: Any = None
+
+
+async def _run_nexus_script(params: dict[str, Any]) -> dict[str, Any]:
+    """Execute NexusScript source or `.nxb` bytecode through the deterministic VM."""
+    global _NEXUS_SCRIPT_RUNNER_SINGLETON
+    if _NEXUS_SCRIPT_RUNNER_SINGLETON is None:
+        from nexus.infrastructure.adapters.sandbox.nexus_script_runner import NexusScriptRunner
+
+        _NEXUS_SCRIPT_RUNNER_SINGLETON = NexusScriptRunner()
+
+    source = params.get("source")
+    bytecode_b64 = params.get("bytecode_b64")
+    bytecode_nxb: bytes | None = None
+    if bytecode_b64 is not None:
+        try:
+            bytecode_nxb = base64.b64decode(str(bytecode_b64), validate=True)
+        except Exception as exc:
+            return {"ok": False, "error_type": "DecodeError", "error": f"Invalid bytecode_b64: {exc}"}
+
+    raw_inputs = params.get("inputs")
+    inputs = dict(raw_inputs) if isinstance(raw_inputs, dict) else None
+    raw_caps = params.get("capabilities")
+    capabilities = [str(item) for item in raw_caps] if isinstance(raw_caps, list) else None
+    return await _NEXUS_SCRIPT_RUNNER_SINGLETON.run(
+        source=str(source) if source is not None else None,
+        bytecode_nxb=bytecode_nxb,
+        inputs=inputs,
+        capabilities=capabilities,
+        max_fuel=params.get("max_fuel", 50_000),
+        max_tool_calls=params.get("max_tool_calls"),
+        tool_invoker=get_tool_invoker(),
+        emit_disassembly=bool(params.get("emit_disassembly", False)),
     )
 
 
@@ -14623,6 +14705,66 @@ async def _memory_graph_query(params: dict[str, Any]) -> dict[str, Any]:
                 }
             )
 
+    from nexus.infrastructure.adapters.search.native_hybrid_kernel import (
+        NativeHybridKernel,
+        build_csr,
+    )
+
+    all_nodes = [
+        {"id": concept.id, "properties": concept.properties or {}},
+        *[{"id": n["id"], "properties": n.get("properties") or {}} for n in neighbors],
+    ]
+    id_to_idx = {node["id"]: idx for idx, node in enumerate(all_nodes)}
+    csr_edges: list[tuple[int, int, float]] = []
+    for conn in collected_connections:
+        src_i = id_to_idx.get(conn["source_id"])
+        dst_i = id_to_idx.get(conn["target_id"])
+        if src_i is not None and dst_i is not None:
+            weight = float(conn.get("weight", 1.0))
+            csr_edges.append((src_i, dst_i, weight))
+            csr_edges.append((dst_i, src_i, weight))
+
+    graph = build_csr(len(all_nodes), csr_edges)
+    raw_qvec = params.get("query_vector")
+    query_vec: list[float] | None = None
+    node_vecs: list[list[float]] | None = None
+    vector_weight = 0.0
+    if isinstance(raw_qvec, list) and raw_qvec:
+        try:
+            q_floats = [float(x) for x in raw_qvec]
+            dim = len(q_floats)
+            vecs: list[list[float]] = []
+            for node in all_nodes:
+                emb = node["properties"].get("embedding") if isinstance(node["properties"], dict) else None
+                if isinstance(emb, list) and len(emb) == dim:
+                    vecs.append([float(x) for x in emb])
+                else:
+                    vecs.append([0.0] * dim)
+            query_vec = q_floats
+            node_vecs = vecs
+            raw_vw = params.get("vector_weight", 0.6)
+            vector_weight = float(raw_vw)
+        except (TypeError, ValueError):
+            query_vec = None
+            node_vecs = None
+            vector_weight = 0.0
+
+    kernel = NativeHybridKernel()
+    ranked = kernel.hybrid_graph_rank(
+        query_vec,
+        node_vecs,
+        graph,
+        seed_indices=[0],
+        max_hops=depth,
+        decay=0.5,
+        vector_weight=vector_weight,
+        limit=len(all_nodes),
+    )
+    scores_by_id = {all_nodes[idx]["id"]: round(score, 6) for idx, score in ranked}
+    for n_dict in neighbors:
+        n_dict["hybrid_score"] = scores_by_id.get(n_dict["id"], 0.0)
+    neighbors.sort(key=lambda item: (-item["hybrid_score"], item["id"]))
+
     return {
         "concept": {
             "id": concept.id,
@@ -14633,6 +14775,7 @@ async def _memory_graph_query(params: dict[str, Any]) -> dict[str, Any]:
         "neighbors": neighbors,
         "connections": collected_connections,
         "memories": memories,
+        "ranker": kernel.describe(),
     }
 
 
@@ -16218,7 +16361,7 @@ async def _math_numeric(params: dict[str, Any]) -> dict[str, Any]:
 
 async def _math_geometry(params: dict[str, Any]) -> dict[str, Any]:
     """Geometric algebra operations: vectors, rotors, rotations, norms, distances."""
-    from nexus.math.geometry import rotor_3d, rotate_vector, vector
+    from nexus.math.geometry import rotate_vector, rotor_3d, vector
 
     operation = str(params.get("operation", "vector"))
 
@@ -16269,10 +16412,9 @@ async def _math_geometry(params: dict[str, Any]) -> dict[str, Any]:
 
 async def _math_theorem(params: dict[str, Any]) -> dict[str, Any]:
     """Theorem proving with Lean 4, Z3, or Coq backends."""
-    from nexus.math import TheoremProver, prove
+    from nexus.math import TheoremProver
 
     theorem_stmt = str(params.get("theorem", ""))
-    backend = str(params.get("backend", "lean4"))
     tactics = params.get("tactics")
 
     if not theorem_stmt:
@@ -16469,19 +16611,11 @@ async def _physics_classical(params: dict[str, Any]) -> dict[str, Any]:
 async def _physics_integrate(params: dict[str, Any]) -> dict[str, Any]:
     """Symplectic integrators: Verlet, Leapfrog, RK4, RK45, Symplectic RK."""
     from nexus.physics.integrators import (
-        SymplecticIntegrator,
-        VerletIntegrator,
-        LeapfrogIntegrator,
-        RungeKutta4,
-        RungeKutta45,
-        SymplecticRungeKutta,
         IntegratorFactory,
     )
 
     method = str(params.get("method", "leapfrog"))
     dt = float(params.get("dt", 0.01))
-
-    system_str = str(params.get("system", ""))
 
     def system(q, p):
         local_vars = {"q": q, "p": p, "np": np}
@@ -16502,7 +16636,7 @@ async def _physics_integrate(params: dict[str, Any]) -> dict[str, Any]:
 
 async def _physics_rigid_body(params: dict[str, Any]) -> dict[str, Any]:
     """Rigid body dynamics: create a body and report its mass and inertia tensor."""
-    from nexus.physics.rigid_body import RigidBody, InertiaTensor
+    from nexus.physics.rigid_body import InertiaTensor, RigidBody
 
     operation = str(params.get("operation", "create"))
 
@@ -16556,7 +16690,7 @@ async def _physics_rigid_body(params: dict[str, Any]) -> dict[str, Any]:
 
 async def _physics_diff(params: dict[str, Any]) -> dict[str, Any]:
     """Differentiable physics: DiffSim, trajectory optimization, inverse dynamics."""
-    from nexus.physics import DiffSim, DifferentiablePhysics
+    from nexus.physics import DiffSim
 
     operation = str(params.get("operation", "simulate"))
 
@@ -17370,7 +17504,29 @@ async def _ledger_append(params: dict[str, Any]) -> dict[str, Any]:
     except (TypeError, ValueError):
         return {"error": f"eta_cog must be a number, got {raw_eta!r}"}
 
-    def _write() -> tuple[str, int, int]:
+    def _write() -> tuple[str, int, int, int, str, str, str | None]:
+        from nexus.application.analysis.smt_wal_gate import DEFAULT_CODE_KINDS, append_with_smt_proof
+        from nexus.domain.cognitive_wal import CognitiveWal
+
+        wal_path = db_path.with_suffix(db_path.suffix + ".wal.jsonl")
+        if wal_path.is_file():
+            wal = CognitiveWal.from_jsonl(wal_path.read_text(encoding="utf-8"))
+        else:
+            wal = CognitiveWal()
+
+        verify_smt = bool(params.get("verify_smt", False))
+        wal_kind = kind
+        if verify_smt and wal_kind not in DEFAULT_CODE_KINDS:
+            wal_kind = "code_patch"
+        wal_payload = dict(payload)
+        tenant_id = str(get_execution_context().get("tenant_id") or "default")
+        wal_entry, _report = append_with_smt_proof(
+            wal,
+            wal_kind,
+            wal_payload,
+            tenant_id=tenant_id,
+            code_kinds=DEFAULT_CODE_KINDS if (verify_smt or "code" in payload) else frozenset(),
+        )
         with SqliteColdSink(db_path) as sink:
             before = sink.count()
             digest = sink.put(
@@ -17381,11 +17537,34 @@ async def _ledger_append(params: dict[str, Any]) -> dict[str, Any]:
                 eta_cog=eta_cog,
                 scope=scope or None,
             )
-            return digest, sink.count(), before
+            total_count = sink.count()
+        wal_path.parent.mkdir(parents=True, exist_ok=True)
+        wal_path.write_text(wal.to_jsonl() + "\n", encoding="utf-8")
+        return (
+            digest,
+            total_count,
+            before,
+            wal_entry.seq,
+            wal.merkle_root(),
+            wal_entry.proof_status,
+            wal_entry.proof_digest,
+        )
+
+    from nexus.domain.cognitive_wal import InvariantRejectedError, WalIntegrityError
 
     try:
-        digest, total, previous = await asyncio.to_thread(_write)
-    except LedgerError as exc:
+        (
+            digest,
+            total,
+            previous,
+            wal_seq,
+            wal_root,
+            proof_status,
+            proof_digest,
+        ) = await asyncio.to_thread(_write)
+    except InvariantRejectedError as exc:
+        return {"error": str(exc), "smt_rejected": True}
+    except (LedgerError, WalIntegrityError) as exc:
         return {"error": str(exc)}
     return {
         "hash": digest,
@@ -17394,6 +17573,10 @@ async def _ledger_append(params: dict[str, Any]) -> dict[str, Any]:
         "records": total,
         "kind": kind,
         "parent_hash": parent_hash,
+        "wal_seq": wal_seq,
+        "wal_merkle_root": wal_root,
+        "proof_status": proof_status,
+        "proof_digest": proof_digest,
         "db_path": _relative_workspace_path(db_path),
     }
 
@@ -17404,16 +17587,59 @@ async def _ledger_recall(params: dict[str, Any]) -> dict[str, Any]:
     db_path, err = _ledger_db_path(params.get("db_path"))
     if err:
         return {"error": err}
+    mode = str(params.get("mode") or "recall").strip().lower()
+    if mode == "wal_verify":
+        from nexus.domain.cognitive_wal import CognitiveWal, WalIntegrityError
+
+        wal_path = db_path.with_suffix(db_path.suffix + ".wal.jsonl")
+        if not wal_path.is_file():
+            return {
+                "mode": "wal_verify",
+                "valid": True,
+                "count": 0,
+                "merkle_root": "0" * 64,
+                "head_hash": "0" * 64,
+                "db_path": _relative_workspace_path(db_path),
+            }
+        try:
+            wal = await asyncio.to_thread(
+                lambda: CognitiveWal.from_jsonl(wal_path.read_text(encoding="utf-8"))
+            )
+        except WalIntegrityError as exc:
+            return {
+                "mode": "wal_verify",
+                "valid": False,
+                "error": str(exc),
+                "db_path": _relative_workspace_path(db_path),
+            }
+        out: dict[str, Any] = {
+            "mode": "wal_verify",
+            "valid": True,
+            "count": len(wal),
+            "merkle_root": wal.merkle_root(),
+            "head_hash": wal.head_hash,
+            "db_path": _relative_workspace_path(db_path),
+        }
+        raw_seq = params.get("proof_for_seq")
+        if raw_seq is not None:
+            try:
+                seq = int(raw_seq)
+                out["proof_for_seq"] = seq
+                out["entry_hash"] = wal.entries[seq].entry_hash
+                out["merkle_proof"] = [list(step) for step in wal.proof_for(seq)]
+            except (TypeError, ValueError, IndexError) as exc:
+                out["proof_error"] = str(exc)
+        return out
+
     if not db_path.is_file():
         return {
-            "mode": str(params.get("mode") or "recall").lower(),
+            "mode": mode,
             "records": [],
             "lineage": [],
             "count": 0,
             "hint": f"no ledger at {_relative_workspace_path(db_path)} yet; append a state first",
         }
 
-    mode = str(params.get("mode") or "recall").strip().lower()
     limit = _clamp_int(params.get("limit"), 10, 1, 200)
     scope = {key: params[key] for key in ("run_id", "agent_id", "branch_id") if params.get(key)}
     raw_scale = params.get("scale")
@@ -17570,6 +17796,7 @@ EXTENDED_HANDLERS: dict[str, Any] = {
     "calculator": _calculator,
     "run_python": _run_python,
     "run_tool_script": _run_tool_script,
+    "run_nexus_script": _run_nexus_script,
     "run_shell": _run_shell,
     "read_file": _read_file,
     "write_file": _write_file,

@@ -11,7 +11,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import Protocol
 
-from nexus.domain.entities.goal import Goal, GoalEvaluation, GoalOrigin, GoalProposal, GoalPriority
+from nexus.domain.entities.goal import Goal, GoalEvaluation, GoalProposal
 
 
 class GoalGenerator(Protocol):
@@ -52,9 +52,7 @@ class GoalGeneratorPort(ABC):
         """Generate goals from PatternDetectionUseCase insights."""
 
     @abstractmethod
-    async def generate_from_dreams(
-        self, tenant_id: str, owner_id: str, limit: int = 3
-    ) -> list[GoalProposal]:
+    async def generate_from_dreams(self, tenant_id: str, owner_id: str, limit: int = 3) -> list[GoalProposal]:
         """Generate goals from DreamSessionUseCase simulation findings."""
 
     @abstractmethod
@@ -82,5 +80,7 @@ class GoalEvaluatorPort(ABC):
         """Return True if the goal should continue receiving budget."""
 
     @abstractmethod
-    async def propose_pivot(self, goal: Goal, evaluation: GoalEvaluation, tenant_id: str) -> GoalProposal | None:
+    async def propose_pivot(
+        self, goal: Goal, evaluation: GoalEvaluation, tenant_id: str
+    ) -> GoalProposal | None:
         """Generate a pivot proposal when evaluation suggests a direction change."""

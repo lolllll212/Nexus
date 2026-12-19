@@ -11,13 +11,12 @@ Two modes:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import datetime
-from typing import Protocol
+from dataclasses import dataclass
+from typing import Literal, Protocol
 
-from nexus.domain.entities.goal import Goal, GoalEvaluation, GoalProposal, GoalStatus
+from nexus.domain.entities.goal import Goal, GoalEvaluation, GoalStatus
 from nexus.domain.ports.event_bus import Event, EventBus, EventTopic
-from nexus.domain.ports.goal_check import CheckSuiteResult, GoalCheckRunnerPort
+from nexus.domain.ports.goal_check import GoalCheckRunnerPort
 from nexus.domain.ports.goal_repository import GoalRepository
 
 
@@ -177,7 +176,7 @@ class GoalShadowUseCase:
         progress: float,
         forecast_residual: float,
         results: tuple,
-    ) -> str:
+    ) -> Literal["continue", "replan", "pivot", "abandon"]:
         """Determine recommendation based on progress and forecast."""
         # Thresholds
         CONTINUE_PROGRESS = 0.45

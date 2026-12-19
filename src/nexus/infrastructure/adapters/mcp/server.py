@@ -117,6 +117,12 @@ class MCPServerAdapter:
                     for chunk in chunks
                 ]
             }
+        if uri == "consensus://status":
+            return await self.get_consensus_status()
+        if uri == "tasks://queue":
+            return await self.get_task_queue()
+        if uri == "telemetry://counters":
+            return await self.get_telemetry()
         raise KeyError(f"Unknown MCP resource: {uri}")
 
     async def query_memory(self, query: str, limit: int = 5, kind: str | None = None) -> list[dict[str, Any]]:

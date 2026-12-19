@@ -62,6 +62,8 @@ class SwarmRunOut(BaseModel):
     final_response: str
     worker_responses: dict
     session_id: str
+    blackboard_digest: str = ""
+    ticket_digests: dict[str, str] = Field(default_factory=dict)
 
 
 class SwarmRunHistoryOut(BaseModel):
@@ -213,4 +215,6 @@ async def run_swarm(
         final_response=result.final_response,
         worker_responses=result.worker_responses,
         session_id=result.session_id,
+        blackboard_digest=result.blackboard_digest,
+        ticket_digests=result.ticket_digests,
     )

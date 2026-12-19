@@ -82,12 +82,8 @@ logger = logging.getLogger("nexus.chat.api")
 # connection open without producing a client-visible event.
 SSE_HEARTBEAT_SECONDS = 15.0
 
-# Clarification-question rendezvous: the ReAct loop parks on an asyncio.Event
-# until the user answers via POST /v1/chat/question/answer. Keyed by
-# tenant:session:response so concurrent users cannot answer each other's
-# questions.
-_pending_questions: dict[str, asyncio.Event] = {}
-_question_answers: dict[str, str] = {}
+# Clarification-question rendezvous lives behind container.clarification_store
+# (a ClarificationStore port) so application code never imports HTTP routes.
 
 
 def _set_tool_execution_context(identity: Identity) -> None:
@@ -515,13 +511,14 @@ async def question_answer(
     container: Container = Depends(get_container),
 ):
     """Record a user's answer to a clarification question and resume the ReAct loop."""
-    # The ReAct loop parks on an asyncio.Event keyed by tenant:session:response.
-    # Set the answer first, then wake the waiter so it always observes the value.
+    # Keyed by tenant:session:response so concurrent users cannot answer each
+    # other's questions.
     key = f"{identity.tenant_id}:{req.session_id}:{req.response_id}"
-    _question_answers[key] = req.answer
-    event = _pending_questions.get(key)
-    if event is not None:
-        event.set()
+    store = getattr(container, "clarification_store", None)
+    if store is None:
+        store = getattr(container.process_message, "_clarification_store", None)
+    if store is not None:
+        await store.submit_answer(key, req.answer)
     return {"status": "accepted"}
 
 

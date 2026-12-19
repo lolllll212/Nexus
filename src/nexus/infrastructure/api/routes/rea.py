@@ -1,18 +1,15 @@
 """REA workbench + blueprint memory endpoints."""
 
+import asyncio
 import contextlib
 import json
-import subprocess
 import sys
-
-# Import from backend schemas
-import sys as _sys
-import time
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
 from nexus.domain.value_objects.identity import Identity
 from nexus.infrastructure.api.dependencies import (
@@ -21,12 +18,24 @@ from nexus.infrastructure.api.dependencies import (
 )
 from nexus.infrastructure.di.container import Container
 
-BACKEND_DIR = Path(__file__).resolve().parent.parent.parent.parent.parent.parent / "backend"
-if str(BACKEND_DIR.parent) not in _sys.path:
-    _sys.path.insert(0, str(BACKEND_DIR.parent))
-from backend.schemas import BlueprintSaveRequest, ReaAnalyzeRequest  # noqa: E402
+ROOT_DIR = Path(__file__).resolve().parent.parent.parent.parent.parent.parent
 
-ROOT_DIR = BACKEND_DIR.parent
+
+class ReaAnalyzeRequest(BaseModel):
+    tool: str
+    path: str
+    extra_args: dict[str, Any] = {}
+
+
+class BlueprintSaveRequest(BaseModel):
+    title: str
+    goal: str = ""
+    steps: list[str] = []
+    files: list[str] = []
+    verify: list[str] = []
+    tools: list[str] = []
+    tags: str = "rea"
+
 
 router = APIRouter()
 
@@ -76,66 +85,74 @@ def _compose_blueprint(
     return "\n".join(lines)
 
 
-def _rea_mcp_call(tool: str, args: dict[str, Any], timeout: float = 120.0) -> tuple[str | None, str | None]:
-    """Drive the vendored REA MCP server over stdio for one tool call."""
+async def _rea_mcp_call(
+    tool: str, args: dict[str, Any], timeout: float = 120.0
+) -> tuple[str | None, str | None]:
+    """Drive the vendored REA MCP server over stdio without blocking the event loop."""
     if not (REA_ENTRY.is_file() and REA_DIST.is_file()):
         return None, "REA is not built. Run: python scripts/setup_rea.py"
-    proc = subprocess.Popen(
-        [sys.executable, str(ROOT_DIR / "scripts" / "rea_mcp.py")],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        bufsize=1,
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable,
+        str(ROOT_DIR / "scripts" / "rea_mcp.py"),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
         cwd=str(ROOT_DIR),
     )
     try:
+        assert proc.stdin is not None and proc.stdout is not None
 
-        def send(obj: dict[str, Any]) -> None:
+        async def _send(obj: dict[str, Any]) -> None:
             assert proc.stdin is not None
-            proc.stdin.write(json.dumps(obj) + "\n")
-            proc.stdin.flush()
+            proc.stdin.write((json.dumps(obj) + "\n").encode("utf-8"))
+            await proc.stdin.drain()
 
-        send(
-            {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": "2024-11-05",
-                    "capabilities": {},
-                    "clientInfo": {"name": "nexus-cosmos", "version": "1.0.0"},
-                },
-            }
-        )
-        proc.stdout.readline()  # initialize response
-        send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-        send(
-            {
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "tools/call",
-                "params": {"name": tool, "arguments": args},
-            }
-        )
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            line = proc.stdout.readline()
-            if not line:
-                return None, "REA server closed unexpectedly"
-            with contextlib.suppress(json.JSONDecodeError):
-                obj = json.loads(line)
-                if obj.get("id") == 2:
-                    if "error" in obj:
-                        return None, str(obj["error"].get("message", "REA error"))
-                    content = obj.get("result", {}).get("content", [])
-                    text = content[0].get("text", "") if content else ""
-                    return text, None
+        async def _exchange() -> tuple[str | None, str | None]:
+            assert proc.stdout is not None
+            await _send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {},
+                        "clientInfo": {"name": "nexus-cosmos", "version": "1.0.0"},
+                    },
+                }
+            )
+            await proc.stdout.readline()  # initialize response
+            await _send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+            await _send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {"name": tool, "arguments": args},
+                }
+            )
+            while True:
+                raw_line = await proc.stdout.readline()
+                if not raw_line:
+                    return None, "REA server closed unexpectedly"
+                line = raw_line.decode("utf-8", errors="replace")
+                with contextlib.suppress(json.JSONDecodeError):
+                    obj = json.loads(line)
+                    if obj.get("id") == 2:
+                        if "error" in obj:
+                            return None, str(obj["error"].get("message", "REA error"))
+                        content = obj.get("result", {}).get("content", [])
+                        text = content[0].get("text", "") if content else ""
+                        return text, None
+
+        return await asyncio.wait_for(_exchange(), timeout=timeout)
+    except TimeoutError:
         return None, f"REA call timed out after {timeout:.0f}s"
     finally:
-        proc.kill()
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        with contextlib.suppress(Exception):
+            await proc.wait()
 
 
 @router.post("/api/rea/analyze")
@@ -182,7 +199,7 @@ async def api_rea_analyze(
         if not target.is_absolute():
             target = (ROOT_DIR / target).resolve()
         args["path"] = str(target)
-    text, err = _rea_mcp_call(req.tool, args)
+    text, err = await _rea_mcp_call(req.tool, args)
     if err:
         return JSONResponse({"ok": False, "error": err}, status_code=502)
     return JSONResponse({"ok": True, "tool": req.tool, "path": req.path, "result": text[:20000]})

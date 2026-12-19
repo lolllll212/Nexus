@@ -18,7 +18,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from dotenv import load_dotenv
 
@@ -80,11 +80,6 @@ class _NullDesktopController:
         raise DesktopUnavailableError("no desktop backend is configured")
 
 
-from nexus.application.autonomy.goal_generator import (
-    AutonomousGoalCycleUseCase,
-    GoalEvaluatorUseCase,
-    GoalGeneratorUseCase,
-)
 from nexus.application.autonomy.goals import (
     ApproveGoalUseCase,
     AutonomyLoopUseCase,
@@ -94,7 +89,6 @@ from nexus.application.autonomy.goals import (
     GoalEvaluationUseCase,
     ListGoalsUseCase,
 )
-from nexus.application.workspace.warm_pool import WarmWorkerPool
 
 # Application (use cases)
 from nexus.application.cortex.process_message import ProcessMessageUseCase
@@ -109,11 +103,15 @@ from nexus.application.subcortex.thalamus import ThalamicGatingUseCase
 from nexus.application.tools.generate_tool import GenerateToolUseCase
 from nexus.application.tools.rl_strategy import RLStrategySelector
 from nexus.application.tools.self_heal import SelfHealUseCase
+from nexus.application.workspace.warm_pool import WarmWorkerPool
 from nexus.domain.ports.activity_feed import ActivityFeed
 
 # Ports (abstractions)
-from nexus.domain.ports.auth import Authenticator, AuthProvider, TokenService
-from nexus.infrastructure.auth.token_service import HS256TokenService, JWTTokenService
+from nexus.domain.ports.auth import Authenticator, AuthProvider
+from nexus.domain.ports.clarification import ClarificationStore
+
+if TYPE_CHECKING:
+    from nexus.infrastructure.auth.token_service import HS256TokenService, JWTTokenService
 from nexus.domain.ports.autonomy import AutonomyPolicy
 from nexus.domain.ports.cognition import ActionPolicyStore, CorticalColumnRegistry
 from nexus.domain.ports.cost_tracker import CostTracker
@@ -124,6 +122,8 @@ from nexus.domain.ports.goal_repository import GoalRepository
 from nexus.domain.ports.llm_provider import EmbeddingProvider, LLMProvider
 from nexus.domain.ports.memory_repository import ConceptRepository, MemoryRepository, ShortTermMemory
 from nexus.domain.ports.observability import Metrics, Tracer
+from nexus.domain.ports.plugin_registry import PluginRegistry
+from nexus.domain.ports.process_supervisor import ProcessSupervisorPort
 from nexus.domain.ports.project_repository import ProjectRepository
 from nexus.domain.ports.prompt_cache import PromptCache
 from nexus.domain.ports.prompt_store import PromptStore
@@ -133,11 +133,9 @@ from nexus.domain.ports.sandbox import Sandbox
 from nexus.domain.ports.secrets import SecretStore
 from nexus.domain.ports.speech import SpeechToText, TextToSpeech
 from nexus.domain.ports.swarm import AgentRepository, SwarmRepository
-from nexus.domain.ports.plugin_registry import PluginRegistry
 from nexus.domain.ports.tool_registry import ToolRegistry
 from nexus.domain.ports.workspace import WorkspaceSandbox, WorkspaceSpec
 from nexus.domain.ports.workspace_repository import WorkspaceRepository
-from nexus.domain.ports.process_supervisor import ProcessSupervisorPort
 from nexus.domain.value_objects.execution_quality import normalize_effort
 from nexus.domain.value_objects.synapse import SynapseConfig
 
@@ -551,6 +549,20 @@ class Container:
         self.process_supervisor: ProcessSupervisorPort = self._build_process_supervisor()
 
         # ---- Use cases (application) ----
+        if self.config.infra_backend != "memory":
+            from nexus.infrastructure.adapters.persistence.redis_clarification_store import (
+                RedisClarificationStore,
+            )
+
+            self.clarification_store: ClarificationStore = RedisClarificationStore(
+                redis_url=f"redis://{self.config.redis_host}:{self.config.redis_port}"
+            )
+        else:
+            from nexus.infrastructure.adapters.inmemory.clarification_store import (
+                InMemoryClarificationStore,
+            )
+
+            self.clarification_store = InMemoryClarificationStore()
         self.session_manager = SessionManager(
             self.working_memory,
             conversation_store=self.history_store,
@@ -581,6 +593,7 @@ class Container:
             prompt_cache=self.prompt_cache,
             policy_store=self.policy_store,
             skill_service=self.skill_service,
+            clarification_store=self.clarification_store,
         )
         # A second cortex instance bound to the background LLM, so autonomous
         # steps run on the cheap/local provider instead of the interactive one.
@@ -608,6 +621,7 @@ class Container:
             cost_tracker=self.cost_tracker,
             policy_store=self.policy_store,
             skill_service=self.skill_service,
+            clarification_store=self.clarification_store,
         )
         # Subconscious + dreaming loops use the background (local/cheap) LLM.
         self.entity_synthesis = EntitySynthesisUseCase(
@@ -645,16 +659,16 @@ class Container:
 
         # ---- Process Supervisor Use Cases ----
         from nexus.application.process.use_cases import (
-            HealthCheckUseCase,
-            SpawnProcessUseCase,
-            ListProcessesUseCase,
-            GetProcessUseCase,
-            GetProcessLogsUseCase,
-            TerminateProcessUseCase,
-            ReapSessionUseCase,
-            ReapAllUseCase,
-            GetSessionInfoUseCase,
             CleanupExitedUseCase,
+            GetProcessLogsUseCase,
+            GetProcessUseCase,
+            GetSessionInfoUseCase,
+            HealthCheckUseCase,
+            ListProcessesUseCase,
+            ReapAllUseCase,
+            ReapSessionUseCase,
+            SpawnProcessUseCase,
+            TerminateProcessUseCase,
         )
 
         self.health_check = HealthCheckUseCase(self.process_supervisor)
@@ -669,15 +683,12 @@ class Container:
         self.cleanup_exited = CleanupExitedUseCase(self.process_supervisor)
 
         # ---- Autonomous goals (P2) ----
-        from nexus.infrastructure.adapters.autonomy.executor import CortexStepExecutor
         from nexus.application.autonomy.goal_check_runner import GoalCheckRunnerUseCase
+        from nexus.application.autonomy.goal_pivot import GoalPivotUseCase, LLMPivotProposer
         from nexus.application.autonomy.goal_screener import GoalScreener
         from nexus.application.autonomy.goal_shadow import GoalShadowUseCase
-        from nexus.application.autonomy.goal_pivot import GoalPivotUseCase, LLMPivotProposer
-        from nexus.application.autonomy.goals import (
-            CreateGoalFromProposalUseCase,
-            GoalEvaluationUseCase,
-        )
+        from nexus.application.autonomy.goals import CreateGoalFromProposalUseCase
+        from nexus.infrastructure.adapters.autonomy.executor import CortexStepExecutor
 
         self.create_goal = CreateGoalUseCase(self.goal_repo, max_active=self.config.goals_max_active)
         self.create_goal_from_proposal = CreateGoalFromProposalUseCase(
@@ -817,9 +828,16 @@ class Container:
         self.amygdala = AmygdalaUseCase(self.event_bus)
 
         # Cycle store for idempotent autonomous cycles
-        from nexus.infrastructure.adapters.autonomy.cycle_store import InMemoryCycleStore
+        if self.config.infra_backend != "memory":
+            from nexus.infrastructure.adapters.persistence.redis_cycle_store import RedisCycleStore
 
-        self.cycle_store = InMemoryCycleStore()
+            self.cycle_store = RedisCycleStore(
+                redis_url=f"redis://{self.config.redis_host}:{self.config.redis_port}"
+            )
+        else:
+            from nexus.infrastructure.adapters.autonomy.cycle_store import InMemoryCycleStore
+
+            self.cycle_store = InMemoryCycleStore()
 
         self.subconscious = SubconsciousCoordinator(
             event_bus=self.event_bus,
@@ -846,12 +864,16 @@ class Container:
             ChainedSecretStore,
             EnvSecretStore,
             JsonFileSecretStore,
+            VaultSecretStore,
         )
 
         backend = os.getenv("NEXUS_SECRET_BACKEND", "env")
         if backend.startswith("json:"):
             path = backend.split(":", 1)[1].strip()
             return ChainedSecretStore([EnvSecretStore(), JsonFileSecretStore(path)])
+        if backend == "vault" or backend.startswith("vault:"):
+            vault_path = backend.split(":", 1)[1].strip() if ":" in backend else None
+            return ChainedSecretStore([EnvSecretStore(), VaultSecretStore(secret_path=vault_path)])
         return EnvSecretStore()
 
     def _resolve_secrets_into_config(self) -> None:
@@ -867,7 +889,16 @@ class Container:
                 setattr(self.config, attr, value)
         raw_keys = self.secrets.get("NEXUS_API_KEYS")
         if raw_keys:
-            parsed = _parse_json_env("NEXUS_API_KEYS") if isinstance(raw_keys, str) else {}
+            parsed: dict = {}
+            if isinstance(raw_keys, str):
+                try:
+                    candidate = json.loads(raw_keys)
+                    if isinstance(candidate, dict):
+                        parsed = candidate
+                except json.JSONDecodeError:
+                    logger.warning("NEXUS_API_KEYS secret value is not valid JSON; ignoring")
+            elif isinstance(raw_keys, dict):
+                parsed = raw_keys
             if parsed:
                 merged = dict(self.config.api_keys)
                 merged.update(parsed)
@@ -889,28 +920,51 @@ class Container:
         return JWTTokenService()
 
     def _build_auth_provider(self) -> AuthProvider:
-        from nexus.infrastructure.auth.provider import EnterpriseAuthProvider
-        from nexus.infrastructure.auth.repositories import (
-            InMemoryUserRepository,
-            InMemoryOrganizationRepository,
-            InMemoryOrganizationMemberRepository,
-            InMemoryProjectRepository,
-            InMemoryProjectMemberRepository,
-            InMemoryAPIKeyRepository,
-            InMemorySessionRepository,
-            InMemoryAuditLogRepository,
-        )
-        from nexus.infrastructure.auth.permissions import EnterprisePermissionService
         from nexus.infrastructure.auth.mfa import MFAService
+        from nexus.infrastructure.auth.permissions import EnterprisePermissionService
+        from nexus.infrastructure.auth.provider import EnterpriseAuthProvider
 
-        user_repo = InMemoryUserRepository()
-        org_repo = InMemoryOrganizationRepository()
-        org_member_repo = InMemoryOrganizationMemberRepository()
-        project_repo = InMemoryProjectRepository()
-        project_member_repo = InMemoryProjectMemberRepository()
-        api_key_repo = InMemoryAPIKeyRepository()
-        session_repo = InMemorySessionRepository()
-        audit_repo = InMemoryAuditLogRepository()
+        if self.config.infra_backend != "memory":
+            from nexus.infrastructure.auth.redis_repositories import (
+                RedisAPIKeyRepository,
+                RedisAuditLogRepository,
+                RedisOrganizationMemberRepository,
+                RedisOrganizationRepository,
+                RedisProjectMemberRepository,
+                RedisProjectRepository,
+                RedisSessionRepository,
+                RedisUserRepository,
+            )
+
+            redis_url = f"redis://{self.config.redis_host}:{self.config.redis_port}"
+            user_repo: Any = RedisUserRepository(redis_url=redis_url)
+            org_repo: Any = RedisOrganizationRepository(redis_url=redis_url)
+            org_member_repo: Any = RedisOrganizationMemberRepository(redis_url=redis_url)
+            project_repo: Any = RedisProjectRepository(redis_url=redis_url)
+            project_member_repo: Any = RedisProjectMemberRepository(redis_url=redis_url)
+            api_key_repo: Any = RedisAPIKeyRepository(redis_url=redis_url)
+            session_repo: Any = RedisSessionRepository(redis_url=redis_url)
+            audit_repo: Any = RedisAuditLogRepository(redis_url=redis_url)
+        else:
+            from nexus.infrastructure.auth.repositories import (
+                InMemoryAPIKeyRepository,
+                InMemoryAuditLogRepository,
+                InMemoryOrganizationMemberRepository,
+                InMemoryOrganizationRepository,
+                InMemoryProjectMemberRepository,
+                InMemoryProjectRepository,
+                InMemorySessionRepository,
+                InMemoryUserRepository,
+            )
+
+            user_repo = InMemoryUserRepository()
+            org_repo = InMemoryOrganizationRepository()
+            org_member_repo = InMemoryOrganizationMemberRepository()
+            project_repo = InMemoryProjectRepository()
+            project_member_repo = InMemoryProjectMemberRepository()
+            api_key_repo = InMemoryAPIKeyRepository()
+            session_repo = InMemorySessionRepository()
+            audit_repo = InMemoryAuditLogRepository()
 
         token_service = self._build_token_service_hs256()
         permission_service = EnterprisePermissionService(org_member_repo)
@@ -955,22 +1009,34 @@ class Container:
         return InMemoryMetrics()
 
     def _build_cost_tracker(self) -> CostTracker:
-        """Process-local token/cost accounting; real provider counts only."""
+        """Token/cost accounting; real provider counts only."""
+        if self.config.infra_backend != "memory":
+            from nexus.infrastructure.adapters.persistence.redis_cost_tracker import RedisCostTracker
+
+            return RedisCostTracker(redis_url=f"redis://{self.config.redis_host}:{self.config.redis_port}")
         from nexus.infrastructure.adapters.persistence.inmemory_cost_tracker import InMemoryCostTracker
 
         return InMemoryCostTracker()
 
     def _build_prompt_store(self) -> PromptStore:
-        """Process-local prompt version store, seeded with the built-in prompts."""
+        """Prompt version store, seeded with the built-in prompts."""
         from nexus.application.cortex.react_prompt import (
             REACT_CASUAL_PROMPT,
             REACT_CASUAL_PROMPT_NAME,
             REACT_PROMPT_NAME,
             REACT_SYSTEM_PROMPT,
         )
-        from nexus.infrastructure.adapters.persistence.inmemory_prompt_store import InMemoryPromptStore
 
-        store = InMemoryPromptStore()
+        if self is not None and self.config.infra_backend != "memory":
+            from nexus.infrastructure.adapters.persistence.redis_prompt_store import RedisPromptStore
+
+            store = RedisPromptStore(redis_url=f"redis://{self.config.redis_host}:{self.config.redis_port}")
+        else:
+            from nexus.infrastructure.adapters.persistence.inmemory_prompt_store import (
+                InMemoryPromptStore,
+            )
+
+            store = InMemoryPromptStore()
         store.seed(REACT_PROMPT_NAME, REACT_SYSTEM_PROMPT)
         # Casual turns resolve a different selector; seeding it here keeps the
         # version store authoritative for both instead of only for work turns.
@@ -978,12 +1044,20 @@ class Container:
         return store
 
     def _build_prompt_cache(self) -> PromptCache:
-        """Process-local prompt-prefix cache (bounded LRU)."""
+        """Prompt-prefix cache (Redis in external mode, bounded LRU in memory)."""
+        if self.config.infra_backend != "memory":
+            from nexus.infrastructure.adapters.persistence.redis_prompt_cache import RedisPromptCache
+
+            return RedisPromptCache(redis_url=f"redis://{self.config.redis_host}:{self.config.redis_port}")
         from nexus.infrastructure.adapters.persistence.inmemory_prompt_cache import InMemoryPromptCache
 
         return InMemoryPromptCache()
 
     def _build_activity_feed(self) -> ActivityFeed:
+        if self.config.infra_backend != "memory":
+            from nexus.infrastructure.adapters.persistence.redis_activity_feed import RedisActivityFeed
+
+            return RedisActivityFeed(redis_url=f"redis://{self.config.redis_host}:{self.config.redis_port}")
         from nexus.infrastructure.adapters.observability.activity_feed import InMemoryActivityFeed
 
         return InMemoryActivityFeed()
@@ -1127,6 +1201,10 @@ class Container:
     def _build_sandbox(self) -> Sandbox:
         if self.config.sandbox_backend != "subprocess":
             backend = (self.config.sandbox_backend or "docker").strip().lower()
+            if backend == "remote":
+                from nexus.infrastructure.adapters.sandbox.remote_sandbox import RemoteSandbox
+
+                return RemoteSandbox()
             if backend in ("fast", "rust", "native"):
                 from nexus.infrastructure.adapters.sandbox.fast_sandbox import FastSandbox
 
@@ -1251,11 +1329,15 @@ class Container:
         return directory / name
 
     def _build_workspace_repo(self) -> WorkspaceRepository:
-        """Conversation workspace files.
+        """Active tenant workspace selection."""
+        if self.config.infra_backend != "memory":
+            from nexus.infrastructure.adapters.persistence.redis_workspace_repository import (
+                RedisWorkspaceRepository,
+            )
 
-        Always in-process for now; an external backend can be added later
-        without touching the application layer.
-        """
+            return RedisWorkspaceRepository(
+                redis_url=f"redis://{self.config.redis_host}:{self.config.redis_port}"
+            )
         from nexus.infrastructure.adapters.persistence.inmemory_workspace_repository import (
             InMemoryWorkspaceRepository,
         )
@@ -1263,7 +1345,15 @@ class Container:
         return InMemoryWorkspaceRepository()
 
     def _build_project_repository(self) -> ProjectRepository:
-        """Process-local project workspace store."""
+        """Persistent project workspace store."""
+        if self.config.infra_backend != "memory":
+            from nexus.infrastructure.adapters.persistence.redis_project_repository import (
+                RedisProjectRepository,
+            )
+
+            return RedisProjectRepository(
+                redis_url=f"redis://{self.config.redis_host}:{self.config.redis_port}"
+            )
         from nexus.infrastructure.adapters.persistence.inmemory_project_repository import (
             InMemoryProjectRepository,
         )
@@ -1487,6 +1577,12 @@ class Container:
         from nexus.infrastructure.adapters.search.tfidf_repo_search import TfidfRepoSearch
 
         backend = (self.config.repo_search_backend or "tfidf").strip().lower()
+        if backend in ("native", "rust"):
+            from nexus.infrastructure.adapters.search.native_repo_search import (
+                NativeTfidfRepoSearch,
+            )
+
+            return RepoSearchService(NativeTfidfRepoSearch())
         if backend != "tfidf":
             logger.warning("unknown repo-search backend %r - using tfidf", backend)
         return RepoSearchService(TfidfRepoSearch())
@@ -1507,6 +1603,12 @@ class Container:
         from nexus.infrastructure.adapters.memory.tfidf_memory_scorer import TfidfMemoryScorer
 
         backend = (self.config.memory_scoring_backend or "tfidf").strip().lower()
+        if backend in ("native", "rust"):
+            from nexus.infrastructure.adapters.memory.native_memory_scorer import (
+                NativeTfidfMemoryScorer,
+            )
+
+            return MemoryScoringService(NativeTfidfMemoryScorer())
         if backend != "tfidf":
             logger.warning("unknown memory-scoring backend %r - using tfidf", backend)
         return MemoryScoringService(TfidfMemoryScorer())
@@ -1627,9 +1729,8 @@ class Container:
             plugin_registry=self.plugin_registry,
         )
         plugin_results = self.plugin_loader.load_all()
-        for info in plugin_results:
-            if not info.error:
-                all_handlers.update(self.plugin_loader.handlers)
+        if any(not info.error for info in plugin_results):
+            all_handlers.update(self.plugin_loader.handlers)
         self._plugin_infos = plugin_results
 
         executor = RegistryBackedToolExecutor(
@@ -1691,7 +1792,11 @@ class Container:
         # the deterministic simulation can actually execute write tools instead
         # of returning "conscious engine unavailable". Production deployments
         # with a live NVIDIA key still require explicit approval via the API.
-        if not self.config.nvidia_api_key:
+        if (
+            not self.config.nvidia_api_key
+            and self.config.infra_backend != "external"
+            and os.getenv("NEXUS_ENV", "").lower() not in {"prod", "production"}
+        ):
             allowlist.extend(["tool:write_files", "tool:write_file"])
 
         policy = DefaultAutonomyPolicy(
@@ -1826,14 +1931,3 @@ class Container:
             close = getattr(adapter, "close", None)
             if callable(close):
                 await close()
-
-
-def _safe_eval(expr: str) -> float:
-    import ast
-
-    tree = ast.parse(expr, mode="eval")
-    allowed = (ast.Constant, ast.BinOp, ast.UnaryOp, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow)
-    for node in ast.walk(tree):
-        if not isinstance(node, allowed):
-            raise ValueError(f"Disallowed expression element: {type(node).__name__}")
-    return eval(compile(tree, "<calc>", "eval"), {"__builtins__": {}}, {})

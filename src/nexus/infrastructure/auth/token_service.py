@@ -6,17 +6,18 @@ Enterprise-grade token management with RS256 signing.
 
 from __future__ import annotations
 
+import logging
 import os
+import secrets
 import time
-from datetime import datetime, timedelta
-from typing import Any
 
 import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from nexus.domain.ports.auth import TokenPayload
-from nexus.domain.ports.auth import TokenService
+from nexus.domain.ports.auth import TokenPayload, TokenService
+
+logger = logging.getLogger(__name__)
 
 
 class JWTTokenService(TokenService):
@@ -40,9 +41,7 @@ class JWTTokenService(TokenService):
 
         # Load or generate keys
         if private_key_pem and public_key_pem:
-            self._private_key = serialization.load_pem_private_key(
-                private_key_pem.encode(), password=None
-            )
+            self._private_key = serialization.load_pem_private_key(private_key_pem.encode(), password=None)
             self._public_key = serialization.load_pem_public_key(public_key_pem.encode())
         else:
             # Generate new key pair (for development only)
@@ -151,7 +150,13 @@ class HS256TokenService(TokenService):
         issuer: str = "nexus",
         audience: str = "nexus-api",
     ):
-        self.secret = secret or os.getenv("NEXUS_JWT_SECRET", "dev-secret-change-in-production")
+        resolved = secret or os.getenv("NEXUS_JWT_SECRET")
+        if not resolved:
+            if os.getenv("NEXUS_ENV", "").lower() in {"prod", "production"}:
+                raise ValueError("NEXUS_JWT_SECRET must be set in production environments")
+            logger.warning("NEXUS_JWT_SECRET is unset; generating ephemeral process-local HS256 secret")
+            resolved = secrets.token_urlsafe(32)
+        self.secret = resolved
         self.algorithm = algorithm
         self.access_token_ttl = access_token_ttl
         self.refresh_token_ttl = refresh_token_ttl

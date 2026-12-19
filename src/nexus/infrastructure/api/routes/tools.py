@@ -109,6 +109,7 @@ _TOOL_CATEGORIES: dict[str, str] = {
     "archive_list": "files",
     "env_inspect": "system",
     "run_tool_script": "code",
+    "run_nexus_script": "code",
     "computer_use": "desktop",
     "screenshot": "desktop",
     "mouse_click": "desktop",

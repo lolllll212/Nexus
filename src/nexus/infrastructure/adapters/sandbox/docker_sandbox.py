@@ -174,9 +174,15 @@ class DockerSandbox:
                     "security": self._security_metadata(),
                 }
 
-            if stderr:
+            if proc.returncode != 0 and stderr:
                 return {
                     "error": stderr.decode()[:2000],
+                    "duration_ms": int((time.monotonic() - started) * 1000),
+                    "security": self._security_metadata(),
+                }
+            if proc.returncode != 0 and not stdout:
+                return {
+                    "error": f"sandbox exited with status {proc.returncode}",
                     "duration_ms": int((time.monotonic() - started) * 1000),
                     "security": self._security_metadata(),
                 }
@@ -185,7 +191,7 @@ class DockerSandbox:
                 result = json.loads(stdout.decode())
             except Exception:
                 return {
-                    "error": stdout.decode()[:2000],
+                    "error": (stderr.decode() or stdout.decode())[:2000],
                     "duration_ms": int((time.monotonic() - started) * 1000),
                     "security": self._security_metadata(),
                 }
@@ -274,7 +280,9 @@ class DockerSandbox:
                 self._image,
                 "sh",
                 "-c",
-                f"cd /code && {test_command}",
+                'cd /code && exec sh -c "$1"',
+                "_",
+                test_command,
             ]
 
             try:

@@ -12,8 +12,6 @@ from enum import Enum
 from typing import Any
 from uuid import uuid4
 
-from nexus.domain.entities.conversation import MessageRole
-
 
 class Role(str, Enum):
     """System roles with hierarchical permissions."""

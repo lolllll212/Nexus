@@ -1,4 +1,3 @@
-// @ts-nocheck
 import React, {
   useCallback,
   useEffect,
@@ -1482,7 +1481,7 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
                 value={editingDraft}
                 onChange={(event) => setEditingDraft(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+                  if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                     event.preventDefault();
                     void commitEditPrompt();
                   } else if (event.key === 'Escape') {
@@ -1902,7 +1901,7 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
               {att.kind === 'image' && att.previewUrl ? (
                 <img src={att.previewUrl} alt={att.file.name} className="w-7 h-7 rounded-md object-cover border border-white" />
               ) : att.kind === 'video' && att.previewUrl ? (
-                <video src={att.previewUrl} alt={att.file.name} className="w-7 h-7 rounded-md object-cover border border-white" muted preload="metadata" />
+                <video src={att.previewUrl} aria-label={att.file.name} className="w-7 h-7 rounded-md object-cover border border-white" muted preload="metadata" />
               ) : (
                 <span className="w-7 h-7 rounded-md bg-[#262624]/20 flex items-center justify-center text-xs text-[#4a3f38]">
                   {att.kind === 'audio' ? <Mic className="w-3 h-3" /> : att.kind === 'video' ? <Film className="w-3 h-3" /> : <FileText className="w-3 h-3" />}

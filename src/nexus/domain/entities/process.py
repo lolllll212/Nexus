@@ -5,11 +5,13 @@ from __future__ import annotations
 import time
 from enum import Enum
 from typing import Any, Dict, List, Optional
+
 from pydantic import BaseModel, Field, field_validator
 
 
 class ProcessStatus(str, Enum):
     """Process lifecycle states."""
+
     STARTING = "starting"
     RUNNING = "running"
     EXITED = "exited"
@@ -19,6 +21,7 @@ class ProcessStatus(str, Enum):
 
 class ProcessInfo(BaseModel):
     """Immutable process metadata."""
+
     pid: int
     command: List[str]
     cwd: str
@@ -42,6 +45,7 @@ class ProcessInfo(BaseModel):
 
 class ProcessSpawnRequest(BaseModel):
     """Request to spawn a new managed process."""
+
     command: List[str] = Field(..., min_length=1, description="Command and args as list")
     cwd: Optional[str] = Field(None, description="Working directory (default: supervisor cwd)")
     env: Dict[str, str] = Field(default_factory=dict, description="Additional environment variables")
@@ -61,6 +65,7 @@ class ProcessSpawnRequest(BaseModel):
 
 class ProcessSpawnResponse(BaseModel):
     """Response after spawning a process."""
+
     pid: int
     status: ProcessStatus
     message: str
@@ -68,6 +73,7 @@ class ProcessSpawnResponse(BaseModel):
 
 class ProcessLogsResponse(BaseModel):
     """Rolling log output."""
+
     pid: int
     stdout: List[str]
     stderr: List[str]
@@ -77,6 +83,7 @@ class ProcessLogsResponse(BaseModel):
 
 class SessionInfo(BaseModel):
     """Session metadata."""
+
     session_id: str
     process_count: int
     running_count: int
@@ -87,6 +94,7 @@ class SessionInfo(BaseModel):
 
 class HealthResponse(BaseModel):
     """Health check response."""
+
     status: str = "healthy"
     supervisor_pid: int
     uptime_seconds: float

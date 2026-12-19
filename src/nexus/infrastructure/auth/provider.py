@@ -7,24 +7,20 @@ Implements the AuthProvider port with JWT, sessions, and MFA.
 from __future__ import annotations
 
 import secrets
+from dataclasses import replace
 from datetime import datetime, timedelta
-from typing import Any
 
 from nexus.domain.auth import (
-    APIKey,
+    ROLE_PERMISSIONS,
     AuditLog,
     Organization,
     OrganizationMember,
-    Project,
-    ProjectMember,
     Role,
     Session,
     User,
 )
 from nexus.domain.ports.auth import (
     APIKeyRepository,
-    APIKey,
-    AuditLog,
     AuditLogRepository,
     AuthProvider,
     AuthResult,
@@ -85,16 +81,20 @@ class EnterpriseAuthProvider(AuthProvider):
         user_agent: str | None = None,
     ) -> tuple[Session, str, str]:
         """Create a new session and tokens."""
-        roles = self.permission_service.get_user_roles(user.id)
-        permissions = set()
-        for org_id, role in roles.items():
-            permissions.update(role.value)  # Simplified
+        memberships = await self.org_member_repo.get_user_organizations(user.id)
+        roles: dict[str, Role] = {m.organization_id: m.role for m in memberships if m.is_active}
+        if not roles:
+            roles = self.permission_service.get_user_roles(user.id)
+        role_claims = {org_id: role.value for org_id, role in roles.items()}
+        permissions: set[str] = set()
+        for role in roles.values():
+            permissions.update(p.value for p in ROLE_PERMISSIONS.get(role, set()))
 
         payload = TokenPayload(
             sub=user.id,
             org_id=organization_id,
-            roles=roles,
-            permissions=list(permissions),
+            roles=role_claims,
+            permissions=sorted(permissions),
             session_id=f"ses_{secrets.token_hex(16)}",
             exp=int((datetime.utcnow() + timedelta(seconds=self.access_token_ttl)).timestamp()),
             iat=int(datetime.utcnow().timestamp()),
@@ -205,7 +205,7 @@ class EnterpriseAuthProvider(AuthProvider):
         )
 
         # Update last login
-        user.last_login_at = datetime.utcnow()
+        user = replace(user, last_login_at=datetime.utcnow())
         await self.user_repo.update(user)
 
         await self._log_audit(
@@ -343,18 +343,17 @@ class EnterpriseAuthProvider(AuthProvider):
         new_refresh_token = self.token_service.create_refresh_token(new_payload)
 
         # Update session
-        session.access_token = new_access_token
-        session.refresh_token = new_refresh_token
-        session.expires_at = datetime.utcnow() + timedelta(seconds=self.refresh_token_ttl)
-        session.last_activity_at = datetime.utcnow()
-        if device_id:
-            session.device_id = device_id
-        if device_name:
-            session.device_name = device_name
-        if ip_address:
-            session.ip_address = ip_address
-        if user_agent:
-            session.user_agent = user_agent
+        session = replace(
+            session,
+            access_token=new_access_token,
+            refresh_token=new_refresh_token,
+            expires_at=datetime.utcnow() + timedelta(seconds=self.refresh_token_ttl),
+            last_activity_at=datetime.utcnow(),
+            device_id=device_id or session.device_id,
+            device_name=device_name or session.device_name,
+            ip_address=ip_address or session.ip_address,
+            user_agent=user_agent or session.user_agent,
+        )
 
         await self.session_repo.update(session)
 
@@ -384,6 +383,8 @@ class EnterpriseAuthProvider(AuthProvider):
             return AuthResult(success=False, error="MFA not enabled")
 
         if method == "totp":
+            if not user.mfa_secret:
+                return AuthResult(success=False, error="MFA not configured")
             result = self.mfa_service.verify_totp(user.mfa_secret, code)
             if not result.success:
                 await self._log_audit(
@@ -430,10 +431,21 @@ class EnterpriseAuthProvider(AuthProvider):
         )
 
     async def revoke_token(self, access_token: str) -> bool:
-        """Revoke an access token (by revoking its session)."""
-        # In a real implementation, we'd maintain a token blacklist
-        # or look up session by access token
-        return False
+        """Revoke an access token by revoking its backing session."""
+        session = await self.session_repo.get_by_access_token(access_token)
+        if not session:
+            return False
+        revoked = await self.session_repo.revoke(session.id)
+        if revoked:
+            await self._log_audit(
+                "token_revoked",
+                "session",
+                resource_id=session.id,
+                user_id=session.user_id,
+                organization_id=session.organization_id,
+                success=True,
+            )
+        return revoked
 
     async def enable_mfa(self, user_id: str, method: str = "totp") -> tuple[str, str]:
         """Enable MFA for a user."""
@@ -444,8 +456,7 @@ class EnterpriseAuthProvider(AuthProvider):
         if method == "totp":
             setup_result = self.mfa_service.setup_totp(user_id, user.email)
             # Save secret to user
-            user.mfa_secret = setup_result.secret
-            user.mfa_enabled = True
+            user = replace(user, mfa_secret=setup_result.secret, mfa_enabled=True)
             await self.user_repo.update(user)
 
             await self._log_audit(
@@ -466,8 +477,7 @@ class EnterpriseAuthProvider(AuthProvider):
         if not user:
             return False
 
-        user.mfa_secret = None
-        user.mfa_enabled = False
+        user = replace(user, mfa_secret=None, mfa_enabled=False)
         await self.user_repo.update(user)
 
         await self._log_audit(

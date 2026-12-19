@@ -276,4 +276,3 @@ def test_docs_are_utf8_clean_not_cp1252():
         except UnicodeDecodeError as exc:  # pragma: no cover - only on regression
             pytest.fail(f"{path.name} is not valid UTF-8: {exc}")
         assert "ï¿½" not in text, f"{path.name} contains U+FFFD replacement characters"
-
