@@ -1646,6 +1646,24 @@ HANDOFF
   notes: sat is reported UNKNOWN with a counterexample on purpose, never REFUTED - the caller may hold the precondition. index_bounds remains unimplemented. Live agent scratch is confined to projects/nexus-training-coding-result (src/demo.py, src/demo2.py, tests/test_demo.py, .nexus/ledger.db) plus the server's own data/chat_history.json and data/memory_store/memories.json; nothing under src/nexus was touched by the agent and none of that scratch is committed. Follow-ups worth doing: stop the forced auto-synthesis firing on trivial tool turns (Q10), and put the add-a-tool file mapping into the prompt (Q12).
 ```
 
+### 2026-12-19 02:21 UTC - astra (opencode)
+**Task:** Add qwen/qwen4-35b-a3b and eight other live NIM chat models to the picker served at localhost:3000, and retire the three catalog entries that no longer exist on NVIDIA's side - they were the source of the "410 Gone" error popups (meta/llama-3.3-70b-instruct EOL 2026-08-26, openai/gpt-oss-20b, z-ai/glm-5.3; the live catalog now serves z-ai/glm-5.3-flash instead). SUPPORTED_NIM_MODELS goes 7 -> 14 entries (qwen4-35b-a3b, kimi-k3.1-pro, minimax-m3.1-flash, nemotron-3.5-bolt-e4b, gemma-3-12b-it, glm-5.3-flash, nemotron-3-nano-omni-30b-a3b-reasoning, inkling-2-mini, inkling-2-small, laguna-xs-2.1 added; the three dead ids removed). DEFAULT_NIM_MODEL moves from the dead llama id to lightning. Dead-model defaults also fixed where they could actually fire: container.py nim_model fallback, cli.py doctor fallback, coding_assistant.py request default, and the web fallbacks in ClaudeCodingStudio.tsx (its three hardcoded options were ALL dead), JarvisModal.tsx (two fallback strings plus a four-option dead list) and modelCatalog.ts (FALLBACK_MODELS + active/default).
+**Files:** nvidia_nim_provider.py, container.py (ONE hunk only - see notes), cli.py, coding_assistant.py, tests/unit/test_model_changer.py (SELECTED_MODEL -> qwen4), web ClaudeCodingStudio.tsx, JarvisModal.tsx, modelCatalog.ts, docs/HANDOFF.md
+**Status:** done
+**Next:** none blocking. Deliberately left (cosmetic, out of scope): telemetry.py display fallback string, integrations.py marketing snippet, nexusGraphData.ts / workspaceData.ts demo data, and the historical EOL comment in get_tier_model.
+**Needs:** none
+**Verify:** pytest test_model_changer + test_nvidia_nim = 16 passed; test_chat_history_api + test_execution_quality + test_openai_compat_api = 106 passed. black clean on the four touched py files; ruff shows no new findings (container.py's 10 pre-existing import errors are byte-identical at HEAD - verified by diffing ruff output against a HEAD checkout of the file). Live against the running server: GET /api/models returns 15 entries (auto + 14) including qwen/qwen4-35b-a3b; POST /v1/chat with model=qwen/qwen4-35b-a3b answered in 3.2 s, provider_status=live, model_source=nvidia-nim; POST /v1/chat with the dead meta/llama-3.3-70b-instruct now returns a clean 400 naming the known models instead of proxying NIM's 410.
+**Notes - READ BEFORE COMMITTING container.py:** the working tree carries a large amount of uncommitted third-party work (autonomy/goal_* files, process_message.py, react_prompt.py, chat.py, token_service.py, docker_sandbox.py, qdrant_memory_repository.py, and inside container.py itself: clarification_store wiring, NEXUS_API_KEYS parsing, plugin-loader and nvidia-key changes). None of that is mine and none of it is committed here. container.py contained that foreign work mixed with my one-line nim_model default, so only my hunk was staged (git apply --cached of a filtered patch); the rest stays in the working tree for whoever owns it. Do not `git add` container.py wholesale.
+
+```
+HANDOFF
+  task: add qwen4-35b-a3b + 8 live NIM models to the localhost:3000 picker; retire the 3 dead model ids that caused 410 popups
+  branch: work/opencode-claude-theme-toolcalling; master fast-forwarded to the tip commit that carries this entry (no remote configured, local push only)
+  files: nvidia_nim_provider.py, container.py (one hunk only), cli.py, coding_assistant.py, test_model_changer.py, ClaudeCodingStudio.tsx, JarvisModal.tsx, modelCatalog.ts (+ this entry)
+  verify: 16 + 106 unit tests passed; black/ruff clean vs baseline; live /api/models lists qwen4; live qwen4 chat answered in 3.2 s; dead model rejected with 400 at the boundary
+  notes: backend restarted on 127.0.0.1:8000 with the new catalog; the browser needs a hard refresh (Ctrl+Shift+R) to pick up the web changes. The working tree holds unrelated uncommitted work from other agents/sessions - only the eight files above were committed, and container.py was staged hunk-by-hunk to keep the foreign changes out.
+```
+
 
 ### 2026-12-13 11:51 UTC — astra
 **Task:** Skills + MCP tiers and A2A route auth (commits 7e8b1cc, 6a6e41b, dc0577a)

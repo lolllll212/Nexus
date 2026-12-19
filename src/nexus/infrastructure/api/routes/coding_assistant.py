@@ -73,7 +73,7 @@ class CodingChatRequest(BaseModel):
     prompt: str
     messages: list[CodingChatMessage] | None = None
     session_id: str | None = None
-    model: str | None = "meta/llama-3.3-70b-instruct"
+    model: str | None = "nvidia/nemotron-3.5-lightning-30b-a3b"
     enable_web_search: bool = True
     enable_code_exec: bool = True
     enable_github: bool = True
@@ -390,7 +390,7 @@ async def coding_chat(
         thinking=thinking,
         tools_used=tools_used,
         artifacts=artifacts,
-        model=req.model or "meta/llama-3.3-70b-instruct",
+        model=req.model or "nvidia/nemotron-3.5-lightning-30b-a3b",
         duration_seconds=duration,
     )
 

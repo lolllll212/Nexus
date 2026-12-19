@@ -13,7 +13,7 @@ from nexus.infrastructure.api.main import create_app
 from tests.fakes.container import TEST_API_KEY_1, FakeContainer
 
 AUTH = {"Authorization": f"Bearer {TEST_API_KEY_1}"}
-SELECTED_MODEL = "openai/gpt-oss-20b"
+SELECTED_MODEL = "qwen/qwen4-35b-a3b"
 
 
 @pytest.fixture

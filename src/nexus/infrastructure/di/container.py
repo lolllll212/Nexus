@@ -187,7 +187,7 @@ class Config:
         default_factory=lambda: os.getenv("NEXUS_NIM_BASE_URL", "https://integrate.api.nvidia.com/v1")
     )
     nim_model: str = field(
-        default_factory=lambda: os.getenv("NEXUS_NIM_MODEL", "meta/llama-3.3-70b-instruct")
+        default_factory=lambda: os.getenv("NEXUS_NIM_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b")
     )
     # Shared HMAC key for A2A agent-card JWS signing (unset = cards are served unsigned).
     agent_card_key: str | None = field(default_factory=lambda: os.getenv("NEXUS_AGENT_CARD_KEY"))

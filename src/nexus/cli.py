@@ -302,7 +302,11 @@ def _cmd_doctor(args: argparse.Namespace) -> None:
     is_local = any(host in base_url for host in ("localhost", "127.0.0.1"))
     if provider in ("nvidia", "nim"):
         key = os.getenv("NVIDIA_API_KEY") or os.getenv("NIM_API_KEY") or os.getenv("NEXUS_NVIDIA_API_KEY")
-        model = os.getenv("NEXUS_NIM_MODEL") or os.getenv("NEXUS_LLM_MODEL") or "meta/llama-3.3-70b-instruct"
+        model = (
+            os.getenv("NEXUS_NIM_MODEL")
+            or os.getenv("NEXUS_LLM_MODEL")
+            or "nvidia/nemotron-3.5-lightning-30b-a3b"
+        )
         add(
             "llm",
             "ok" if key else "fail",

@@ -143,13 +143,13 @@ export const JarvisModal: React.FC<JarvisModalProps> = ({
       role: 'assistant',
       content:
         'Greetings. NEXUS AI online. NVIDIA NIM inference cortex is active. All hubs and node clusters are synchronized. How may I assist your second brain exploration today?',
-      model: nimStatus?.active_model || 'meta/llama-3.3-70b-instruct',
+      model: nimStatus?.active_model || 'nvidia/nemotron-3.5-lightning-30b-a3b',
       timestamp: '00:00:01',
     },
   ]);
   const [inputPrompt, setInputPrompt] = useState('');
   const [selectedModel, setSelectedModel] = useState(
-    nimStatus?.active_model || 'meta/llama-3.3-70b-instruct'
+    nimStatus?.active_model || 'nvidia/nemotron-3.5-lightning-30b-a3b'
   );
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [showKeyConfig, setShowKeyConfig] = useState(false);
@@ -591,10 +591,10 @@ export const JarvisModal: React.FC<JarvisModalProps> = ({
                   ))}
                   {!nimStatus?.supported_models?.length && (
                     <>
-                      <option value="meta/llama-3.3-70b-instruct">Llama 3.3 70B Instruct</option>
-                      <option value="meta/llama-3.1-70b-instruct">Llama 3.1 70B Instruct</option>
-                      <option value="nvidia/llama-3.1-nemotron-70b-instruct">NVIDIA Nemotron 70B</option>
-                      <option value="mistralai/mixtral-8x22b-instruct-v0.1">Mixtral 8x22B</option>
+                      <option value="nvidia/nemotron-3.5-lightning-30b-a3b">Nemotron 3.5 Lightning 30B</option>
+                      <option value="qwen/qwen4-35b-a3b">Qwen4 35B A3B</option>
+                      <option value="moonshotai/kimi-k3.1-pro">Kimi K3.1 Pro</option>
+                      <option value="nvidia/nemotron-3-ultra-550b-a55b">Nemotron Ultra 550B</option>
                     </>
                   )}
                 </select>
