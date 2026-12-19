@@ -18,7 +18,6 @@ import remarkGfm from 'remark-gfm';
 import {
   ArrowUp,
   AtSign,
-  Brain,
   Check,
   ChevronDown,
   ChevronRight,
@@ -36,7 +35,6 @@ import {
   PinOff,
   Plus,
   RefreshCw,
-  ShieldAlert,
   Sparkles,
   Square,
   Trash2,
@@ -53,21 +51,23 @@ import {
   agentById,
   conversationGroup,
   deriveConversationTitle,
+  formatActivityDuration,
   formatBytes,
   formatClock,
-  formatDuration,
   formatFullDateTime,
   formatListTime,
   formatNumber,
   modelById,
   nowIso,
   uid,
+  type ActivityEntry,
   type AgentConfig,
   type AgentId,
   type ChatMessage,
   type Conversation,
   type MessageAttachment,
   type ModelOption,
+  type ThoughtActivity,
   type ToolRun,
 } from './workspaceData';
 import {
@@ -393,71 +393,139 @@ const MarkdownBody: React.FC<{ content: string }> = ({ content }) => (
   </div>
 );
 
-/* ── Inline tool execution row ────────────────────────────────────────────── */
+/* ── Activity timeline (opencode-style rows) ──────────────────────────────── */
 
-const ToolRunRow: React.FC<{ run: ToolRun }> = ({ run }) => {
-  const [open, setOpen] = useState(false);
+interface TimelineThought {
+  kind: 'thought';
+  id: string;
+  text: string;
+  durationMs?: number;
+  startedAt?: number;
+  active?: boolean;
+}
 
-  let statusLabel = 'Done';
-  let StatusIcon = Check;
-  if (run.status === 'running') {
-    statusLabel = 'Running';
-    StatusIcon = Loader2;
-  } else if (run.status === 'error') {
-    statusLabel = 'Failed';
-    StatusIcon = X;
-  } else if (run.status === 'awaiting') {
-    statusLabel = 'Awaiting approval';
-    StatusIcon = ShieldAlert;
-  } else if (run.status === 'stopped') {
-    statusLabel = 'Stopped';
-    StatusIcon = Square;
-  }
+interface TimelineTool {
+  kind: 'tool';
+  id: string;
+  run: ToolRun;
+}
 
-  return (
-    <div className={`aw-tool-run aw-tool-run-${run.status}${open ? ' is-open' : ''}`}>
-      <button
-        type="button"
-        className="aw-tool-row"
-        aria-expanded={open}
-        onClick={() => setOpen((prev) => !prev)}
-      >
-        <span className={`aw-tool-status is-${run.status}`} aria-hidden="true">
-          <StatusIcon size={12} className={run.status === 'running' ? 'aw-spin' : undefined} />
-        </span>
-        <span className="aw-tool-name">{run.tool}</span>
-        <span className="aw-tool-summary">{run.summary}</span>
-        <span className="aw-tool-duration">
-          {run.status === 'running'
-            ? 'running…'
-            : run.durationMs !== undefined
-              ? formatDuration(run.durationMs)
-              : statusLabel}
-        </span>
-        <ChevronRight size={14} className="aw-tool-chevron" aria-hidden="true" />
-      </button>
-      {open ? (
-        <div className="aw-tool-detail">
-          <div className="aw-tool-detail-head">
-            <span className={`aw-tool-detail-state is-${run.status}`}>{statusLabel}</span>
-            <span>tool output</span>
-          </div>
-          {run.output ? (
-            <pre className="aw-tool-output">{run.output}</pre>
-          ) : (
-            <p className="aw-tool-pending">No output captured yet.</p>
-          )}
-        </div>
-      ) : null}
-    </div>
-  );
+type TimelineItem = TimelineThought | TimelineTool;
+
+const TOOL_STATUS_LABELS: Record<ToolRun['status'], string> = {
+  running: 'Running',
+  success: 'Done',
+  error: 'Failed',
+  awaiting: 'Awaiting approval',
+  stopped: 'Stopped',
 };
 
-/* ── Thinking / working states ────────────────────────────────────────────── */
+function cloneActivity(entries: ActivityEntry[]): ActivityEntry[] {
+  return entries.map((entry) => ({ ...entry }));
+}
 
-const ThinkingBlock: React.FC<{ text: string; active: boolean }> = ({ text, active }) => {
+function toolPathFromSummary(summary: string): string | null {
+  const match =
+    summary.match(/(?:path|file|filepath|file_path|target|filename)\s*=\s*"([^"]+)"/i) ??
+    summary.match(/(?:path|file|target)\s*=\s*'([^']+)'/i);
+  return match?.[1] ?? null;
+}
+
+function describeToolActivity(run: ToolRun): { arrow: '→' | '←'; label: string } {
+  const name = run.tool;
+  const summary = run.summary.trim();
+  const normalized = name.toLowerCase();
+  const isEdit =
+    /(^|_)(edit|write|patch|delete|remove|create|rename|move|save|update)/i.test(name) ||
+    normalized === 'apply_patch';
+  if (isEdit) {
+    const target = toolPathFromSummary(summary);
+    return {
+      arrow: '←',
+      label: target ? `Edit ${target}` : `Edit${summary ? `: ${summary}` : ''}`,
+    };
+  }
+  if (/(^|_)(run|exec|execute|shell)/i.test(name)) {
+    return { arrow: '→', label: summary ? `Ran: ${summary}` : 'Ran' };
+  }
+  const isExplore =
+    /(^|_)(read|grep|search|inspect|list|scan|query|profile|status|log|trace|recall|find|web|ci|git)/i.test(
+      name,
+    );
+  if (isExplore) {
+    if (normalized === 'read_file') return { arrow: '→', label: 'Explored: 1 read' };
+    return { arrow: '→', label: summary ? `Explored: ${summary}` : 'Explored' };
+  }
+  return { arrow: '→', label: summary ? `${name}: ${summary}` : name };
+}
+
+function buildActivityTimeline(
+  message: ChatMessage,
+  thinkingText: string,
+  thinkingLive: boolean,
+): TimelineItem[] {
+  const runs = message.toolRuns ?? [];
+  const runsById = new Map(runs.map((run) => [run.id, run]));
+  const seenRuns = new Set<string>();
+  const items: TimelineItem[] = [];
+
+  for (const entry of message.activity ?? []) {
+    if (entry.kind === 'thought') {
+      const cleaned = formatReasoningPreview(entry.text);
+      if (cleaned || entry.active) {
+        items.push({
+          kind: 'thought',
+          id: entry.id,
+          text: cleaned,
+          durationMs: entry.durationMs,
+          startedAt: entry.startedAt,
+          active: entry.active,
+        });
+      }
+      continue;
+    }
+    const run = runsById.get(entry.runId);
+    if (run && !seenRuns.has(run.id)) {
+      items.push({ kind: 'tool', id: entry.id, run });
+      seenRuns.add(run.id);
+    }
+  }
+
+  if (!items.some((item) => item.kind === 'thought') && (thinkingText || thinkingLive)) {
+    items.unshift({
+      kind: 'thought',
+      id: `${message.id}-thought`,
+      text: thinkingText,
+      durationMs: message.thinkingDurationMs,
+      active: thinkingLive,
+    });
+  }
+
+  if (thinkingLive && !items.some((item) => item.kind === 'thought' && item.active)) {
+    items.push({
+      kind: 'thought',
+      id: `${message.id}-live-thought`,
+      text: thinkingText,
+      active: true,
+    });
+  }
+
+  for (const run of runs) {
+    if (seenRuns.has(run.id)) continue;
+    items.push({ kind: 'tool', id: run.id, run });
+  }
+  return items;
+}
+
+const ThoughtActivityRow: React.FC<{
+  text: string;
+  durationMs?: number;
+  startedAt?: number;
+  active?: boolean;
+}> = ({ text, durationMs, startedAt, active = false }) => {
   const [open, setOpen] = useState(active);
   const prevActiveRef = useRef(active);
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     if (prevActiveRef.current === active) return;
@@ -465,40 +533,131 @@ const ThinkingBlock: React.FC<{ text: string; active: boolean }> = ({ text, acti
     setOpen(active);
   }, [active]);
 
+  useEffect(() => {
+    if (!active) return undefined;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 120);
+    return () => window.clearInterval(id);
+  }, [active]);
+
+  const elapsed = active && startedAt !== undefined ? Math.max(0, now - startedAt) : undefined;
+  const resolvedDuration = active ? (elapsed ?? durationMs) : durationMs;
+  const durationLabel = formatActivityDuration(resolvedDuration);
   const shown = text.trim();
+
   return (
-    <div className={`aw-thinking${open ? ' is-open' : ''}${active ? ' is-active' : ''}`}>
+    <div
+      className={`aw-activity-item is-thought${active ? ' is-active' : ''}${
+        open ? ' is-open' : ''
+      }`}
+    >
       <button
         type="button"
-        className="aw-thinking-toggle"
+        className="aw-activity-row is-thought"
         aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}
       >
-        <span className="aw-thinking-icon" aria-hidden="true">
-          {active ? <Loader2 size={12} className="aw-spin" /> : <Brain size={12} />}
+        <span className="aw-activity-symbol" aria-hidden="true">
+          +
         </span>
-        <span className="aw-thinking-title">{active ? 'Thinking' : 'Reasoning'}</span>
-        {active ? (
-          <span className="aw-thinking-live" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-          </span>
-        ) : (
-          <span className="aw-thinking-hint">{shown ? 'Show steps' : ''}</span>
-        )}
-        <ChevronRight size={13} className="aw-thinking-chevron" aria-hidden="true" />
+        <span className="aw-activity-label">Thought</span>
+        {durationLabel ? (
+          <>
+            <span className="aw-activity-separator" aria-hidden="true">
+              ·
+            </span>
+            <span className="aw-activity-duration">{durationLabel}</span>
+          </>
+        ) : null}
+        <ChevronRight size={13} className="aw-activity-chevron" aria-hidden="true" />
       </button>
-      <div className="aw-thinking-body" hidden={!open}>
+      <div className="aw-activity-body is-thought" hidden={!open}>
         {shown ? (
-          <p className="aw-thinking-text">{shown}</p>
+          <p className="aw-activity-text">{shown}</p>
         ) : (
-          <p className="aw-thinking-text is-placeholder">Reasoning about your request…</p>
+          <p className="aw-activity-text is-placeholder">Reasoning about your request…</p>
         )}
       </div>
     </div>
   );
 };
+
+const ToolActivityRow: React.FC<{ run: ToolRun }> = ({ run }) => {
+  const [open, setOpen] = useState(false);
+  const { arrow, label } = describeToolActivity(run);
+  const statusLabel = TOOL_STATUS_LABELS[run.status];
+  const showStatus = run.status !== 'success';
+  const durationLabel =
+    run.durationMs !== undefined ? formatActivityDuration(run.durationMs) : '';
+
+  return (
+    <div
+      className={`aw-activity-item is-tool is-${run.status}${open ? ' is-open' : ''}`}
+    >
+      <button
+        type="button"
+        className="aw-activity-row is-tool"
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <span className="aw-activity-symbol" aria-hidden="true">
+          {arrow}
+        </span>
+        <span className="aw-activity-label">{label}</span>
+        {showStatus ? (
+          <span className={`aw-activity-status is-${run.status}`}>{statusLabel}</span>
+        ) : null}
+        <ChevronRight size={13} className="aw-activity-chevron" aria-hidden="true" />
+      </button>
+      <div className="aw-activity-body" hidden={!open}>
+        <div className="aw-activity-detail-head">
+          <span className={`aw-activity-detail-state is-${run.status}`}>{statusLabel}</span>
+          <span>
+            {run.tool}
+            {durationLabel ? ` · ${durationLabel}` : ''}
+          </span>
+        </div>
+        {run.summary ? <p className="aw-activity-summary">{run.summary}</p> : null}
+        {run.output ? (
+          <pre className="aw-activity-output">{run.output}</pre>
+        ) : (
+          <p className="aw-activity-pending">No output captured yet.</p>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const ActivityTimeline: React.FC<{
+  message: ChatMessage;
+  thinkingText: string;
+  thinkingLive: boolean;
+}> = ({ message, thinkingText, thinkingLive }) => {
+  const items = useMemo(
+    () => buildActivityTimeline(message, thinkingText, thinkingLive),
+    [message, thinkingText, thinkingLive],
+  );
+  if (items.length === 0) return null;
+  return (
+    <div className="aw-activity" aria-label="Agent activity">
+      {items.map((item) =>
+        item.kind === 'thought' ? (
+          <ThoughtActivityRow
+            key={item.id}
+            text={item.text}
+            durationMs={item.durationMs}
+            startedAt={item.startedAt}
+            active={item.active}
+          />
+        ) : (
+          <ToolActivityRow key={item.id} run={item.run} />
+        ),
+      )}
+    </div>
+  );
+};
+
+/* ── Working indicator ────────────────────────────────────────────────────── */
 
 const WorkingIndicator: React.FC<{ phase?: StreamPhase | null }> = ({ phase }) => (
   <div
@@ -613,7 +772,6 @@ const MessageBubble: React.FC<{
     : null;
   const thinkingLive = Boolean(message.streaming) && effectivePhase === 'thinking';
   const thinkingPreview = formatReasoningPreview(message.thinking);
-  const showThinking = Boolean(thinkingPreview) || thinkingLive;
 
   return (
     <article className="aw-msg aw-msg-assistant">
@@ -636,15 +794,11 @@ const MessageBubble: React.FC<{
           ) : null}
         </div>
 
-        {showThinking ? <ThinkingBlock text={thinkingPreview} active={thinkingLive} /> : null}
-
-        {message.toolRuns && message.toolRuns.length > 0 ? (
-          <div className="aw-tool-stack" aria-label="Tool executions">
-            {message.toolRuns.map((run) => (
-              <ToolRunRow key={run.id} run={run} />
-            ))}
-          </div>
-        ) : null}
+        <ActivityTimeline
+          message={message}
+          thinkingText={thinkingPreview}
+          thinkingLive={thinkingLive}
+        />
 
         {hasContent ? (
           <div className={`aw-bubble aw-bubble-assistant${message.streaming ? ' is-streaming' : ''}`}>
@@ -1451,16 +1605,30 @@ export const ConversationWorkspace: React.FC = () => {
       pinned: false,
       createdAt: now,
       updatedAt: now,
-      messages: conv.messages.map((msg) => ({
-        ...msg,
-        id: uid('msg'),
-        streaming: false,
-        toolRuns: msg.toolRuns?.map((run) => ({
-          ...run,
-          id: uid('run'),
-          status: run.status === 'running' ? ('stopped' as const) : run.status,
-        })),
-      })),
+      messages: conv.messages.map((msg) => {
+        const runIdMap = new Map<string, string>();
+        const toolRuns = msg.toolRuns?.map((run) => {
+          const nextId = uid('run');
+          runIdMap.set(run.id, nextId);
+          return {
+            ...run,
+            id: nextId,
+            status: run.status === 'running' ? ('stopped' as const) : run.status,
+          };
+        });
+        const activity = msg.activity?.map((entry) =>
+          entry.kind === 'thought'
+            ? { ...entry, id: uid('thought') }
+            : { ...entry, id: uid('act'), runId: runIdMap.get(entry.runId) ?? entry.runId },
+        );
+        return {
+          ...msg,
+          id: uid('msg'),
+          streaming: false,
+          toolRuns,
+          activity,
+        };
+      }),
     };
     setConversations((prev) => [copy, ...prev]);
     setSelectedId(copy.id);
@@ -1617,6 +1785,9 @@ export const ConversationWorkspace: React.FC = () => {
     const toolRuns: ToolRun[] = [];
     const runIdsByKey = new Map<string, string>();
     const runStartTimes = new Map<string, number>();
+    const activity: ActivityEntry[] = [];
+    let activeThought: ThoughtActivity | null = null;
+    let thoughtStart = 0;
     let streamError: string | null = null;
     let finished = false;
 
@@ -1639,7 +1810,28 @@ export const ConversationWorkspace: React.FC = () => {
       updateAssistant((msg) => ({
         ...msg,
         toolRuns: toolRuns.map((run) => ({ ...run })),
+        activity: cloneActivity(activity),
       }));
+    };
+
+    const beginThought = () => {
+      if (activeThought) return;
+      activeThought = {
+        kind: 'thought',
+        id: uid('thought'),
+        text: '',
+        startedAt: Date.now(),
+        active: true,
+      };
+      thoughtStart = Date.now();
+      activity.push(activeThought);
+    };
+
+    const finalizeThought = () => {
+      if (!activeThought) return;
+      activeThought.active = false;
+      activeThought.durationMs = Math.max(1, Date.now() - thoughtStart);
+      activeThought = null;
     };
 
     const persistTurn = async () => {
@@ -1677,6 +1869,8 @@ export const ConversationWorkspace: React.FC = () => {
     const finish = (status: 'success' | 'stopped' | 'error') => {
       if (finished) return;
       finished = true;
+      finalizeThought();
+      syncToolRuns();
       if (streamRef.current && streamRef.current.msgId === msgId) {
         streamRef.current = null;
         abortRef.current = null;
@@ -1701,9 +1895,12 @@ export const ConversationWorkspace: React.FC = () => {
           } else if (!assistantThinking.includes(chunk)) {
             assistantThinking = `${assistantThinking}\n\n${chunk}`;
           }
+          beginThought();
+          if (activeThought) activeThought.text = assistantThinking;
           updateAssistant((msg) => ({
             ...msg,
             thinking: assistantThinking,
+            activity: cloneActivity(activity),
           }));
         }
         setStreamState((prev) =>
@@ -1727,6 +1924,7 @@ export const ConversationWorkspace: React.FC = () => {
           const existing = toolRuns.find((run) => run.id === existingId);
           if (existing) existing.summary = summary;
         } else {
+          finalizeThought();
           const run: ToolRun = {
             id: uid('run'),
             tool: toolName,
@@ -1734,6 +1932,7 @@ export const ConversationWorkspace: React.FC = () => {
             status: 'running',
           };
           toolRuns.push(run);
+          activity.push({ kind: 'tool', id: uid('act'), runId: run.id });
           runIdsByKey.set(toolId, run.id);
           if (typeof event.tool_id === 'string' && event.tool_id) {
             runIdsByKey.set(event.tool_id, run.id);
@@ -1784,6 +1983,8 @@ export const ConversationWorkspace: React.FC = () => {
         const chunkRaw = event.content ?? event.token ?? event.delta;
         const chunk = typeof chunkRaw === 'string' ? chunkRaw : '';
         if (chunk.length > 0) {
+          finalizeThought();
+          if (!assistantContent && activity.length > 0) syncToolRuns();
           if (assistantContent && chunk.startsWith(assistantContent)) {
             assistantContent = chunk;
           } else {
@@ -1863,6 +2064,10 @@ export const ConversationWorkspace: React.FC = () => {
       output: tool.output,
     }));
     const msgId = uid('msg');
+    const activity: ActivityEntry[] = [
+      { kind: 'thought', id: uid('thought'), text: '', startedAt: Date.now(), active: true },
+      ...toolRuns.map((run) => ({ kind: 'tool' as const, id: uid('act'), runId: run.id })),
+    ];
     const assistantMsg: ChatMessage = {
       id: msgId,
       role: 'assistant',
@@ -1872,6 +2077,7 @@ export const ConversationWorkspace: React.FC = () => {
       thinking: '',
       streaming: true,
       toolRuns,
+      activity,
     };
 
     localMutationRef.current = true;
@@ -1906,7 +2112,17 @@ export const ConversationWorkspace: React.FC = () => {
             ? {
                 ...conv,
                 messages: conv.messages.map((msg) =>
-                  msg.id === msgId ? { ...msg, thinking: simulatedThinking } : msg,
+                  msg.id === msgId
+                    ? {
+                        ...msg,
+                        thinking: simulatedThinking,
+                        activity: msg.activity?.map((entry) =>
+                          entry.kind === 'thought' && entry.active
+                            ? { ...entry, text: simulatedThinking }
+                            : entry,
+                        ),
+                      }
+                    : msg,
                 ),
               }
             : conv,
@@ -1943,8 +2159,44 @@ export const ConversationWorkspace: React.FC = () => {
       );
     };
 
+    const finalizeSimulatedThought = () => {
+      if (!streamRef.current || streamRef.current.msgId !== msgId) return;
+      // Capture the finish time eagerly — the state updater below may run
+      // after the scheduler clock has moved on.
+      const finishedAt = Date.now();
+      setConversations((prev) =>
+        prev.map((conv) =>
+          conv.id === convId
+            ? {
+                ...conv,
+                messages: conv.messages.map((msg) => {
+                  if (msg.id !== msgId) return msg;
+                  const activeThoughtEntry = msg.activity?.find(
+                    (entry): entry is ThoughtActivity =>
+                      entry.kind === 'thought' && Boolean(entry.active),
+                  );
+                  const durationMs = activeThoughtEntry?.startedAt
+                    ? Math.max(1, finishedAt - activeThoughtEntry.startedAt)
+                    : undefined;
+                  return {
+                    ...msg,
+                    thinkingDurationMs: durationMs ?? msg.thinkingDurationMs,
+                    activity: msg.activity?.map((entry) =>
+                      entry.kind === 'thought' && entry.active
+                        ? { ...entry, active: false, durationMs }
+                        : entry,
+                    ),
+                  };
+                }),
+              }
+            : conv,
+        ),
+      );
+    };
+
     schedule(() => {
       completeTool(0);
+      finalizeSimulatedThought();
       setStreamState((prev) =>
         prev && prev.msgId === msgId ? { ...prev, phase: 'tools' } : prev,
       );
@@ -1985,6 +2237,7 @@ export const ConversationWorkspace: React.FC = () => {
 
     schedule(() => {
       if (!streamRef.current || streamRef.current.msgId !== msgId) return;
+      finalizeSimulatedThought();
       setStreamState((prev) =>
         prev && prev.msgId === msgId ? { ...prev, phase: 'writing' } : prev,
       );

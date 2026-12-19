@@ -3511,110 +3511,74 @@ body.aw-dashboard-body {
   font-weight: 600;
 }
 
-/* ── Inline tool runs ────────────────────────────────────────────────────── */
+/* ── Activity timeline (opencode-style compact rows) ─────────────────────── */
 
-.aw-tool-stack {
+.aw-activity {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  width: 100%;
-  max-width: 640px;
+  width: min(100%, 640px);
+  padding: 2px 0;
 }
 
-.aw-tool-run {
-  border: 1px solid var(--aw-border);
-  border-radius: 10px;
-  background: var(--aw-surface-2);
-  overflow: hidden;
-  transition: border-color 120ms ease;
+.aw-activity-item {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 
-.aw-tool-run:hover {
-  border-color: var(--aw-border-strong);
-}
-
-.aw-tool-run-awaiting {
-  border-color: var(--aw-warning-bd);
-}
-
-.aw-tool-run-error {
-  border-color: var(--aw-danger-bd);
-}
-
-.aw-tool-row {
+.aw-activity-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   width: 100%;
   min-width: 0;
-  padding: 7px 10px;
+  padding: 3px 6px;
   border: 0;
+  border-radius: 6px;
   background: transparent;
-  color: inherit;
+  color: var(--aw-muted);
   font: inherit;
   font-size: 12px;
-  line-height: 1.4;
+  line-height: 1.5;
   text-align: left;
   cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
-.aw-tool-status {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
-  background: var(--aw-surface-3);
-  color: var(--aw-muted);
+.aw-activity-row:hover {
+  background: var(--aw-hover);
+  color: var(--aw-ink-2);
+}
+
+.aw-activity-row:focus-visible {
+  outline: 2px solid var(--aw-ink);
+  outline-offset: -2px;
+}
+
+.aw-activity-symbol {
   flex-shrink: 0;
-}
-
-.aw-tool-status.is-done {
-  background: var(--aw-success-bg);
-  color: var(--aw-success);
-}
-
-.aw-tool-status.is-running {
-  background: var(--aw-info-bg);
-  color: var(--aw-info);
-}
-
-.aw-tool-status.is-error {
-  background: var(--aw-danger-bg);
-  color: var(--aw-danger);
-}
-
-.aw-tool-status.is-awaiting {
-  background: var(--aw-warning-bg);
-  color: var(--aw-warning);
-}
-
-.aw-tool-status.is-stopped {
-  background: var(--aw-surface-3);
-  color: var(--aw-muted);
-}
-
-.aw-tool-name {
-  flex-shrink: 0;
+  width: 14px;
+  text-align: center;
   font-family: var(--aw-mono);
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--aw-ink);
-  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--aw-faint);
 }
 
-.aw-tool-summary {
+.aw-activity-label {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11.5px;
-  color: var(--aw-muted);
 }
 
-.aw-tool-duration {
+.aw-activity-separator {
+  flex-shrink: 0;
+  color: var(--aw-faint);
+}
+
+.aw-activity-duration {
   flex-shrink: 0;
   font-size: 10.5px;
   color: var(--aw-faint);
@@ -3622,38 +3586,116 @@ body.aw-dashboard-body {
   font-variant-numeric: tabular-nums;
 }
 
-.aw-tool-chevron {
+.aw-activity-chevron {
   flex-shrink: 0;
   color: var(--aw-faint);
   transition: transform 140ms ease;
 }
 
-.aw-tool-run.is-open .aw-tool-chevron {
+.aw-activity-item.is-open > .aw-activity-row .aw-activity-chevron {
   transform: rotate(90deg);
 }
 
-.aw-tool-detail {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding: 9px 10px 10px;
-  border-top: 1px solid var(--aw-border-soft);
-  background: var(--aw-surface);
+/* Thought rows — amber accent, opencode "+ Thought · 3.8s" style. */
+.aw-activity-item.is-thought .aw-activity-symbol {
+  color: var(--aw-warning);
 }
 
-.aw-tool-detail-head {
+.aw-activity-item.is-thought .aw-activity-label {
+  color: var(--aw-ink-2);
+  font-weight: 550;
+}
+
+.aw-activity-item.is-thought.is-active .aw-activity-row {
+  background: color-mix(in srgb, var(--aw-warning-bg) 55%, transparent);
+}
+
+.aw-activity-item.is-thought.is-active .aw-activity-label {
+  color: var(--aw-ink);
+}
+
+/* Tool rows only surface a status pill when something is off the happy path. */
+.aw-activity-status {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.aw-activity-status.is-running {
+  background: var(--aw-info-bg);
+  color: var(--aw-info);
+}
+
+.aw-activity-status.is-error {
+  background: var(--aw-danger-bg);
+  color: var(--aw-danger);
+}
+
+.aw-activity-status.is-awaiting {
+  background: var(--aw-warning-bg);
+  color: var(--aw-warning);
+}
+
+.aw-activity-status.is-stopped {
+  background: var(--aw-surface-3);
+  color: var(--aw-muted);
+}
+
+.aw-activity-body {
+  padding: 2px 6px 6px 27px;
+  min-width: 0;
+}
+
+.aw-activity-body[hidden] {
+  display: none;
+}
+
+.aw-activity-text {
+  margin: 0;
+  color: var(--aw-muted);
+  font-size: 12px;
+  line-height: 1.62;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.aw-activity-item.is-thought.is-active .aw-activity-text {
+  color: var(--aw-ink-2);
+}
+
+.aw-activity-item.is-thought.is-active .aw-activity-text:not(.is-placeholder)::after {
+  content: '';
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 3px;
+  vertical-align: -0.15em;
+  border-radius: 1px;
+  background: var(--aw-warning);
+  animation: aw-caret-blink 1s step-end infinite;
+}
+
+.aw-activity-text.is-placeholder {
+  font-style: italic;
+  color: var(--aw-faint);
+}
+
+.aw-activity-detail-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding: 4px 0 2px;
+  font-family: var(--aw-mono);
   font-size: 10.5px;
   color: var(--aw-muted);
 }
 
-.aw-tool-detail-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+.aw-activity-detail-state {
   font-size: 10.5px;
   font-weight: 650;
   letter-spacing: 0.04em;
@@ -3661,23 +3703,30 @@ body.aw-dashboard-body {
   color: var(--aw-muted);
 }
 
-.aw-tool-detail-state.is-done {
-  color: var(--aw-success);
-}
-
-.aw-tool-detail-state.is-running {
+.aw-activity-detail-state.is-running {
   color: var(--aw-info);
 }
 
-.aw-tool-detail-state.is-error {
+.aw-activity-detail-state.is-error {
   color: var(--aw-danger);
 }
 
-.aw-tool-detail-state.is-awaiting {
+.aw-activity-detail-state.is-awaiting {
   color: var(--aw-warning);
 }
 
-.aw-tool-output {
+.aw-activity-detail-state.is-stopped {
+  color: var(--aw-muted);
+}
+
+.aw-activity-summary {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  color: var(--aw-muted);
+  overflow-wrap: anywhere;
+}
+
+.aw-activity-output {
   margin: 0;
   padding: 8px 10px;
   max-height: 240px;
@@ -3693,7 +3742,8 @@ body.aw-dashboard-body {
   overflow-wrap: anywhere;
 }
 
-.aw-tool-pending {
+.aw-activity-pending {
+  margin: 0;
   font-size: 11.5px;
   font-style: italic;
   color: var(--aw-muted);
@@ -3758,150 +3808,7 @@ body.aw-dashboard-body {
   animation-delay: 0.3s;
 }
 
-/* ── Reasoning, working states, and message actions ─────────────────────── */
-
-.aw-thinking {
-  width: min(100%, 640px);
-  border: 1px solid var(--aw-border);
-  border-radius: 10px;
-  background: var(--aw-surface-2);
-  overflow: hidden;
-  transition: border-color 160ms ease, background-color 160ms ease;
-}
-
-.aw-thinking.is-active {
-  border-color: var(--aw-border-strong);
-  background: color-mix(in srgb, var(--aw-surface-2) 86%, var(--aw-info-bg));
-}
-
-.aw-thinking-toggle {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  padding: 8px 10px;
-  border: 0;
-  background: transparent;
-  color: var(--aw-ink-2);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 120ms ease;
-}
-
-.aw-thinking-toggle:hover {
-  background: var(--aw-hover);
-}
-
-.aw-thinking-toggle:focus-visible {
-  outline: 2px solid var(--aw-ink);
-  outline-offset: -2px;
-}
-
-.aw-thinking-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 20px;
-  height: 20px;
-  border-radius: 999px;
-  background: var(--aw-surface-3);
-  color: var(--aw-muted);
-}
-
-.aw-thinking.is-active .aw-thinking-icon {
-  background: var(--aw-info-bg);
-  color: var(--aw-info);
-}
-
-.aw-thinking-title {
-  font-size: 11.5px;
-  font-weight: 650;
-  letter-spacing: 0.01em;
-  color: var(--aw-ink-2);
-}
-
-.aw-thinking.is-active .aw-thinking-title {
-  color: var(--aw-ink);
-}
-
-.aw-thinking-live {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-}
-
-.aw-thinking-live i {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--aw-info);
-  animation: aw-pulse 1.1s ease-in-out infinite;
-}
-
-.aw-thinking-live i:nth-child(2) {
-  animation-delay: 0.16s;
-}
-
-.aw-thinking-live i:nth-child(3) {
-  animation-delay: 0.32s;
-}
-
-.aw-thinking-hint {
-  font-size: 10px;
-  color: var(--aw-faint);
-}
-
-.aw-thinking-chevron {
-  flex-shrink: 0;
-  margin-left: auto;
-  color: var(--aw-faint);
-  transition: transform 160ms ease;
-}
-
-.aw-thinking.is-open .aw-thinking-chevron {
-  transform: rotate(90deg);
-}
-
-.aw-thinking-body {
-  padding: 2px 12px 10px 37px;
-  border-top: 1px solid var(--aw-border-soft);
-}
-
-.aw-thinking-body[hidden] {
-  display: none;
-}
-
-.aw-thinking-text {
-  margin: 8px 0 0;
-  color: var(--aw-muted);
-  font-size: 12px;
-  line-height: 1.62;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.aw-thinking.is-active .aw-thinking-text {
-  color: var(--aw-ink-2);
-}
-
-.aw-thinking.is-active .aw-thinking-text::after {
-  content: '';
-  display: inline-block;
-  width: 2px;
-  height: 1em;
-  margin-left: 3px;
-  vertical-align: -0.15em;
-  border-radius: 1px;
-  background: var(--aw-info);
-  animation: aw-caret-blink 1s step-end infinite;
-}
-
-.aw-thinking-text.is-placeholder {
-  font-style: italic;
-  color: var(--aw-muted);
-}
+/* ── Working states and message actions ──────────────────────────────────── */
 
 .aw-bubble-assistant.is-streaming {
   box-shadow: inset 0 0 0 1px var(--aw-border-strong);
@@ -7121,8 +7028,7 @@ body.aw-dashboard-body {
 .aw-surface-scope[data-reduce-motion='true'] .aw-conv-live,
 .aw-surface-scope[data-reduce-motion='true'] .aw-msg-live i,
 .aw-surface-scope[data-reduce-motion='true'] .aw-foot-status.is-busy i,
-.aw-surface-scope[data-reduce-motion='true'] .aw-thinking-live i,
-.aw-surface-scope[data-reduce-motion='true'] .aw-thinking.is-active .aw-thinking-text::after,
+.aw-surface-scope[data-reduce-motion='true'] .aw-activity-item.is-thought.is-active .aw-activity-text::after,
 .aw-surface-scope[data-reduce-motion='true'] .aw-working-shimmer,
 .aw-surface-scope[data-reduce-motion='true'] .aw-stream-caret {
   animation: none !important;
@@ -7155,8 +7061,7 @@ body.aw-dashboard-body {
   .aw-root .aw-conv-live,
   .aw-root .aw-msg-live i,
   .aw-root .aw-foot-status.is-busy i,
-  .aw-root .aw-thinking-live i,
-  .aw-root .aw-thinking.is-active .aw-thinking-text::after,
+  .aw-root .aw-activity-item.is-thought.is-active .aw-activity-text::after,
   .aw-root .aw-working-shimmer,
   .aw-root .aw-stream-caret,
   .aw-overlay .aw-spin,

@@ -264,12 +264,21 @@ describe('WorkspaceDashboard shell', () => {
     expect(qa('.aw-conv-group-label').length).toBeGreaterThan(0);
     expect(qa('.aw-conv-group-label').map(text).join(' ')).toContain('Today');
 
-    // Chat content: user + assistant bubbles, timestamps, inline tool runs.
+    // Chat content: user + assistant bubbles, timestamps, activity timeline rows.
     expect(qa('.aw-bubble-user').length).toBeGreaterThan(0);
     expect(qa('.aw-bubble-assistant').length).toBeGreaterThan(0);
     expect(qa('.aw-msg-time').length).toBeGreaterThan(0);
-    expect(qa('.aw-tool-run').length).toBeGreaterThan(0);
-    expect(qa('.aw-tool-row').length).toBeGreaterThan(0);
+    expect(qa('.aw-activity-item.is-tool').length).toBeGreaterThan(0);
+    expect(qa('.aw-activity-row').length).toBeGreaterThan(0);
+    expect(qa('.aw-activity-item.is-thought').length).toBeGreaterThan(0);
+
+    // The seeded assistant turn shows a collapsed "Thought · 3.8s" row.
+    const seededAssistant = qa('.aw-msg-assistant')[0];
+    const seededThought = q('.aw-activity-item.is-thought', seededAssistant);
+    expect(text(q('.aw-activity-label', seededThought))).toBe('Thought');
+    expect(text(q('.aw-activity-duration', seededThought))).toBe('3.8s');
+    expect(q('.aw-activity-body', seededThought).hidden).toBe(true);
+    expect(qa('.aw-activity-item.is-tool', seededAssistant)).toHaveLength(3);
 
     // Composer: textarea placeholder, disabled send, model selector, footer.
     const composer = q<HTMLTextAreaElement>('.aw-composer-input');
@@ -409,8 +418,8 @@ describe('Conversation workspace', () => {
     expect(qa('.aw-bubble-assistant').length).toBeGreaterThan(initialAssistants);
     expect(document.querySelector('.aw-foot-status.is-busy')).toBeNull();
     const lastAssistant = qa('.aw-msg-assistant').slice(-1)[0];
-    expect(lastAssistant.querySelectorAll('.aw-tool-status.is-success').length).toBeGreaterThan(0);
-    expect(lastAssistant.querySelectorAll('.aw-tool-status.is-running')).toHaveLength(0);
+    expect(lastAssistant.querySelectorAll('.aw-activity-item.is-tool').length).toBeGreaterThan(0);
+    expect(lastAssistant.querySelectorAll('.aw-activity-item.is-tool.is-running')).toHaveLength(0);
 
     // Side question panel stays separate from the main transcript.
     await clickAct(findButton('Side question'));

@@ -1906,3 +1906,24 @@ HANDOFF
   verify: web typecheck clean; targeted eslint clean; vitest 69 passed (12 files), 17 passed on workspace chat/dashboard suites; vite build succeeded
   notes: plan-0741b5a545d1 complete (4/4). Only planned files staged/committed; root scratch files, projects/*, data/dashboard_state.json, and unrelated dirty files untouched. Redo truncates locally and reuses appendMessages; server rewind is not wired into the web API, so reload history may still include the replaced turn.
 ```
+
+### 2026-12-19 02:08 UTC - xenom (opencode)
+**Task:** Restyle the workspace conversation UI into an opencode-CLI-style activity timeline — compact `+ Thought · 3.8s` and `→ Explored: 1 read` / `← Edit <path>` rows replacing the boxed tools block and bordered reasoning panel — while preserving auth, approval, SSRF, and Docker guards. Plan `plan-be8357e31aab` (5 steps) completed.
+**What shipped:**
+- Chat data model (`workspaceData.ts`): added `ThoughtActivity` / `ToolActivity` / `ActivityEntry` types, `ChatMessage.thinkingDurationMs` and optional `ChatMessage.activity`, and a compact `formatActivityDuration` formatter (`909ms` / `3.8s` / `1m 5s`) alongside the existing `formatDuration`. The seeded audit assistant message now carries `thinking` + `thinkingDurationMs: 3800`.
+- `ConversationWorkspace.tsx`: replaced `ToolRunRow` / `ThinkingBlock` with `ThoughtActivityRow`, `ToolActivityRow`, and `ActivityTimeline`. Thoughts render as amber `+ Thought · <duration>` rows (click to expand the body); tool rows use `→` for explore/run (`Explored: 1 read` for `read_file`) and `←` for edit-family tools (`Edit <path>` extracted from `path="..."` in the summary). Status pills appear only for non-success runs; details (tool name, duration, summary, output) expand inline without cards. `buildActivityTimeline` derives a fallback timeline from `thinking` + `toolRuns` for seeded/older messages, and `describeToolActivity` / `toolPathFromSummary` map tool names to opencode-style labels. Live SSE (`thought`/`thinking`/`tool_start`/`observation`/`tool_end`/`answer`) and the simulated turn now interleave thought and tool entries into `activity`, track thought `startedAt`/`durationMs`, and finalize the active thought when a tool starts or the answer begins. Duplicate re-mints activity ids and run ids so copied conversations stay consistent.
+- `workspace-dashboard.css`: removed the old `.aw-tool-*` and `.aw-thinking*` styles and added `.aw-activity*` compact-row styles (amber thought rows, muted arrows, expandable details, `is-active`/`is-running`/`is-error`/`is-awaiting`/`is-stopped` states, blinking caret on the active thought) plus reduced-motion coverage for the caret.
+- Tests: updated `workspace-chat-upgrade.test.tsx`, `workspace-dashboard.test.tsx`, and `workspace-dashboard-live.test.tsx` to assert the new `.aw-activity*` selectors, `Thought`/`Explored` labels, seeded `3.8s` duration, live/streaming duration formatting (`620ms`), expansion/collapse, and success rows with no status pill.
+**Files:** `web/src/pages/workspace/workspaceData.ts`, `web/src/pages/workspace/ConversationWorkspace.tsx`, `web/src/pages/workspace/workspace-dashboard.css`, `web/src/__tests__/workspace-chat-upgrade.test.tsx`, `web/src/__tests__/workspace-dashboard.test.tsx`, `web/src/__tests__/workspace-dashboard-live.test.tsx`, `docs/HANDOFF.md`
+**Status:** done
+**Verify:** frontend (`web/`): `npm run typecheck` clean; targeted ESLint clean on all changed files; `npx vitest run` **69 passed (12 files)**, including **17 passed** across the three workspace chat/dashboard suites; `npm run build` succeeded. No backend files or guards changed; previously recorded backend full-suite failures remain pre-existing/outside this plan's scope.
+**Needs:** none (activity is client-side state; seeded/older messages fall back to a derived timeline. Redo still reuses `appendMessages` and does not call the backend `/api/history/sessions/{id}/rewind`.)
+
+```
+HANDOFF
+  task: restyle workspace chat into an opencode-style activity timeline (compact thought/tool rows)
+  branch: work/opencode-claude-theme-toolcalling
+  files: web/src/pages/workspace/workspaceData.ts, web/src/pages/workspace/ConversationWorkspace.tsx, web/src/pages/workspace/workspace-dashboard.css, web/src/__tests__/workspace-chat-upgrade.test.tsx, web/src/__tests__/workspace-dashboard.test.tsx, web/src/__tests__/workspace-dashboard-live.test.tsx, docs/HANDOFF.md
+  verify: web typecheck clean; targeted eslint clean; vitest 69 passed (12 files), 17 passed on workspace chat/dashboard suites; vite build succeeded
+  notes: plan-be8357e31aab complete (5/5). Only planned files staged/committed; root scratch files, projects/*, data/dashboard_state.json, and unrelated dirty files untouched. Activity timeline is client-side; older messages derive a fallback timeline from thinking + toolRuns. Redo still uses appendMessages (no server rewind).
+```

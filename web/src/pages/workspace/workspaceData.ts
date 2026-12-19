@@ -43,6 +43,26 @@ export interface ToolRun {
   output?: string;
 }
 
+/** A reasoning segment in an assistant message's opencode-style activity timeline. */
+export interface ThoughtActivity {
+  kind: 'thought';
+  id: string;
+  text: string;
+  durationMs?: number;
+  /** Epoch milliseconds when the thought started, used for the live duration. */
+  startedAt?: number;
+  active?: boolean;
+}
+
+/** A tool execution reference in an assistant message's activity timeline. */
+export interface ToolActivity {
+  kind: 'tool';
+  id: string;
+  runId: string;
+}
+
+export type ActivityEntry = ThoughtActivity | ToolActivity;
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -50,6 +70,8 @@ export interface ChatMessage {
   createdAt: string;
   agentId?: AgentId;
   thinking?: string;
+  thinkingDurationMs?: number;
+  activity?: ActivityEntry[];
   toolRuns?: ToolRun[];
   attachments?: MessageAttachment[];
   streaming?: boolean;
@@ -241,6 +263,17 @@ export function formatDuration(ms: number | undefined): string {
   if (ms === undefined || Number.isNaN(ms)) return '';
   if (ms < 1000) return `${Math.round(ms)} ms`;
   return `${(ms / 1000).toFixed(2)} s`;
+}
+
+/** Compact opencode-style duration: `909ms`, `3.8s`, `1m 5s`. */
+export function formatActivityDuration(ms: number | undefined): string {
+  if (ms === undefined || !Number.isFinite(ms)) return '';
+  const clamped = Math.max(0, ms);
+  if (clamped < 1000) return `${Math.round(clamped)}ms`;
+  if (clamped < 60_000) return `${(clamped / 1000).toFixed(1)}s`;
+  const minutes = Math.floor(clamped / 60_000);
+  const seconds = Math.round((clamped % 60_000) / 1000);
+  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
 }
 
 export function formatBytes(bytes: number): string {
@@ -468,6 +501,9 @@ export const SEED_CONVERSATIONS: Conversation[] = [
         role: 'assistant',
         agentId: 'main',
         createdAt: todayAgo(11),
+        thinking:
+          'Reviewed the active tool policy against the runtime registry, then checked each enabled tool for approval gaps.',
+        thinkingDurationMs: 3800,
         toolRuns: [
           {
             id: 'run-audit-1',

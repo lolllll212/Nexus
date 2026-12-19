@@ -2,9 +2,10 @@
 /**
  * Workspace chat upgrade tests.
  *
- * Covers copy / redo actions, the reasoning panel, simulated working phases,
- * and live SSE `thought` / `thinking` accumulation through the real
- * `WorkspaceDashboard` surface with a hermetic API mock.
+ * Covers copy / redo actions, the opencode-style activity timeline (compact
+ * thought and tool rows), simulated working phases, and live SSE `thought` /
+ * `thinking` accumulation through the real `WorkspaceDashboard` surface with a
+ * hermetic API mock.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React, { act } from 'react';
@@ -217,7 +218,7 @@ describe('Workspace chat upgrade', () => {
     expect(qa('.aw-msg-user').map(text)).toEqual(promptsBefore);
     expect(qa('.aw-msg-assistant')).toHaveLength(1);
     expect(q('.aw-working.is-thinking')).toBeTruthy();
-    expect(q('.aw-thinking.is-active')).toBeTruthy();
+    expect(q('.aw-activity-item.is-thought.is-active')).toBeTruthy();
     expect(document.body.textContent).not.toContain('I reviewed the active tool policy');
     expect(
       qa('.aw-toasts .aw-toast').some((toast) => text(toast).includes('Regenerating response')),
@@ -228,12 +229,13 @@ describe('Workspace chat upgrade', () => {
     expect(text(regenerated)).toContain('I checked that against the workspace context');
     expect(text(regenerated)).not.toContain('I reviewed the active tool policy');
     expect(regenerated.querySelector('.aw-working')).toBeNull();
-    expect(regenerated.querySelectorAll('.aw-tool-status.is-success').length).toBeGreaterThan(0);
+    expect(regenerated.querySelectorAll('.aw-activity-item.is-tool').length).toBeGreaterThan(0);
+    expect(regenerated.querySelectorAll('.aw-activity-status')).toHaveLength(0);
     expect(findButton('Copy message', regenerated)).toBeTruthy();
     expect(findButton('Redo response', regenerated)).toBeTruthy();
   });
 
-  it('shows simulated reasoning and working phases, auto-collapses reasoning, and toggles it open', async () => {
+  it('shows simulated reasoning and working phases, auto-collapses the thought row, and toggles it open', async () => {
     vi.useFakeTimers();
     await mountDashboard();
 
@@ -246,25 +248,27 @@ describe('Workspace chat upgrade', () => {
     expect(text(q('.aw-working-label', working))).toBe('Thinking…');
     expect(q('.aw-working .aw-typing')).toBeTruthy();
     expect(q('.aw-working-shimmer')).toBeTruthy();
-    expect(q('.aw-thinking.is-active')).toBeTruthy();
-    expect(q('.aw-thinking-body').hidden).toBe(false);
-    expect(text(q('.aw-thinking-text'))).toContain('Reasoning about your request');
+    const streamingAssistant = qa('.aw-msg-assistant').slice(-1)[0];
+    const liveThought = q('.aw-activity-item.is-thought.is-active', streamingAssistant);
+    expect(q('.aw-activity-body', liveThought).hidden).toBe(false);
+    expect(text(q('.aw-activity-text', liveThought))).toContain('Reasoning about your request');
     expect(q('.aw-foot-status.is-busy')).toBeTruthy();
 
     await advance(200);
-    expect(text(q('.aw-thinking-text'))).toContain(
+    expect(text(q('.aw-activity-text', liveThought))).toContain(
       'Reading the request: “Check the approval gate”.',
     );
-    expect(q('.aw-thinking.is-active')).toBeTruthy();
-    expect(q('.aw-thinking-body').hidden).toBe(false);
+    expect(liveThought.classList.contains('is-active')).toBe(true);
+    expect(q('.aw-activity-body', liveThought).hidden).toBe(false);
 
     await advance(500);
     expect(q('.aw-working.is-tools')).toBeTruthy();
     expect(text(q('.aw-working-label'))).toBe('Running tools…');
-    expect(q('.aw-thinking').classList.contains('is-active')).toBe(false);
-    expect(q('.aw-thinking-body').hidden).toBe(true);
-    expect(text(q('.aw-thinking-title'))).toBe('Reasoning');
-    expect(text(q('.aw-thinking-text'))).toContain('Reading the request');
+    expect(liveThought.classList.contains('is-active')).toBe(false);
+    expect(q('.aw-activity-body', liveThought).hidden).toBe(true);
+    expect(text(q('.aw-activity-label', liveThought))).toBe('Thought');
+    expect(text(q('.aw-activity-duration', liveThought))).toBe('620ms');
+    expect(text(q('.aw-activity-text', liveThought))).toContain('Reading the request');
 
     await advance(800);
     expect(document.querySelector('.aw-working')).toBeNull();
@@ -272,7 +276,7 @@ describe('Workspace chat upgrade', () => {
     expect(q('.aw-stream-caret')).toBeTruthy();
     expect(q('.aw-working-inline')).toBeTruthy();
     expect(text(q('.aw-working-inline'))).toBe('Writing response…');
-    expect(q('.aw-thinking-body').hidden).toBe(true);
+    expect(q('.aw-activity-body', liveThought).hidden).toBe(true);
 
     await advance(60000);
     expect(document.querySelector('.aw-working')).toBeNull();
@@ -281,23 +285,29 @@ describe('Workspace chat upgrade', () => {
     expect(document.querySelector('.aw-typing')).toBeNull();
     expect(document.querySelector('.aw-foot-status.is-busy')).toBeNull();
 
+    // The seeded assistant turn keeps its own compact thought row.
+    const seededAssistant = qa('.aw-msg-assistant')[0];
+    const seededThought = q('.aw-activity-item.is-thought', seededAssistant);
+    expect(text(q('.aw-activity-duration', seededThought))).toBe('3.8s');
+    expect(q('.aw-activity-body', seededThought).hidden).toBe(true);
+
     const lastAssistant = qa('.aw-msg-assistant').slice(-1)[0];
     expect(lastAssistant).toBeTruthy();
     expect(text(lastAssistant)).toContain('I checked that against the workspace context');
-    const toggle = q<HTMLButtonElement>('.aw-thinking-toggle', lastAssistant);
-    expect(text(q('.aw-thinking-title', lastAssistant))).toBe('Reasoning');
-    expect(q('.aw-thinking-body', lastAssistant).hidden).toBe(true);
+    const toggle = q<HTMLButtonElement>('.aw-activity-row', liveThought);
+    expect(text(q('.aw-activity-label', liveThought))).toBe('Thought');
+    expect(q('.aw-activity-body', liveThought).hidden).toBe(true);
     await clickAct(toggle);
-    expect(q('.aw-thinking-body', lastAssistant).hidden).toBe(false);
-    expect(text(q('.aw-thinking-text', lastAssistant))).toContain(
+    expect(q('.aw-activity-body', liveThought).hidden).toBe(false);
+    expect(text(q('.aw-activity-text', liveThought))).toContain(
       'Reading the request: “Check the approval gate”.',
     );
-    expect(text(q('.aw-thinking-text', lastAssistant))).toContain(
+    expect(text(q('.aw-activity-text', liveThought))).toContain(
       'Checking workspace permissions, tool results, and recent activity',
     );
   });
 
-  it('accumulates live SSE thought and thinking events in the reasoning panel', async () => {
+  it('accumulates live SSE thought and thinking events in the activity timeline', async () => {
     let emit: ((event: ChatStreamEvent) => void) | null = null;
     let resolveStream: (() => void) | null = null;
     const streamRequests: ChatRequest[] = [];
@@ -341,18 +351,18 @@ describe('Workspace chat upgrade', () => {
     });
     expect(emit).toBeTruthy();
     expect(q('.aw-working.is-thinking')).toBeTruthy();
-    expect(q('.aw-thinking.is-active')).toBeTruthy();
+    expect(q('.aw-activity-item.is-thought.is-active')).toBeTruthy();
 
     await act(async () => {
       emit?.({ type: 'thought', content: 'Planning the audit' });
     });
-    expect(text(q('.aw-thinking-text'))).toContain('Planning the audit');
-    expect(q('.aw-thinking.is-active')).toBeTruthy();
+    expect(text(q('.aw-activity-text'))).toContain('Planning the audit');
+    expect(q('.aw-activity-item.is-thought.is-active')).toBeTruthy();
 
     await act(async () => {
       emit?.({ type: 'thinking', content: 'Inspecting tool policy' });
     });
-    expect(q('.aw-thinking-text').textContent).toContain(
+    expect(q('.aw-activity-text').textContent).toContain(
       'Planning the audit\n\nInspecting tool policy',
     );
 
@@ -366,9 +376,10 @@ describe('Workspace chat upgrade', () => {
     });
     expect(q('.aw-working.is-tools')).toBeTruthy();
     expect(text(q('.aw-working-label'))).toBe('Running tools…');
-    expect(q('.aw-thinking').classList.contains('is-active')).toBe(false);
-    expect(q('.aw-thinking-body').hidden).toBe(true);
-    expect(q('.aw-tool-run')).toBeTruthy();
+    expect(q('.aw-activity-item.is-thought').classList.contains('is-active')).toBe(false);
+    expect(q('.aw-activity-body', q('.aw-activity-item.is-thought')).hidden).toBe(true);
+    expect(q('.aw-activity-item.is-tool')).toBeTruthy();
+    expect(text(q('.aw-activity-label', q('.aw-activity-item.is-tool')))).toContain('Explored');
 
     await act(async () => {
       emit?.({ type: 'tool_end', tool_id: 'web_search', status: 'done' });
@@ -381,7 +392,7 @@ describe('Workspace chat upgrade', () => {
     );
     expect(q('.aw-stream-caret')).toBeTruthy();
     expect(text(q('.aw-working-inline'))).toBe('Writing response…');
-    expect(q('.aw-thinking-body').hidden).toBe(true);
+    expect(q('.aw-activity-body', q('.aw-activity-item.is-thought')).hidden).toBe(true);
 
     await act(async () => {
       resolveStream?.();
@@ -403,16 +414,18 @@ describe('Workspace chat upgrade', () => {
 
     const assistant = q('.aw-msg-assistant');
     expect(text(assistant)).toContain('Live reasoning answer continued');
-    expect(assistant.querySelectorAll('.aw-tool-status.is-success').length).toBe(1);
-    expect(text(q('.aw-thinking-title', assistant))).toBe('Reasoning');
-    expect(q('.aw-thinking-body', assistant).hidden).toBe(true);
-    expect(q('.aw-thinking-text', assistant).textContent).toContain(
+    expect(assistant.querySelectorAll('.aw-activity-item.is-tool')).toHaveLength(1);
+    expect(assistant.querySelectorAll('.aw-activity-status')).toHaveLength(0);
+    const thoughtRow = q('.aw-activity-item.is-thought', assistant);
+    expect(text(q('.aw-activity-label', thoughtRow))).toBe('Thought');
+    expect(q('.aw-activity-body', thoughtRow).hidden).toBe(true);
+    expect(q('.aw-activity-text', thoughtRow).textContent).toContain(
       'Planning the audit\n\nInspecting tool policy',
     );
     expect(findButton('Copy message', assistant)).toBeTruthy();
     expect(findButton('Redo response', assistant)).toBeTruthy();
 
-    await clickAct(q('.aw-thinking-toggle', assistant));
-    expect(q('.aw-thinking-body', assistant).hidden).toBe(false);
+    await clickAct(q('.aw-activity-row', thoughtRow));
+    expect(q('.aw-activity-body', thoughtRow).hidden).toBe(false);
   });
 });

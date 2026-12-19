@@ -470,7 +470,9 @@ describe('Live conversation workspace', () => {
     });
     expect(document.body.textContent).toContain('Live answer from SSE');
     const lastAssistant = qa('.aw-msg-assistant').slice(-1)[0];
-    expect(lastAssistant.querySelectorAll('.aw-tool-status.is-success').length).toBe(1);
+    expect(lastAssistant.querySelectorAll('.aw-activity-item.is-tool')).toHaveLength(1);
+    expect(lastAssistant.querySelectorAll('.aw-activity-item.is-tool.is-running')).toHaveLength(0);
+    expect(lastAssistant.querySelectorAll('.aw-activity-status')).toHaveLength(0);
     expect(apiMocks.appendMessages).toHaveBeenCalledTimes(1);
     const appendCall = apiMocks.appendMessages.mock.calls[0] as [
       string,
