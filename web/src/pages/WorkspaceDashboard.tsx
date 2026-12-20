@@ -27,6 +27,7 @@ import {
   ALL_NAV_ITEMS,
   WorkspaceChrome,
   type ThemeMode,
+  type ThemePreset,
 } from './workspace/WorkspaceChrome';
 import { ConversationWorkspace } from './workspace/ConversationWorkspace';
 import {
@@ -43,6 +44,8 @@ import {
   WorkspaceView,
 } from './workspace/AssetViews';
 import { AutonomyView } from './workspace/AutonomyViews';
+import { IntelligenceView } from './workspace/IntelligenceView';
+import { ArtexView } from './workspace/ArtexView';
 import { DeveloperView } from './workspace/DeveloperView';
 import {
   AgentView,
@@ -62,6 +65,25 @@ function isViewId(value: unknown): value is ViewId {
   return (
     typeof value === 'string' && ALL_NAV_ITEMS.some((item) => item.id === value)
   );
+}
+
+const THEME_PRESET_STORAGE_KEY = 'nexus_theme_preset';
+const VALID_THEME_PRESETS: ThemePreset[] = [
+  'default',
+  'neon',
+  'tangerine',
+  'brutalist',
+  'soft-pop',
+];
+
+function readStoredThemePreset(): ThemePreset {
+  if (typeof window === 'undefined') return 'default';
+  try {
+    const raw = window.localStorage.getItem(THEME_PRESET_STORAGE_KEY) as ThemePreset | null;
+    return raw && VALID_THEME_PRESETS.includes(raw) ? raw : 'default';
+  } catch {
+    return 'default';
+  }
 }
 
 function readStoredTheme(): ThemeMode {
@@ -91,8 +113,26 @@ function readSystemSettings(): SystemSettings {
   return DEFAULT_SYSTEM_SETTINGS;
 }
 
+function readRouteChatSession(): { isChatRoute: boolean; sessionId: string | null } {
+  if (typeof window === 'undefined') return { isChatRoute: false, sessionId: null };
+  const pathname = window.location.pathname || '/';
+  if (pathname === '/chat' || pathname === '/chat/') {
+    return { isChatRoute: true, sessionId: null };
+  }
+  const match = pathname.match(/^\/chat\/([^/?#]+)\/?$/);
+  if (match && match[1]) {
+    try {
+      return { isChatRoute: true, sessionId: decodeURIComponent(match[1]) };
+    } catch {
+      return { isChatRoute: true, sessionId: match[1] };
+    }
+  }
+  return { isChatRoute: false, sessionId: null };
+}
+
 function readInitialView(): ViewId {
   if (typeof window === 'undefined') return 'dashboard';
+  if (readRouteChatSession().isChatRoute) return 'chat';
   try {
     const rawView = window.localStorage.getItem(STORAGE_KEYS.view);
     if (rawView !== null) {
@@ -120,10 +160,54 @@ export const WorkspaceDashboard: React.FC = () => {
     false,
   );
   const [theme, setTheme] = useState<ThemeMode>(readStoredTheme);
+  const [themePreset, setThemePreset] = useState<ThemePreset>(readStoredThemePreset);
   const [settings, setSettings] = useState<SystemSettings>(readSystemSettings);
+  const [routeSessionId, setRouteSessionId] = useState<string | null>(
+    () => readRouteChatSession().sessionId,
+  );
 
   const activeView: ViewId = isViewId(storedView) ? storedView : 'dashboard';
   const isChatSurface = activeView === 'dashboard' || activeView === 'chat';
+
+  /* Sync direct /chat/:sessionId deep-links and browser back/forward. */
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const syncFromLocation = () => {
+      const route = readRouteChatSession();
+      if (route.isChatRoute) {
+        setStoredView('chat');
+        setRouteSessionId(route.sessionId);
+      } else {
+        setRouteSessionId(null);
+      }
+    };
+    syncFromLocation();
+    window.addEventListener('popstate', syncFromLocation);
+    return () => window.removeEventListener('popstate', syncFromLocation);
+  }, [setStoredView]);
+
+  const handleRouteSessionChange = useCallback(
+    (sessionId: string | null) => {
+      setRouteSessionId(sessionId);
+      if (typeof window === 'undefined') return;
+      const targetPath = sessionId ? `/chat/${encodeURIComponent(sessionId)}` : '/chat';
+      const currentPath = window.location.pathname || '/';
+      if (activeView === 'chat' && currentPath !== targetPath) {
+        try {
+          window.history.pushState({ sessionId }, '', targetPath);
+        } catch {
+          /* ignore history errors in constrained sandboxes */
+        }
+      } else if (activeView === 'dashboard' && sessionId && currentPath.startsWith('/chat/')) {
+        try {
+          window.history.replaceState({ sessionId }, '', targetPath);
+        } catch {
+          /* ignore */
+        }
+      }
+    },
+    [activeView],
+  );
 
   /* Repair invalid persisted view ids (e.g. from an older dashboard build). */
   useEffect(() => {
@@ -140,6 +224,20 @@ export const WorkspaceDashboard: React.FC = () => {
     }
     notifyWorkspaceStorageChange(THEME_STORAGE_KEY, theme);
   }, [theme]);
+
+  /* Keep ARTEX theme preset synced to document root. */
+  useEffect(() => {
+    if (themePreset === 'default') {
+      delete document.documentElement.dataset.themePreset;
+    } else {
+      document.documentElement.dataset.themePreset = themePreset;
+    }
+    try {
+      window.localStorage.setItem(THEME_PRESET_STORAGE_KEY, themePreset);
+    } catch {
+      /* storage unavailable */
+    }
+  }, [themePreset]);
 
   /* Apply server-hydrated theme and presentation settings in place. */
   useEffect(
@@ -180,8 +278,28 @@ export const WorkspaceDashboard: React.FC = () => {
   const navigate = useCallback(
     (view: ViewId) => {
       setStoredView(view);
+      if (typeof window === 'undefined') return;
+      const currentPath = window.location.pathname || '/';
+      if (view === 'chat') {
+        const nextPath = routeSessionId
+          ? `/chat/${encodeURIComponent(routeSessionId)}`
+          : '/chat';
+        if (currentPath !== nextPath) {
+          try {
+            window.history.pushState({ view, sessionId: routeSessionId }, '', nextPath);
+          } catch {
+            /* ignore */
+          }
+        }
+      } else if (currentPath.startsWith('/chat')) {
+        try {
+          window.history.pushState({ view }, '', '/');
+        } catch {
+          /* ignore */
+        }
+      }
     },
-    [setStoredView],
+    [routeSessionId, setStoredView],
   );
 
   const toggleTheme = useCallback(() => {
@@ -212,6 +330,10 @@ export const WorkspaceDashboard: React.FC = () => {
         return <WorkspaceView onOpenSettings={() => navigate('system-settings')} />;
       case 'autonomy':
         return <AutonomyView />;
+      case 'intelligence':
+        return <IntelligenceView />;
+      case 'artex':
+        return <ArtexView />;
       case 'developer':
         return <DeveloperView />;
       case 'llm':
@@ -248,6 +370,8 @@ export const WorkspaceDashboard: React.FC = () => {
         onNavigate={navigate}
         theme={theme}
         onToggleTheme={toggleTheme}
+        themePreset={themePreset}
+        onChangeThemePreset={setThemePreset}
         collapsed={Boolean(collapsed)}
         onToggleCollapsed={toggleCollapsed}
       >
@@ -260,7 +384,10 @@ export const WorkspaceDashboard: React.FC = () => {
             className={`aw-chat-surface${isChatSurface ? '' : ' is-hidden'}`}
             aria-hidden={isChatSurface ? undefined : true}
           >
-            <ConversationWorkspace />
+            <ConversationWorkspace
+              routeSessionId={routeSessionId}
+              onRouteSessionChange={handleRouteSessionChange}
+            />
           </div>
           {!isChatSurface ? (
             <div className="aw-view-surface">{renderActiveView()}</div>

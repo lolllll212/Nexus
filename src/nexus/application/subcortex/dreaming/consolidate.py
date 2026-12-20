@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from nexus.application.analysis.spectral import shannon_entropy_bits
 from nexus.domain.ports.memory_repository import ConceptRepository, MemoryRepository
 from nexus.domain.value_objects.synapse import SynapseConfig
 
@@ -31,6 +32,8 @@ class ConsolidationResult:
     clusters_identified: list[CoreCluster] = field(default_factory=list)
     connections_strengthened: int = 0
     emotionally_charged: int = 0  # connections reinforced with emotional priority
+    threshold_used: float = 0.5
+    cluster_entropy_bits: float = 0.0
 
     def to_dict(self) -> dict:
         return {
@@ -38,6 +41,8 @@ class ConsolidationResult:
             "clusters": len(self.clusters_identified),
             "connections_strengthened": self.connections_strengthened,
             "emotionally_charged": self.emotionally_charged,
+            "threshold_used": self.threshold_used,
+            "cluster_entropy_bits": round(self.cluster_entropy_bits, 4),
         }
 
 
@@ -75,31 +80,37 @@ class ConsolidationUseCase:
                 for cid in m.concepts:
                     charged[cid] = max(charged.get(cid, 0.0), intensity)
 
-        # Find the strongest concepts - they anchor the core knowledge graph
-        # (an adapter could implement a proper community-detection query)
         strong_concepts = await self._concept_repo.find_by_label("", limit=200, tenant_id=tenant_id)
         strong_concepts.sort(key=lambda c: c.strength, reverse=True)
+        label_by_id = {c.id: c.label for c in strong_concepts}
 
-        # Build simple clusters around each strong anchor
-        for anchor in strong_concepts[:max_clusters]:
-            neighbors = await self._concept_repo.get_connections(
-                anchor.id, min_weight=0.5, tenant_id=tenant_id
-            )
-            if len(neighbors) < min_cluster_size:
-                continue
-            cluster = CoreCluster(
-                concept_ids=[anchor.id, *[n.target_id for n in neighbors[:min_cluster_size]]],
-                labels=[anchor.label],
-            )
-            result.clusters_identified.append(cluster)
+        # Try standard 0.5 weight first; gracefully relax to 0.2 when sparse.
+        threshold_used = 0.5
+        seen_sets: list[frozenset[str]] = []
+        for candidate_threshold in (0.5, 0.2):
+            found_any = False
+            for anchor in strong_concepts[: max_clusters * 2]:
+                if len(result.clusters_identified) >= max_clusters:
+                    break
+                neighbors = await self._concept_repo.get_connections(
+                    anchor.id, min_weight=candidate_threshold, tenant_id=tenant_id
+                )
+                if len(neighbors) < min_cluster_size:
+                    continue
+                chosen = neighbors[:min_cluster_size]
+                member_ids = [anchor.id, *[conn.target_id for conn in chosen]]
+                member_key = frozenset(member_ids)
+                if any(len(member_key & existing) >= len(member_key) - 1 for existing in seen_sets):
+                    continue
+                seen_sets.append(member_key)
+                member_labels = [label_by_id.get(cid, cid) for cid in member_ids]
+                result.clusters_identified.append(CoreCluster(concept_ids=member_ids, labels=member_labels))
+                found_any = True
+                threshold_used = candidate_threshold
 
-            anchor_charge = charged.get(anchor.id, 0.0)
-
-            # Reinforce intra-cluster connections
-            for n in neighbors[:min_cluster_size]:
-                conn = next((c for c in neighbors if c.target_id == n.target_id), None)
-                if conn:
-                    boost = max(anchor_charge, charged.get(n.target_id, 0.0))
+                anchor_charge = charged.get(anchor.id, 0.0)
+                for conn in chosen:
+                    boost = max(anchor_charge, charged.get(conn.target_id, 0.0))
                     rate = self._synapse.hebbian_learning_rate
                     if boost:
                         rate *= 1.0 + boost
@@ -107,5 +118,11 @@ class ConsolidationUseCase:
                     conn.reinforce(rate)
                     await self._concept_repo.upsert_connection(conn, tenant_id=tenant_id)
                     result.connections_strengthened += 1
+            if found_any:
+                break
 
+        result.threshold_used = threshold_used
+        result.cluster_entropy_bits = shannon_entropy_bits(
+            [len(c.concept_ids) for c in result.clusters_identified]
+        )
         return result

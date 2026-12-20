@@ -17,8 +17,11 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from nexus.infrastructure.adapters.llm.nvidia_nim_provider import (
+    NIM_FALLBACK_CHAINS,
     SUPPORTED_NIM_MODELS,
     NvidiaNimProvider,
+    fetch_live_nim_models,
+    get_cached_nim_models,
 )
 from nexus.infrastructure.api.dependencies import get_container, require_admin, require_identity
 from nexus.infrastructure.di.container import Container
@@ -100,17 +103,35 @@ async def get_nim_status(container: Container = Depends(get_container)) -> NimSt
         base_url=provider.base_url,
         active_model=provider.model,
         status=status,
-        supported_models=SUPPORTED_NIM_MODELS,
+        supported_models=get_cached_nim_models(),
     )
 
 
 @router.get("/models")
-async def list_nim_models(container: Container = Depends(get_container)) -> dict[str, Any]:
-    """List all supported NVIDIA NIM models and descriptions."""
+async def list_nim_models(
+    live: bool = True,
+    refresh: bool = False,
+    container: Container = Depends(get_container),
+) -> dict[str, Any]:
+    """List curated + live-discovered free NVIDIA NIM models and routing tiers."""
     provider = _get_nim_provider(container)
+    if live:
+        models, source = await fetch_live_nim_models(
+            base_url=provider.base_url,
+            api_key=getattr(provider, "_api_key", ""),
+            force_refresh=refresh,
+        )
+    else:
+        models, source = get_cached_nim_models(), "curated"
+    curated_ids = {m["id"] for m in SUPPORTED_NIM_MODELS}
+    live_count = sum(1 for m in models if m.get("id") not in curated_ids)
     return {
         "active_model": provider.model,
-        "models": SUPPORTED_NIM_MODELS,
+        "catalog_source": source,
+        "curated_count": len(SUPPORTED_NIM_MODELS),
+        "live_count": live_count,
+        "routing_tiers": {k: list(v) for k, v in NIM_FALLBACK_CHAINS.items()},
+        "models": models,
     }
 
 
@@ -119,43 +140,36 @@ async def chat_nim(
     req: NimChatRequest,
     container: Container = Depends(get_container),
 ) -> NimChatResponse:
-    """Send a prompt or conversation history to NVIDIA NIM."""
-    provider = _get_nim_provider(container)
+    """Send a prompt or conversation history to NVIDIA NIM without mutating shared state."""
+    base_provider = _get_nim_provider(container)
+    target_model = req.model or base_provider.model
+    provider = base_provider.clone_for_model(target_model) if req.model else base_provider
 
-    # Allow temporary model override per-request
-    original_model = provider.model
-    if req.model:
-        provider.model = req.model
+    messages: list[dict[str, str]] = []
+    if req.system_prompt:
+        messages.append({"role": "system", "content": req.system_prompt})
 
-    try:
-        messages: list[dict[str, str]] = []
-        if req.system_prompt:
-            messages.append({"role": "system", "content": req.system_prompt})
+    if req.messages:
+        for m in req.messages:
+            messages.append({"role": m.role, "content": m.content})
+    elif req.prompt:
+        messages.append({"role": "user", "content": req.prompt})
+    else:
+        raise HTTPException(status_code=400, detail="Either 'prompt' or 'messages' must be provided.")
 
-        if req.messages:
-            for m in req.messages:
-                messages.append({"role": m.role, "content": m.content})
-        elif req.prompt:
-            messages.append({"role": "user", "content": req.prompt})
-        else:
-            raise HTTPException(status_code=400, detail="Either 'prompt' or 'messages' must be provided.")
+    reply = await provider.complete(
+        messages=messages,
+        temperature=req.temperature,
+        max_tokens=req.max_tokens,
+    )
 
-        reply = await provider.complete(
-            messages=messages,
-            temperature=req.temperature,
-            max_tokens=req.max_tokens,
-        )
-
-        return NimChatResponse(
-            response=reply,
-            model=provider.model,
-            provider="nvidia_nim",
-            status="ok",
-            has_real_key=provider.has_api_key,
-        )
-    finally:
-        if req.model and original_model != req.model:
-            provider.model = original_model
+    return NimChatResponse(
+        response=reply,
+        model=provider.model,
+        provider="nvidia_nim",
+        status="ok",
+        has_real_key=provider.has_api_key,
+    )
 
 
 @router.post("/chat/stream")
@@ -164,9 +178,12 @@ async def chat_nim_stream(
     container: Container = Depends(get_container),
 ):
     """Stream token-by-token response from NVIDIA NIM via Server-Sent Events (SSE)."""
-    provider = _get_nim_provider(container)
-    tier_model = getattr(provider, "get_tier_model", lambda t: provider.model)(req.tier or "cortex")
+    base_provider = _get_nim_provider(container)
+    tier_model = getattr(base_provider, "get_tier_model", lambda t: base_provider.model)(req.tier or "cortex")
     model_name = req.model or tier_model
+    provider = (
+        base_provider.clone_for_model(model_name) if model_name != base_provider.model else base_provider
+    )
 
     messages: list[dict[str, str]] = []
     if req.system_prompt:

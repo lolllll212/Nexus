@@ -7,7 +7,7 @@
  * under the workspace's `nexus_aw_*` storage keys.
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -99,7 +99,11 @@ import {
   TRAFFIC_LIVE_STORAGE_KEY,
   useWorkspaceLiveValue,
 } from '../../services/workspaceLive';
-import type { DashboardWorkspaceTraffic } from '../../services/api';
+import {
+  api,
+  type DashboardToolExecutions,
+  type DashboardWorkspaceTraffic,
+} from '../../services/api';
 import {
   AgentMark,
   Badge,
@@ -1566,10 +1570,65 @@ export const ToolExecutionView: React.FC = () => {
     STORAGE_KEYS.toolExecutions,
     SEED_TOOL_EXECUTIONS,
   );
+  const [liveData, setLiveData] = useState<DashboardToolExecutions | null>(null);
+  const [syncing, setSyncing] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'all' | ToolExecStatus>('all');
   const [categoryFilter, setCategoryFilter] = useState<'all' | ToolCategory>('all');
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const loadLive = useCallback(async () => {
+    const surface = api as unknown as {
+      getDashboardToolExecutions?: (limit?: number) => Promise<DashboardToolExecutions>;
+    };
+    if (typeof surface.getDashboardToolExecutions !== 'function') return;
+    setSyncing(true);
+    try {
+      const payload = await surface.getDashboardToolExecutions(100);
+      setLiveData(payload ?? null);
+      if (payload?.live && payload.executions.length > 0) {
+        const inferCategory = (toolId: string): ToolCategory => {
+          const id = toolId.toLowerCase();
+          if (/(write|read|edit|delete|list_dir|move|copy|archive|find_files|tree)/.test(id)) return 'Files';
+          if (/(web|http|fetch|search|research)/.test(id)) return 'Web';
+          if (/(memory|ledger|graph|blueprint)/.test(id)) return 'Memory';
+          if (/(code|python|pytest|shell|git|script|grep|symbol|diff)/.test(id)) return 'Code';
+          return 'System';
+        };
+        const mapped: ToolExecutionRecord[] = payload.executions.map((item) => ({
+          id: item.id,
+          tool: item.tool_id,
+          category: inferCategory(item.tool_id),
+          agentId: 'main',
+          status:
+            item.status === 'awaiting'
+              ? 'awaiting'
+              : item.status === 'error'
+                ? 'error'
+                : 'success',
+          args: item.params_preview || '{}',
+          output: [
+            item.error_kind ? `[${item.error_kind}]` : '',
+            item.error || 'Completed successfully',
+            item.suggested_fix ? `Fix: ${item.suggested_fix}` : '',
+          ]
+            .filter(Boolean)
+            .join(' · '),
+          durationMs: Math.round(item.duration_ms ?? 0),
+          startedAt: item.ts || nowIso(),
+        }));
+        setExecutions(mapped);
+      }
+    } catch {
+      /* offline — keep stored/seeded executions */
+    } finally {
+      setSyncing(false);
+    }
+  }, [setExecutions]);
+
+  useEffect(() => {
+    void loadLive();
+  }, [loadLive]);
 
   const safeExecutions = Array.isArray(executions) ? executions : SEED_TOOL_EXECUTIONS;
 
@@ -1665,8 +1724,41 @@ export const ToolExecutionView: React.FC = () => {
       <ViewHeader
         eyebrow="Operations"
         title="Tool Execution"
-        description="History of every tool call run by workspace agents, including argument payloads, outputs, and calls waiting on operator approval."
+        description="History of every tool call run by workspace agents, including argument payloads, outputs, error-kind breakdown, and calls waiting on operator approval."
+        actions={
+          <Button
+            variant="secondary"
+            icon={syncing ? Loader2 : RefreshCw}
+            disabled={syncing}
+            onClick={() => void loadLive()}
+          >
+            {syncing ? 'Syncing…' : 'Sync live'}
+          </Button>
+        }
       />
+
+      {liveData?.stats && Object.keys(liveData.stats.by_error_kind).length > 0 ? (
+        <section className="aw-card">
+          <div className="aw-card-head">
+            <div>
+              <h2 className="aw-card-title">Live failure breakdown</h2>
+              <p className="aw-card-desc">
+                {liveData.stats.failed} failed of {liveData.stats.total} buffered backend call(s) classified by root cause.
+              </p>
+            </div>
+            <Badge tone="warning" dot>
+              Live telemetry
+            </Badge>
+          </div>
+          <div className="aw-chip-row">
+            {Object.entries(liveData.stats.by_error_kind).map(([kind, count]) => (
+              <Badge key={kind} tone={kind === 'plan_gate' || kind === 'approval_required' ? 'warning' : 'danger'}>
+                {kind}: {count}
+              </Badge>
+            ))}
+          </div>
+        </section>
+      ) : null}
 
       <div className="aw-stats-grid">
         <StatCard label="Tool calls" value={formatNumber(stats.total)} icon={Terminal} hint="Recorded in this workspace" />

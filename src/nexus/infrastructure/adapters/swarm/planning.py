@@ -359,6 +359,93 @@ class PlanningBoard:
             p = p[2:]
         return posixpath.normpath(p).rstrip("/") if p else p
 
+    def _path_matches_plan(self, norm: str, plan: Plan) -> bool:
+        for f in plan.files():
+            fnorm = self._normalize(f)
+            if norm == fnorm or norm.startswith(fnorm.rstrip("/") + "/"):
+                return True
+        return False
+
+    def gate_diagnostic(self, path: str) -> dict[str, Any]:
+        """Structured plan-first gate diagnostic with ready-to-run remediation."""
+        norm = self._normalize(path)
+        root = norm.split("/")[0] if norm else ""
+        active = self.list_plans(status="in_progress")
+        drafts = self.list_plans(status="draft")
+
+        if root not in PLAN_EDITABLE_ROOTS:
+            reason = f"'{root or norm}' is outside the editable roots ({', '.join(PLAN_EDITABLE_ROOTS)})"
+            return {
+                "allowed": False,
+                "status": "outside_roots",
+                "path": norm,
+                "root": root,
+                "plan_id": None,
+                "reason": reason,
+                "active_plans": [{"id": p.id, "title": p.title, "progress": p.progress()} for p in active],
+                "draft_plans": [{"id": p.id, "title": p.title} for p in drafts],
+                "suggested_fix": (
+                    "Move the target file under an editable root (e.g. src/, tests/, scripts/, docs/, web/) "
+                    "or add the root to PLAN_EDITABLE_ROOTS with operator approval."
+                ),
+                "suggested_command": None,
+            }
+
+        for p in active:
+            if self._path_matches_plan(norm, p):
+                return {
+                    "allowed": True,
+                    "status": "allowed",
+                    "path": norm,
+                    "root": root,
+                    "plan_id": p.id,
+                    "reason": f"covered by {p.id} ({p.progress()})",
+                    "active_plans": [
+                        {"id": ap.id, "title": ap.title, "progress": ap.progress()} for ap in active
+                    ],
+                    "draft_plans": [{"id": dp.id, "title": dp.title} for dp in drafts],
+                    "suggested_fix": "",
+                    "suggested_command": None,
+                }
+
+        for p in drafts:
+            if self._path_matches_plan(norm, p):
+                cmd = f"python scripts/plan_comm.py begin --id {p.id}"
+                return {
+                    "allowed": False,
+                    "status": "draft_exists",
+                    "path": norm,
+                    "root": root,
+                    "plan_id": p.id,
+                    "reason": f"draft plan {p.id} covers '{norm}' but has not been begun yet - run '{cmd}'",
+                    "active_plans": [
+                        {"id": ap.id, "title": ap.title, "progress": ap.progress()} for ap in active
+                    ],
+                    "draft_plans": [{"id": dp.id, "title": dp.title} for dp in drafts],
+                    "suggested_fix": f"Begin the existing draft plan {p.id} before editing '{norm}'.",
+                    "suggested_command": cmd,
+                }
+
+        cmd = (
+            f'python scripts/plan_comm.py plan --agent nexus --title "Edit {norm}" '
+            f'--step "Update {norm}|{norm}"'
+        )
+        return {
+            "allowed": False,
+            "status": "no_active_plan",
+            "path": norm,
+            "root": root,
+            "plan_id": None,
+            "reason": (
+                f"no in_progress plan covers '{norm}' - plan before you edit "
+                f"(python scripts/plan_comm.py plan ... then begin, then edit)"
+            ),
+            "active_plans": [{"id": ap.id, "title": ap.title, "progress": ap.progress()} for ap in active],
+            "draft_plans": [{"id": dp.id, "title": dp.title} for dp in drafts],
+            "suggested_fix": f"Create and begin a bounded plan covering '{norm}' before writing/editing.",
+            "suggested_command": cmd,
+        }
+
     def is_covered(self, path: str) -> tuple[bool, Plan | None, str]:
         """The gate: is this file covered by an in_progress plan's steps?
 
@@ -366,27 +453,9 @@ class PlanningBoard:
         planned file exactly, or lives under a planned directory. Plans may
         only touch PLAN_EDITABLE_ROOTS.
         """
-        norm = self._normalize(path)
-        root = norm.split("/")[0] if norm else ""
-        if root not in PLAN_EDITABLE_ROOTS:
-            return (
-                False,
-                None,
-                f"'{root or norm}' is outside the editable roots ({', '.join(PLAN_EDITABLE_ROOTS)})",
-            )
-        for p in self.list_plans(status="in_progress"):
-            for f in p.files():
-                fnorm = self._normalize(f)
-                if norm == fnorm or norm.startswith(fnorm.rstrip("/") + "/"):
-                    return True, p, f"covered by {p.id} ({p.progress()})"
-        return (
-            False,
-            None,
-            (
-                f"no in_progress plan covers '{norm}' - plan before you edit "
-                f"(python scripts/plan_comm.py plan ... then begin, then edit)"
-            ),
-        )
+        diag = self.gate_diagnostic(path)
+        plan = self.get(diag["plan_id"]) if diag["allowed"] and diag["plan_id"] else None
+        return bool(diag["allowed"]), plan, str(diag["reason"])
 
 
 def check_file(path: str, board: PlanningBoard) -> tuple[bool, str]:

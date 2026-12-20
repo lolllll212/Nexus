@@ -1,12 +1,11 @@
-"""Process supervisor domain entities."""
+"""Process supervisor domain entities (pure stdlib — zero third-party deps)."""
 
 from __future__ import annotations
 
 import time
+from dataclasses import asdict, dataclass, field
 from enum import Enum
-from typing import Any, Dict, List, Optional
-
-from pydantic import BaseModel, Field, field_validator
+from typing import Any
 
 
 class ProcessStatus(str, Enum):
@@ -19,69 +18,95 @@ class ProcessStatus(str, Enum):
     FAILED = "failed"
 
 
-class ProcessInfo(BaseModel):
-    """Immutable process metadata."""
+def _serialize(obj: Any) -> dict[str, Any]:
+    data = asdict(obj)
+    status = data.get("status")
+    if isinstance(status, ProcessStatus):
+        data["status"] = status.value
+    return data
+
+
+@dataclass
+class ProcessInfo:
+    """Process metadata."""
 
     pid: int
-    command: List[str]
+    command: list[str]
     cwd: str
-    env: Dict[str, str] = Field(default_factory=dict)
     session_id: str
+    env: dict[str, str] = field(default_factory=dict)
     owner: str = "nexus-agent"
-    started_at: float = Field(default_factory=time.time)
-    exited_at: Optional[float] = None
-    exit_code: Optional[int] = None
+    started_at: float = field(default_factory=time.time)
+    exited_at: float | None = None
+    exit_code: int | None = None
     status: ProcessStatus = ProcessStatus.STARTING
-    tags: Dict[str, str] = Field(default_factory=dict)
+    tags: dict[str, str] = field(default_factory=dict)
 
     @property
     def runtime_seconds(self) -> float:
         end = self.exited_at or time.time()
         return end - self.started_at
 
-    def to_dict(self) -> Dict[str, Any]:
-        return self.model_dump()
+    def to_dict(self) -> dict[str, Any]:
+        return _serialize(self)
+
+    def model_dump(self) -> dict[str, Any]:
+        return self.to_dict()
 
 
-class ProcessSpawnRequest(BaseModel):
+@dataclass
+class ProcessSpawnRequest:
     """Request to spawn a new managed process."""
 
-    command: List[str] = Field(..., min_length=1, description="Command and args as list")
-    cwd: Optional[str] = Field(None, description="Working directory (default: supervisor cwd)")
-    env: Dict[str, str] = Field(default_factory=dict, description="Additional environment variables")
-    session_id: str = Field(..., min_length=1, description="Owner session ID")
-    owner: str = Field("nexus-agent", description="Owner identifier")
-    tags: Dict[str, str] = Field(default_factory=dict, description="Arbitrary metadata tags")
-    capture_logs: bool = Field(True, description="Capture stdout/stderr to ring buffer")
-    log_buffer_lines: int = Field(1000, ge=50, le=100000, description="Rolling buffer size")
+    command: list[str]
+    session_id: str
+    cwd: str | None = None
+    env: dict[str, str] = field(default_factory=dict)
+    owner: str = "nexus-agent"
+    tags: dict[str, str] = field(default_factory=dict)
+    capture_logs: bool = True
+    log_buffer_lines: int = 1000
 
-    @field_validator("command")
-    @classmethod
-    def validate_command(cls, v: List[str]) -> List[str]:
-        if not v or not v[0].strip():
+    def __post_init__(self) -> None:
+        if not self.command or not str(self.command[0]).strip():
             raise ValueError("Command must have at least one non-empty element")
-        return v
+        if not self.session_id or not str(self.session_id).strip():
+            raise ValueError("session_id must be non-empty")
+        if not (50 <= int(self.log_buffer_lines) <= 100000):
+            raise ValueError("log_buffer_lines must be between 50 and 100000")
+
+    def to_dict(self) -> dict[str, Any]:
+        return _serialize(self)
 
 
-class ProcessSpawnResponse(BaseModel):
+@dataclass
+class ProcessSpawnResponse:
     """Response after spawning a process."""
 
     pid: int
     status: ProcessStatus
     message: str
 
+    def to_dict(self) -> dict[str, Any]:
+        return _serialize(self)
 
-class ProcessLogsResponse(BaseModel):
+
+@dataclass
+class ProcessLogsResponse:
     """Rolling log output."""
 
     pid: int
-    stdout: List[str]
-    stderr: List[str]
+    stdout: list[str]
+    stderr: list[str]
     truncated: bool
     total_lines: int
 
+    def to_dict(self) -> dict[str, Any]:
+        return _serialize(self)
 
-class SessionInfo(BaseModel):
+
+@dataclass
+class SessionInfo:
     """Session metadata."""
 
     session_id: str
@@ -89,15 +114,22 @@ class SessionInfo(BaseModel):
     running_count: int
     created_at: float
     last_activity: float
-    tags: Dict[str, str] = Field(default_factory=dict)
+    tags: dict[str, str] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return _serialize(self)
 
 
-class HealthResponse(BaseModel):
+@dataclass
+class HealthResponse:
     """Health check response."""
 
-    status: str = "healthy"
     supervisor_pid: int
     uptime_seconds: float
     active_processes: int
     total_spawned: int
     total_reaped: int
+    status: str = "healthy"
+
+    def to_dict(self) -> dict[str, Any]:
+        return _serialize(self)

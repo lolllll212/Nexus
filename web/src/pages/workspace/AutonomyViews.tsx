@@ -63,6 +63,11 @@ function formatDelta(delta: number | null | undefined): string {
   return `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`;
 }
 
+function formatBitsDelta(delta: number | null | undefined): string {
+  if (delta === null || delta === undefined || Number.isNaN(delta)) return '-';
+  return `${delta >= 0 ? '+' : ''}${delta.toFixed(2)} b`;
+}
+
 function healTone(status?: string): BadgeTone {
   if (status === 'ok' || status === 'healthy') return 'success';
   if (status === 'blocked') return 'warning';
@@ -345,6 +350,20 @@ export const AutonomyView: React.FC = () => {
                   : 'Waiting for the first cycle'}
               </span>
             </div>
+            <div className="aw-kv-row">
+              <span className="aw-kv-key">Memory entropy Δ</span>
+              <span className="aw-kv-val">
+                {lastDream
+                  ? formatBitsDelta(lastDream.entropy_delta)
+                  : 'Measured per dream cycle'}
+              </span>
+            </div>
+            {lastDream?.errors && lastDream.errors.length > 0 ? (
+              <div className="aw-kv-row">
+                <span className="aw-kv-key">Warnings</span>
+                <span className="aw-kv-val">{lastDream.errors.slice(0, 2).join(' · ')}</span>
+              </div>
+            ) : null}
           </div>
         </section>
 
@@ -382,6 +401,25 @@ export const AutonomyView: React.FC = () => {
               <span className="aw-kv-key">Tenant</span>
               <span className="aw-kv-val">{heal?.tenant_id ?? 'default'}</span>
             </div>
+            {lastHeal?.degraded_builtins && lastHeal.degraded_builtins.length > 0 ? (
+              <div className="aw-kv-row">
+                <span className="aw-kv-key">Degraded built-ins</span>
+                <span className="aw-kv-val aw-mono">
+                  {lastHeal.degraded_builtins.join(', ')}
+                </span>
+              </div>
+            ) : null}
+            {lastHeal?.diagnostics?.some((d) => (d.recent_errors?.length ?? 0) > 0) ? (
+              <div className="aw-kv-row">
+                <span className="aw-kv-key">Latest failure</span>
+                <span className="aw-kv-val">
+                  {
+                    lastHeal.diagnostics.find((d) => (d.recent_errors?.length ?? 0) > 0)
+                      ?.recent_errors?.[0]
+                  }
+                </span>
+              </div>
+            ) : null}
           </div>
         </section>
       </div>
@@ -468,6 +506,7 @@ export const AutonomyView: React.FC = () => {
                     <th>Started</th>
                     <th>Status</th>
                     <th className="aw-num">Recall Δ</th>
+                    <th className="aw-num">Entropy Δ</th>
                     <th>Summary</th>
                   </tr>
                 </thead>
@@ -484,7 +523,13 @@ export const AutonomyView: React.FC = () => {
                         </Badge>
                       </td>
                       <td className="aw-num">{formatDelta(run.recall_delta)}</td>
-                      <td>{dreamSummaryLine(run)}</td>
+                      <td className="aw-num">{formatBitsDelta(run.entropy_delta)}</td>
+                      <td>
+                        {dreamSummaryLine(run)}
+                        {run.errors && run.errors.length > 0 ? (
+                          <div className="aw-card-desc">⚠ {run.errors[0]}</div>
+                        ) : null}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

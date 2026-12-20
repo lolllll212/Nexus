@@ -40,7 +40,9 @@ can hang the ReAct loop or turn an unmodelled path into a passing verdict.
 from __future__ import annotations
 
 import ast
+import math
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -130,6 +132,34 @@ class SmtReport:
 
         return not self.unproved
 
+    @property
+    def by_kind(self) -> dict[str, dict[str, int]]:
+        counts: dict[str, dict[str, int]] = {}
+        for finding in self.findings:
+            bucket = counts.setdefault(finding.kind, {"proved": 0, "unknown": 0, "refuted": 0})
+            if finding.status is Verdict.PROVED:
+                bucket["proved"] += 1
+            elif finding.status is Verdict.REFUTED:
+                bucket["refuted"] += 1
+            else:
+                bucket["unknown"] += 1
+        return counts
+
+    @property
+    def proved_rate(self) -> float:
+        if not self.findings:
+            return 1.0
+        return len(self.proved) / len(self.findings)
+
+    @property
+    def obligation_entropy_bits(self) -> float:
+        """Shannon entropy (bits) of the verdict distribution (0 = uniform verdict)."""
+        if not self.findings:
+            return 0.0
+        dist = Counter(finding.status.value for finding in self.findings)
+        total = float(len(self.findings))
+        return float(max(0.0, -sum((c / total) * math.log2(c / total) for c in dist.values() if c > 0)))
+
     def as_dict(self) -> dict[str, Any]:
         return {
             "path": self.path,
@@ -140,7 +170,11 @@ class SmtReport:
             "elapsed_ms": round(self.elapsed_ms, 3),
             "proved": len(self.proved),
             "unproved": len(self.unproved),
+            "proved_rate": round(self.proved_rate, 4),
+            "obligation_entropy_bits": round(self.obligation_entropy_bits, 6),
+            "by_kind": self.by_kind,
             "findings": [item.as_dict() for item in self.findings],
+            "metadata": dict(self.metadata),
         }
 
 
@@ -223,24 +257,28 @@ def _translate(node: ast.expr, env: dict[str, Any]) -> Any:
         raise _Unsupported(f"unary {type(node.op).__name__}")
 
     if isinstance(node, ast.Compare):
-        if len(node.ops) != 1 or len(node.comparators) != 1:
-            raise _Unsupported("chained comparison")
+        if len(node.ops) != len(node.comparators) or not node.ops:
+            raise _Unsupported("malformed comparison")
+        parts: list[Any] = []
         left = _translate(node.left, env)
-        right = _translate(node.comparators[0], env)
-        op = node.ops[0]
-        if isinstance(op, ast.Eq):
-            return left == right
-        if isinstance(op, ast.NotEq):
-            return left != right
-        if isinstance(op, ast.Lt):
-            return left < right
-        if isinstance(op, ast.LtE):
-            return left <= right
-        if isinstance(op, ast.Gt):
-            return left > right
-        if isinstance(op, ast.GtE):
-            return left >= right
-        raise _Unsupported(f"comparison {type(op).__name__}")
+        for op, comparator in zip(node.ops, node.comparators):
+            right = _translate(comparator, env)
+            if isinstance(op, ast.Eq):
+                parts.append(left == right)
+            elif isinstance(op, ast.NotEq):
+                parts.append(left != right)
+            elif isinstance(op, ast.Lt):
+                parts.append(left < right)
+            elif isinstance(op, ast.LtE):
+                parts.append(left <= right)
+            elif isinstance(op, ast.Gt):
+                parts.append(left > right)
+            elif isinstance(op, ast.GtE):
+                parts.append(left >= right)
+            else:
+                raise _Unsupported(f"comparison {type(op).__name__}")
+            left = right
+        return parts[0] if len(parts) == 1 else z3.And(*parts)
 
     if isinstance(node, ast.BoolOp):
         parts = [_translate(value, env) for value in node.values]
@@ -343,35 +381,74 @@ def _divisor_vars(node: ast.expr) -> set[str]:
     return {name for name in found if name not in len_args and name != "len"}
 
 
+_SQRT_NAMES = frozenset({"sqrt"})
+_LOG_NAMES = frozenset({"log", "log2", "log10"})
+
+
+def _domain_call_name(call: ast.Call) -> str | None:
+    if isinstance(call.func, ast.Name) and call.func.id in (_SQRT_NAMES | _LOG_NAMES):
+        return call.func.id
+    if (
+        isinstance(call.func, ast.Attribute)
+        and isinstance(call.func.value, ast.Name)
+        and call.func.value.id == "math"
+        and call.func.attr in (_SQRT_NAMES | _LOG_NAMES)
+    ):
+        return call.func.attr
+    return None
+
+
+def _collect_obligations(node: ast.AST) -> list[tuple[str, ast.AST, ast.expr]]:
+    """Collect ``(kind, site_node, target_expr)`` without descending into nested scopes."""
+    found: list[tuple[str, ast.AST, ast.expr]] = []
+    stack: list[ast.AST] = [node]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, ast.BinOp) and isinstance(current.op, _DIVISION_OPS):
+            found.append(("div_by_zero", current, current.right))
+        elif isinstance(current, ast.Call):
+            fn_name = _domain_call_name(current)
+            if fn_name is not None and current.args:
+                kind = "sqrt_domain" if fn_name in _SQRT_NAMES else "log_domain"
+                found.append((kind, current, current.args[0]))
+        elif isinstance(current, ast.Subscript) and isinstance(current.value, ast.Name):
+            if not isinstance(current.slice, ast.Slice):
+                found.append(("index_bounds", current, current.slice))
+        for child in ast.iter_child_nodes(current):
+            if isinstance(child, _SCOPE_NODES):
+                continue
+            stack.append(child)
+    return found
+
+
 def _conditions_for(
     stmts: list[ast.stmt],
     env: dict[str, Any],
-    out: list[tuple[ast.BinOp, list[Any]]],
+    out: list[tuple[str, ast.AST, ast.expr, list[Any], dict[str, Any]]],
     conditions: list[Any] | None = None,
 ) -> None:
-    """Collect divisions with the guards active on the path that reaches them."""
+    """Collect proof obligations with path guards and sound local bindings."""
 
     active: list[Any] = list(conditions or [])
+    local_env: dict[str, Any] = dict(env)
     for stmt in stmts:
         if isinstance(stmt, ast.If):
             try:
-                guard = _translate(stmt.test, env)
+                guard = _translate(stmt.test, local_env)
             except Exception:
                 guard = None
             if guard is not None:
-                _conditions_for(stmt.body, env, out, active + [guard])
-                _conditions_for(stmt.orelse, env, out, active + [z3.Not(guard)])
-                # A body that always exits means the fall-through path carries
-                # the negated guard.
+                _conditions_for(stmt.body, dict(local_env), out, active + [guard])
+                _conditions_for(stmt.orelse, dict(local_env), out, active + [z3.Not(guard)])
                 if not stmt.orelse and _always_exits(stmt.body):
                     active = active + [z3.Not(guard)]
             else:
-                _conditions_for(stmt.body, env, out, active)
-                _conditions_for(stmt.orelse, env, out, active)
+                _conditions_for(stmt.body, dict(local_env), out, active)
+                _conditions_for(stmt.orelse, dict(local_env), out, active)
             continue
         if isinstance(stmt, ast.Assert):
             try:
-                guard = _translate(stmt.test, env)
+                guard = _translate(stmt.test, local_env)
             except Exception:
                 guard = None
             if guard is not None:
@@ -381,12 +458,29 @@ def _conditions_for(
             for name in ("body", "orelse", "finalbody"):
                 inner = getattr(stmt, name, None)
                 if inner:
-                    _conditions_for(list(inner), env, out, active)
+                    _conditions_for(list(inner), dict(local_env), out, active)
             for handler in getattr(stmt, "handlers", []) or []:
-                _conditions_for(list(handler.body), env, out, active)
+                _conditions_for(list(handler.body), dict(local_env), out, active)
             continue
-        for node in _division_nodes(stmt):
-            out.append((node, active))
+        # Record obligations in the RHS before updating local bindings (e.g. x = a / x).
+        for kind, site, expr in _collect_obligations(stmt):
+            out.append((kind, site, expr, active, dict(local_env)))
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+            target = stmt.targets[0].id
+            try:
+                bound = _translate(stmt.value, local_env)
+                local_env[target] = bound
+            except Exception:
+                # Reassignment to an unmodelled expression invalidates any old binding.
+                local_env.pop(target, None)
+        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
+            target = stmt.target.id
+            try:
+                local_env[target] = _translate(stmt.value, local_env)
+            except Exception:
+                local_env.pop(target, None)
+        elif isinstance(stmt, ast.AugAssign) and isinstance(stmt.target, ast.Name):
+            local_env.pop(stmt.target.id, None)
 
 
 def _counterexample(
@@ -417,33 +511,40 @@ def _prove_function(
 ) -> list[ArithmeticFinding]:
     args = _function_args(node)
     env: dict[str, Any] = {name: z3.Int(name) for name in args}
-    pairs: list[tuple[ast.BinOp, list[Any]]] = []
-    _conditions_for(node.body, env, pairs)
+    items: list[tuple[str, ast.AST, ast.expr, list[Any], dict[str, Any]]] = []
+    _conditions_for(node.body, env, items)
 
     subject = f"{path}::{node.name}"
     findings: list[ArithmeticFinding] = []
-    for division, conditions in pairs:
+    for kind, site, target_expr, conditions, site_env in items:
+        if kind == "index_bounds":
+            # Only check subscript bounds when the container itself is guarded/measured via len(seq).
+            assert isinstance(site, ast.Subscript) and isinstance(site.value, ast.Name)
+            len_key = f"len({site.value.id})"
+            if len_key not in site_env:
+                continue
+
         if budget[0] <= 0:
             findings.append(
                 ArithmeticFinding(
-                    kind="div_by_zero",
+                    kind=kind,
                     subject=subject,
                     status=Verdict.UNKNOWN,
-                    detail="query budget exhausted before this division was checked",
+                    detail="query budget exhausted before this obligation was checked",
                 )
             )
             continue
         budget[0] -= 1
-        line = getattr(division, "lineno", 0)
+        line = getattr(site, "lineno", 0)
         try:
-            divisor = _translate(division.right, env)
+            value = _translate(target_expr, site_env)
         except _Unsupported as exc:
             findings.append(
                 ArithmeticFinding(
-                    kind="div_by_zero",
+                    kind=kind,
                     subject=subject,
                     status=Verdict.UNKNOWN,
-                    detail=f"line {line}: divisor not modelled ({exc})",
+                    detail=f"line {line}: expression not modelled ({exc})",
                 )
             )
             continue
@@ -452,31 +553,58 @@ def _prove_function(
         solver.set("timeout", timeout_ms)
         for condition in conditions:
             solver.add(condition)
-        for key, value in env.items():
+        for key, val in site_env.items():
             if key.endswith(":floor"):
-                solver.add(value)
-        solver.add(divisor == 0)
+                solver.add(val)
+
+        if kind == "div_by_zero":
+            solver.add(value == 0)
+            proved_msg = f"line {line}: divisor is provably nonzero under {len(conditions)} guard(s)"
+            sat_msg = "divisor can be zero"
+        elif kind == "sqrt_domain":
+            solver.add(value < 0)
+            proved_msg = (
+                f"line {line}: sqrt argument is provably non-negative under {len(conditions)} guard(s)"
+            )
+            sat_msg = "sqrt argument can be negative"
+        elif kind == "log_domain":
+            solver.add(value <= 0)
+            proved_msg = f"line {line}: log argument is provably positive under {len(conditions)} guard(s)"
+            sat_msg = "log argument can be non-positive"
+        else:
+            assert isinstance(site, ast.Subscript) and isinstance(site.value, ast.Name)
+            seq_len = site_env[f"len({site.value.id})"]
+            solver.add(z3.Or(value < 0, value >= seq_len))
+            proved_msg = f"line {line}: index is provably in [0, len({site.value.id})) under {len(conditions)} guard(s)"
+            sat_msg = f"index can be outside [0, len({site.value.id}))"
 
         outcome = solver.check()
         if outcome == z3.unsat:
             findings.append(
                 ArithmeticFinding(
-                    kind="div_by_zero",
+                    kind=kind,
                     subject=subject,
                     status=Verdict.PROVED,
-                    detail=(f"line {line}: divisor is provably nonzero under " f"{len(conditions)} guard(s)"),
+                    detail=proved_msg,
                 )
             )
         elif outcome == z3.sat:
-            witness = _counterexample(solver.model(), env, _divisor_vars(division.right))
-            rendered = ", ".join(f"{name}={value}" for name, value in witness) or "no free variables"
+            vars_in = _divisor_vars(target_expr)
+            if (
+                kind == "index_bounds"
+                and isinstance(site, ast.Subscript)
+                and isinstance(site.value, ast.Name)
+            ):
+                vars_in.add(f"len({site.value.id})")
+            witness = _counterexample(solver.model(), site_env, vars_in)
+            rendered = ", ".join(f"{name}={val}" for name, val in witness) or "no free variables"
             findings.append(
                 ArithmeticFinding(
-                    kind="div_by_zero",
+                    kind=kind,
                     subject=subject,
                     status=Verdict.UNKNOWN,
                     detail=(
-                        f"line {line}: divisor can be zero ({rendered}); "
+                        f"line {line}: {sat_msg} ({rendered}); "
                         "a caller may rule this out, so this is not a refutation"
                     ),
                     counterexample=witness,
@@ -485,7 +613,7 @@ def _prove_function(
         else:
             findings.append(
                 ArithmeticFinding(
-                    kind="div_by_zero",
+                    kind=kind,
                     subject=subject,
                     status=Verdict.UNKNOWN,
                     detail=f"line {line}: solver returned unknown within {timeout_ms} ms",
@@ -546,5 +674,9 @@ def prove_source(
         functions=tuple(names),
         queries=max_queries - budget[0],
         note=note,
-        metadata={"stage": "V2", "validator": "smt"},
+        metadata={
+            "stage": "V2",
+            "validator": "smt",
+            "solver_version": z3.get_version_string() if SMT_AVAILABLE else None,
+        },
     )

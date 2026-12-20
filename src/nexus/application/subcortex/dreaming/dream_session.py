@@ -15,6 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
+from nexus.application.analysis.spectral import text_entropy_bits
 from nexus.application.subcortex.dreaming.compress import CompressionResult, CompressionUseCase
 from nexus.application.subcortex.dreaming.consolidate import ConsolidationResult, ConsolidationUseCase
 from nexus.application.subcortex.dreaming.prune import PruningResult, PruningUseCase
@@ -41,7 +42,16 @@ class DreamSessionResult:
     recall_probes: int = 0
     recall_hit_rate_before: float | None = None
     recall_hit_rate_after: float | None = None
+    memory_entropy_before: float | None = None
+    memory_entropy_after: float | None = None
+    errors: list[str] = field(default_factory=list)
     tenant_id: str = "default"
+
+    @property
+    def entropy_delta(self) -> float | None:
+        if self.memory_entropy_before is None or self.memory_entropy_after is None:
+            return None
+        return self.memory_entropy_after - self.memory_entropy_before
 
     @property
     def recall_delta(self) -> float | None:
@@ -70,6 +80,8 @@ class DreamSessionResult:
             parts.append(f"{len(self.consolidation.clusters_identified)} core clusters")
         if self.recall_delta is not None:
             parts.append(f"recall delta {self.recall_delta:+.1%}")
+        if self.errors:
+            parts.append(f"{len(self.errors)} warning(s)")
         return ", ".join(parts) or "No dream changes recorded"
 
     def to_dict(self) -> dict:
@@ -85,6 +97,10 @@ class DreamSessionResult:
             "recall_hit_rate_before": self.recall_hit_rate_before,
             "recall_hit_rate_after": self.recall_hit_rate_after,
             "recall_delta": self.recall_delta,
+            "memory_entropy_before": self.memory_entropy_before,
+            "memory_entropy_after": self.memory_entropy_after,
+            "entropy_delta": self.entropy_delta,
+            "errors": list(self.errors),
             "compression": self.compression.to_dict() if self.compression else None,
             "pruning": self.pruning.to_dict() if self.pruning else None,
             "simulation": self.simulation.to_dict() if self.simulation else None,
@@ -131,15 +147,21 @@ class DreamSessionUseCase:
                 Event(topic=EventTopic.DREAM_TRIGGERED, payload={"session_id": result.session_id})
             )
 
-            # --- Phase 0: sample recall probes from today's episodic memories ---
+            # --- Phase 0: sample recall probes & baseline entropy from today's episodic memories ---
             episodes = await self._memory_repo.retrieve("", limit=1000, tenant_id=tenant_id)
             unconsolidated = [e for e in episodes if not e.consolidated]
             probes = [e.content for e in unconsolidated[: self.RECALL_PROBES]]
             result.recall_probes = len(probes)
             result.recall_hit_rate_before = await self._measure_recall(probes, tenant_id=tenant_id)
+            if episodes:
+                result.memory_entropy_before = round(
+                    sum(text_entropy_bits(m.content) for m in episodes[:100]) / min(len(episodes), 100),
+                    4,
+                )
 
             # --- Phase 1: Episodic -> Semantic ---
             result.compression = await self._compression.run(unconsolidated, tenant_id=tenant_id)
+            result.errors.extend(result.compression.errors)
 
             # --- Phase 2: Pruning ---
             result.pruning = await self._pruning.run(access_threshold_days=90, tenant_id=tenant_id)
@@ -149,14 +171,24 @@ class DreamSessionUseCase:
                 1, limit=20, tenant_id=tenant_id
             )  # yesterday's active problems
             result.simulation = await self._simulation.run(unresolved, tenant_id=tenant_id)
+            result.errors.extend(result.simulation.errors)
 
             # --- Phase 4: Consolidation ---
             result.consolidation = await self._consolidation.run(
                 emotional_intensity=emotional_intensity, tenant_id=tenant_id
             )
 
-            # --- Phase 5: re-measure recall (did dreaming make memory more retrievable?) ---
+            # --- Phase 5: re-measure recall & entropy (did dreaming improve retrievability/density?) ---
             result.recall_hit_rate_after = await self._measure_recall(probes, tenant_id=tenant_id)
+            try:
+                after_episodes = await self._memory_repo.retrieve("", limit=100, tenant_id=tenant_id)
+                if after_episodes:
+                    result.memory_entropy_after = round(
+                        sum(text_entropy_bits(m.content) for m in after_episodes) / len(after_episodes),
+                        4,
+                    )
+            except Exception:
+                pass
 
             result.completed_at = utc_now()
 

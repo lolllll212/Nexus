@@ -3605,6 +3605,36 @@ class ProcessMessageUseCase:
 
         hints: list[str] = []
 
+        error_kind = str(detail.get("error_kind") or "").strip()
+        suggested_command = detail.get("suggested_command")
+        suggested_fix = detail.get("suggested_fix")
+        if error_kind == "plan_gate" or "no in_progress plan" in lower or "plan gate" in lower:
+            if suggested_command:
+                hints.append(
+                    f"Plan-first gate blocked this write. Run `{suggested_command}` (then `begin` if draft), "
+                    "then retry the edit."
+                )
+            else:
+                hints.append(
+                    str(suggested_fix)
+                    if suggested_fix
+                    else "Plan-first gate blocked this write. Create and begin a bounded plan covering the file before editing."
+                )
+        elif detail.get("approval_required") or error_kind == "approval_required":
+            hints.append(
+                f"Action requires explicit approval ({detail.get('action') or tool_name}). "
+                "Do not retry blindly — ask the operator to approve or pass dry_run=true to preview."
+            )
+        elif error_kind == "schema_validation":
+            req = detail.get("required_params") or []
+            exp = detail.get("expected_params") or []
+            if req:
+                hints.append(f"Invalid parameters for {tool_name}. Required: {', '.join(map(str, req))}.")
+            elif exp:
+                hints.append(f"Invalid parameters for {tool_name}. Valid keys: {', '.join(map(str, exp))}.")
+        elif isinstance(suggested_fix, str) and suggested_fix.strip():
+            hints.append(suggested_fix.strip())
+
         syntax = detail.get("syntax")
         if isinstance(syntax, list) and syntax:
             lines = sorted(

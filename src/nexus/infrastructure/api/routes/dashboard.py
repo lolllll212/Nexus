@@ -523,3 +523,245 @@ async def get_dashboard_autonomy(
             "degraded_tools": degraded,
         },
     }
+
+
+# ── Live Tool Execution + Intelligence Diagnostics ───────────────────── #
+
+_INTEL_CACHE: dict[str, Any] = {"ts": 0.0, "spectral": None, "hexagonal": None}
+_INTEL_CACHE_TTL_S = 60.0
+
+
+class SmtVerifyRequest(BaseModel):
+    code: str | None = Field(default=None, max_length=60_000)
+    path: str | None = Field(default=None, max_length=400)
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parents[5]
+
+
+def _scan_hexagonal(root: Path) -> dict[str, Any]:
+    """AST-level check of domain purity, application independence, and route coupling."""
+    import ast
+
+    domain_forb = (
+        "nexus.infrastructure",
+        "nexus.application",
+        "fastapi",
+        "pydantic",
+        "redis",
+        "neo4j",
+        "qdrant",
+        "httpx",
+        "aiohttp",
+        "openai",
+        "celery",
+        "z3",
+        "numpy",
+    )
+    app_forb = (
+        "nexus.infrastructure",
+        "fastapi",
+        "starlette",
+        "redis",
+        "neo4j",
+        "qdrant",
+        "celery",
+        "uvicorn",
+    )
+
+    def _scan_dir(rel: str, forbidden: tuple[str, ...]) -> list[dict[str, Any]]:
+        base = root / rel
+        if not base.exists():
+            return []
+        found: list[dict[str, Any]] = []
+        for py_file in sorted(base.rglob("*.py")):
+            try:
+                tree = ast.parse(py_file.read_text(encoding="utf-8-sig"))
+            except (OSError, SyntaxError, UnicodeDecodeError):
+                continue
+            for node in ast.walk(tree):
+                mods: list[str] = []
+                if isinstance(node, ast.Import):
+                    mods = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    mods = [node.module]
+                for mod in mods:
+                    if any(mod == f or mod.startswith(f + ".") for f in forbidden):
+                        found.append(
+                            {
+                                "file": py_file.relative_to(root).as_posix(),
+                                "line": getattr(node, "lineno", 0),
+                                "import": mod,
+                            }
+                        )
+        return found
+
+    domain_violations = _scan_dir("src/nexus/domain", domain_forb)
+    app_violations = _scan_dir("src/nexus/application", app_forb)
+    route_adapter_imports = _scan_dir(
+        "src/nexus/infrastructure/api/routes", ("nexus.infrastructure.adapters",)
+    )
+    return {
+        "domain_pure": len(domain_violations) == 0,
+        "application_independent": len(app_violations) == 0,
+        "domain_violations": domain_violations[:25],
+        "application_violations": app_violations[:25],
+        "route_adapter_import_count": len(route_adapter_imports),
+        "route_adapter_imports": route_adapter_imports[:25],
+    }
+
+
+def _scan_spectral(root: Path) -> dict[str, Any]:
+    from nexus.application.analysis.spectral import Constraint, RepoScanner
+
+    target = root / "src" / "nexus"
+    scanner = RepoScanner(target, max_files=80, max_entities=120)
+    graph = scanner.scan()
+    constraints = [
+        Constraint(id="domain", paths=("domain",)),
+        Constraint(id="application", paths=("application",)),
+        Constraint(id="infrastructure", paths=("infrastructure",)),
+    ]
+    coupling = graph.coupling(constraints)
+    report = coupling.report(chi_max=4, tau=0.15)
+    return {
+        "summary": coupling.summary(chi_max=4, tau=0.15),
+        "entanglement": report.as_dict(),
+        "density": round(coupling.density(), 6),
+        "files_scanned": len(graph.modules),
+        "entities": len(graph.entities),
+        "dependencies": int(sum(len(c) for c in graph.edges.values())),
+        "truncated": bool(graph.truncated),
+        "top_entities": [{"entity": name, "weight": round(w, 2)} for name, w in coupling.top_rows(k=8)],
+    }
+
+
+@router.get("/tool-executions")
+async def get_dashboard_tool_executions(
+    limit: int = 100,
+    container: Container = Depends(get_container),
+) -> dict[str, Any]:
+    """Recent tool execution telemetry and error-kind breakdown from the live executor."""
+    executor = getattr(container, "tool_executor", None)
+    recent_fn = getattr(executor, "recent_executions", None)
+    stats_fn = getattr(executor, "execution_stats", None)
+    executions = recent_fn(limit=max(1, min(limit, 200))) if callable(recent_fn) else []
+    stats = (
+        stats_fn()
+        if callable(stats_fn)
+        else {
+            "total": 0,
+            "succeeded": 0,
+            "failed": 0,
+            "success_rate": 1.0,
+            "avg_duration_ms": 0.0,
+            "by_error_kind": {},
+            "top_failing_tools": [],
+        }
+    )
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "live": callable(recent_fn),
+        "executions": executions,
+        "stats": stats,
+    }
+
+
+@router.get("/intelligence")
+async def get_dashboard_intelligence(
+    refresh: bool = False,
+    container: Container = Depends(get_container),
+) -> dict[str, Any]:
+    """Live Z3, spectral entropy, hexagonal architecture, and plan-gate status."""
+    import asyncio
+    import time
+
+    from nexus.application.analysis import smt as smt_module
+    from nexus.infrastructure.adapters.swarm.planning import PLAN_EDITABLE_ROOTS, PlanningBoard
+
+    root = _repo_root()
+    now = time.monotonic()
+    if refresh or (now - _INTEL_CACHE["ts"]) > _INTEL_CACHE_TTL_S or _INTEL_CACHE["spectral"] is None:
+        spectral, hexagonal = await asyncio.gather(
+            asyncio.to_thread(_scan_spectral, root),
+            asyncio.to_thread(_scan_hexagonal, root),
+        )
+        _INTEL_CACHE["ts"] = now
+        _INTEL_CACHE["spectral"] = spectral
+        _INTEL_CACHE["hexagonal"] = hexagonal
+
+    z3_version: str | None = None
+    if smt_module.SMT_AVAILABLE and smt_module.z3 is not None:
+        try:
+            z3_version = str(smt_module.z3.get_version_string())
+        except Exception:
+            z3_version = None
+
+    board = PlanningBoard(root / "planning_state.json")
+    active = board.list_plans(status="in_progress")
+    drafts = board.list_plans(status="draft")
+    done_count = len(board.list_plans(status="done"))
+
+    executor = getattr(container, "tool_executor", None)
+    stats_fn = getattr(executor, "execution_stats", None)
+
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "z3": {
+            "available": bool(smt_module.SMT_AVAILABLE),
+            "version": z3_version,
+            "obligations": ["div_by_zero", "sqrt_domain", "log_domain", "index_bounds"],
+        },
+        "spectral": _INTEL_CACHE["spectral"],
+        "hexagonal": _INTEL_CACHE["hexagonal"],
+        "plans": {
+            "active": [
+                {"id": p.id, "title": p.title, "agent": p.agent, "progress": p.progress(), "files": p.files()}
+                for p in active
+            ],
+            "draft": [
+                {"id": p.id, "title": p.title, "agent": p.agent, "progress": p.progress(), "files": p.files()}
+                for p in drafts
+            ],
+            "done_count": done_count,
+            "editable_roots": list(PLAN_EDITABLE_ROOTS),
+        },
+        "tool_stats": stats_fn() if callable(stats_fn) else None,
+    }
+
+
+@router.post("/intelligence/smt-verify")
+async def smt_verify_source(req: SmtVerifyRequest) -> dict[str, Any]:
+    """Run Z3 arithmetic/domain/bounds verification on a snippet or workspace Python file."""
+    import asyncio
+
+    from nexus.application.analysis.smt import prove_source
+
+    if req.code is not None and req.code.strip():
+        report = await asyncio.to_thread(prove_source, req.path or "<snippet>", req.code)
+        return report.as_dict()
+    if req.path:
+        root = _repo_root().resolve()
+        candidate = (root / req.path.lstrip("/\\")).resolve()
+        try:
+            rel = candidate.relative_to(root).as_posix()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="path escapes repository root") from exc
+        if any(part.startswith(".env") or part in ("secrets", ".git") for part in candidate.parts):
+            raise HTTPException(status_code=403, detail="path is not inspectable")
+        if not candidate.is_file() or candidate.suffix != ".py":
+            raise HTTPException(status_code=404, detail=f"Python file not found: {rel}")
+        source = candidate.read_text(encoding="utf-8-sig", errors="replace")
+        report = await asyncio.to_thread(prove_source, rel, source)
+        return report.as_dict()
+    raise HTTPException(status_code=400, detail="provide either 'code' or 'path'")
+
+
+@router.get("/intelligence/plan-check")
+async def check_plan_coverage(path: str) -> dict[str, Any]:
+    """Check whether a path is allowed by the plan-first gate before editing."""
+    from nexus.infrastructure.adapters.swarm.planning import PlanningBoard
+
+    board = PlanningBoard(_repo_root() / "planning_state.json")
+    return board.gate_diagnostic(path)

@@ -138,15 +138,32 @@ def handle_cmd(op: str, params: dict) -> dict:
         # Plan-first gate: no headless edit to a file no in_progress plan covers.
         from nexus.infrastructure.adapters.swarm.planning import PlanningBoard
 
-        covered, plan, gate_reason = PlanningBoard(main_root() / "planning_state.json").is_covered(path)
-        if not covered:
-            return {"ok": False, "error": f"plan gate: {gate_reason}", "gate": "plan-first"}
+        board = PlanningBoard(main_root() / "planning_state.json")
+        diag = board.gate_diagnostic(path)
+        if not diag["allowed"]:
+            return {
+                "ok": False,
+                "error": f"plan gate: {diag['reason']}",
+                "error_kind": "plan_gate",
+                "gate": "plan-first",
+                "status": diag["status"],
+                "suggested_fix": diag["suggested_fix"],
+                "suggested_command": diag["suggested_command"],
+                "draft_plans": diag["draft_plans"],
+                "active_plans": diag["active_plans"],
+            }
+        plan = board.get(diag["plan_id"]) if diag["plan_id"] else None
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(str(content), encoding="utf-8")
         except OSError as e:
             return {"ok": False, "error": str(e)}
-        return {"ok": True, "path": str(target), "bytes": len(str(content)), "plan": plan.id}
+        return {
+            "ok": True,
+            "path": str(target),
+            "bytes": len(str(content)),
+            "plan": plan.id if plan else None,
+        }
     return {"ok": False, "error": f"unknown op {op_name!r}"}
 
 

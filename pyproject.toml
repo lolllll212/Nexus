@@ -101,10 +101,19 @@ root_package = "nexus"
 name = "domain-is-independent"
 type = "forbidden"
 source_modules = ["nexus.domain"]
-forbidden_modules = ["nexus.infrastructure"]
+forbidden_modules = ["nexus.infrastructure", "nexus.application"]
 
 [[tool.importlinter.contracts]]
 name = "application-is-independent"
 type = "forbidden"
 source_modules = ["nexus.application"]
 forbidden_modules = ["nexus.infrastructure"]
+
+[[tool.importlinter.contracts]]
+name = "hexagonal-layers"
+type = "layers"
+layers = [
+    "nexus.infrastructure",
+    "nexus.application",
+    "nexus.domain",
+]

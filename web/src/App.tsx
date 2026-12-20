@@ -110,6 +110,22 @@ export const App: React.FC = () => (
                 </ProtectedRoute>
               }
             />
+            <Route
+              path="/chat"
+              element={
+                <ProtectedRoute>
+                  <WorkspaceDashboard />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/chat/:sessionId"
+              element={
+                <ProtectedRoute>
+                  <WorkspaceDashboard />
+                </ProtectedRoute>
+              }
+            />
 
             <Route
               element={

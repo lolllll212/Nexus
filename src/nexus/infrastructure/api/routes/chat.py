@@ -48,8 +48,10 @@ from nexus.domain.value_objects.identity import Identity
 from nexus.domain.value_objects.schema import JSONSchema
 from nexus.infrastructure.adapters.execution.extended_tools import set_execution_context
 from nexus.infrastructure.adapters.llm.nvidia_nim_provider import (
-    SUPPORTED_NIM_MODELS,
+    RETIRED_NIM_MODELS,
     NvidiaNimProvider,
+    get_cached_nim_model_ids,
+    select_nim_model_for_profile,
 )
 from nexus.infrastructure.api.dependencies import (
     get_container,
@@ -661,13 +663,14 @@ def _resolve_request_llm(
             return nim, label, "nexus-auto", status
         return None, label, "nexus-default", "configured"
 
-    # Explicit model requested — only models in the NIM catalog are accepted.
-    if nim is not None and requested in [m["id"] for m in SUPPORTED_NIM_MODELS]:
+    # Explicit model requested — curated + live-discovered free NIM models are accepted.
+    allowed_ids = get_cached_nim_model_ids()
+    if nim is not None and requested not in RETIRED_NIM_MODELS and requested in allowed_ids:
         provider = _fresh_nim_provider(nim, requested)
         status = _nim_provider_status(provider)
         return provider, requested, "nvidia-nim", status
 
-    known = ", ".join(m["id"] for m in SUPPORTED_NIM_MODELS)
+    known = ", ".join(allowed_ids)
     raise HTTPException(
         status_code=400,
         detail=f"Unknown model '{requested}'. Choose 'auto' or one of: {known}",
@@ -679,6 +682,9 @@ def _nim_provider_status(nim: NvidiaNimProvider) -> str:
 
 
 def _fresh_nim_provider(nim: NvidiaNimProvider, model: str) -> NvidiaNimProvider:
+    clone_fn = getattr(nim, "clone_for_model", None)
+    if callable(clone_fn):
+        return clone_fn(model)
     from nexus.infrastructure.adapters.llm.nvidia_nim_provider import NvidiaNimProvider
 
     return NvidiaNimProvider(
@@ -691,15 +697,10 @@ def _fresh_nim_provider(nim: NvidiaNimProvider, model: str) -> NvidiaNimProvider
 
 
 def _select_auto_nim_model(profile: ExecutionProfile, current_model: str | None) -> str | None:
-    """Select the best NIM model for the given execution profile."""
-    # Image turns must land on a model that can actually see them.  The text
-    # models in the catalog silently drop image blocks, so route to the
-    # vision entry before any effort-based choice.
+    """Select the best free NIM model for the given execution profile."""
     if profile.has_images:
         return VISION_NIM_MODEL
-    if profile.effective_effort in ("fast", "balanced"):
-        return "nvidia/nemotron-3.5-lightning-30b-a3b"
-    return "nvidia/nemotron-3-ultra-550b-a55b"
+    return select_nim_model_for_profile(profile)
 
 
 def _coding_prompt(message: str) -> str:

@@ -15,7 +15,9 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from nexus.infrastructure.adapters.llm.nvidia_nim_provider import (
-    SUPPORTED_NIM_MODELS,
+    fetch_live_nim_models,
+    get_cached_nim_model_ids,
+    get_cached_nim_models,
 )
 from nexus.infrastructure.api.dependencies import get_container, require_identity
 from nexus.infrastructure.di.container import Container
@@ -64,8 +66,14 @@ async def list_llm_models(container: Container = Depends(get_container)) -> dict
             bool(getattr(llm, "has_api_key", False)) or True
         )  # local is always "reachable" in-process
 
-    # NIM catalog
-    nim_models = list(SUPPORTED_NIM_MODELS) if SUPPORTED_NIM_MODELS else []
+    # Merged curated + live-discovered free NIM catalog
+    if nim is not None and has_key:
+        nim_models, _ = await fetch_live_nim_models(
+            base_url=getattr(nim, "base_url", "https://integrate.api.nvidia.com/v1"),
+            api_key=getattr(nim, "_api_key", ""),
+        )
+    else:
+        nim_models = get_cached_nim_models()
 
     return {
         "active": {"provider": active_provider, "model": active_model or "auto"},
@@ -117,12 +125,19 @@ async def switch_llm_model(
 
     # Switch model if requested
     if req.model and req.model != getattr(nim, "model", None):
-        # Validate against supported catalog
-        supported_ids = [m["id"] for m in SUPPORTED_NIM_MODELS]
+        supported_ids = get_cached_nim_model_ids()
+        if req.model not in supported_ids and req.model != "auto":
+            # Refresh live catalog once if key is configured before rejecting.
+            if nim.has_api_key:
+                merged, _ = await fetch_live_nim_models(
+                    base_url=getattr(nim, "base_url", "https://integrate.api.nvidia.com/v1"),
+                    api_key=getattr(nim, "_api_key", ""),
+                )
+                supported_ids = [m["id"] for m in merged]
         if req.model not in supported_ids and req.model != "auto":
             return ModelSwitchResponse(
                 ok=False,
-                error=f"Unknown model '{req.model}'. Supported: {', '.join(supported_ids)}",
+                error=f"Unknown model '{req.model}'. Supported: {', '.join(supported_ids[:20])}",
             )
         try:
             nim.model = req.model

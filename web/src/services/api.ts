@@ -292,6 +292,10 @@ export interface DreamRunEntry {
   completed_at?: string | null;
   recall_hit_rate_before?: number | null;
   recall_hit_rate_after?: number | null;
+  memory_entropy_before?: number | null;
+  memory_entropy_after?: number | null;
+  entropy_delta?: number | null;
+  errors?: string[];
   compression?: DreamCompressionSummary | null;
   pruning?: DreamPruningSummary | null;
   simulation?: DreamSimulationSummary | null;
@@ -311,8 +315,11 @@ export interface SelfHealDiagnostic {
   reason?: string;
   success_rate?: number;
   use_count?: number;
+  failure_count?: number;
   self_generated?: boolean;
   replacement_id?: string | null;
+  recent_errors?: string[];
+  recommended_action?: string;
 }
 
 /** Structured report from `POST /v1/system/self-heal`. */
@@ -323,15 +330,123 @@ export interface SelfHealRunReport {
   tenant_id?: string;
   checked?: number;
   threshold?: number;
+  min_uses?: number;
   regenerated?: string[];
   healthy?: string[];
   blocked?: string[];
   failed?: string[];
+  degraded_builtins?: string[];
   denied_reason?: string;
   started_at?: string | null;
   completed_at?: string | null;
   duration_seconds?: number;
   diagnostics?: SelfHealDiagnostic[];
+}
+
+export interface LiveToolExecutionItem {
+  id: string;
+  tool_id: string;
+  status: 'success' | 'error' | 'awaiting';
+  error_kind?: string | null;
+  error?: string | null;
+  retryable?: boolean;
+  suggested_fix?: string | null;
+  duration_ms: number;
+  params_preview?: string;
+  ts: string;
+}
+
+export interface LiveToolExecutionStats {
+  total: number;
+  succeeded: number;
+  failed: number;
+  success_rate: number;
+  avg_duration_ms: number;
+  by_error_kind: Record<string, number>;
+  top_failing_tools: Array<{ tool_id: string; failures: number }>;
+}
+
+export interface DashboardToolExecutions {
+  generated_at: string;
+  live: boolean;
+  executions: LiveToolExecutionItem[];
+  stats: LiveToolExecutionStats;
+}
+
+export interface SmtFinding {
+  kind: string;
+  subject: string;
+  status: string;
+  detail: string;
+  counterexample?: Record<string, string>;
+}
+
+export interface SmtVerifyReport {
+  path: string;
+  available: boolean;
+  note?: string;
+  queries: number;
+  functions: string[];
+  elapsed_ms: number;
+  proved: number;
+  unproved: number;
+  proved_rate?: number;
+  obligation_entropy_bits?: number;
+  by_kind?: Record<string, { proved: number; unknown: number; refuted: number }>;
+  findings: SmtFinding[];
+}
+
+export interface PlanGateDiagnostic {
+  allowed: boolean;
+  status: 'allowed' | 'outside_roots' | 'draft_exists' | 'no_active_plan';
+  path: string;
+  root: string;
+  plan_id: string | null;
+  reason: string;
+  active_plans: Array<{ id: string; title: string; progress: string }>;
+  draft_plans: Array<{ id: string; title: string }>;
+  suggested_fix: string;
+  suggested_command: string | null;
+}
+
+export interface DashboardIntelligence {
+  generated_at: string;
+  z3: { available: boolean; version: string | null; obligations: string[] };
+  spectral: {
+    summary: string;
+    entanglement: {
+      spectral_entropy_bits: number;
+      renyi2_entropy_bits?: number;
+      participation_ratio?: number;
+      truncation_error: number;
+      effective_rank: number;
+      is_volume_law: boolean;
+      max_entropy_bits: number;
+      top_weight: number;
+      saturation: number;
+    };
+    density: number;
+    files_scanned: number;
+    entities: number;
+    dependencies: number;
+    truncated: boolean;
+    top_entities: Array<{ entity: string; weight: number }>;
+  };
+  hexagonal: {
+    domain_pure: boolean;
+    application_independent: boolean;
+    domain_violations: Array<{ file: string; line: number; import: string }>;
+    application_violations: Array<{ file: string; line: number; import: string }>;
+    route_adapter_import_count: number;
+    route_adapter_imports: Array<{ file: string; line: number; import: string }>;
+  };
+  plans: {
+    active: Array<{ id: string; title: string; agent: string; progress: string; files: string[] }>;
+    draft: Array<{ id: string; title: string; agent: string; progress: string; files: string[] }>;
+    done_count: number;
+    editable_roots: string[];
+  };
+  tool_stats: LiveToolExecutionStats | null;
 }
 
 export interface DashboardAutonomyTool {
@@ -1583,6 +1698,43 @@ class ApiService {
     });
   }
 
+  /** Live buffered tool executions and error-kind breakdown. */
+  async getDashboardToolExecutions(limit = 100): Promise<DashboardToolExecutions> {
+    return this.request<DashboardToolExecutions>({
+      method: 'GET',
+      url: `/api/dashboard/tool-executions?limit=${Math.max(1, Math.min(limit, 200))}`,
+      timeout: 10000,
+    });
+  }
+
+  /** Live Z3, spectral entropy, hexagonal architecture, and plan-gate status. */
+  async getDashboardIntelligence(refresh = false): Promise<DashboardIntelligence> {
+    return this.request<DashboardIntelligence>({
+      method: 'GET',
+      url: `/api/dashboard/intelligence${refresh ? '?refresh=true' : ''}`,
+      timeout: 20000,
+    });
+  }
+
+  /** Run Z3 arithmetic/domain/bounds proof verification on a snippet or file path. */
+  async verifySourceSmt(payload: { code?: string; path?: string }): Promise<SmtVerifyReport> {
+    return this.request<SmtVerifyReport>({
+      method: 'POST',
+      url: '/api/dashboard/intelligence/smt-verify',
+      data: payload,
+      timeout: 20000,
+    });
+  }
+
+  /** Check whether a path is permitted by the plan-first gate before editing. */
+  async checkPlanCoverage(path: string): Promise<PlanGateDiagnostic> {
+    return this.request<PlanGateDiagnostic>({
+      method: 'GET',
+      url: `/api/dashboard/intelligence/plan-check?path=${encodeURIComponent(path)}`,
+      timeout: 8000,
+    });
+  }
+
   /** Verified operator identity derived from the caller's API key. */
   async getOperatorIdentity(): Promise<DashboardIdentity> {
     const overview = await this.getDashboardOverview();
@@ -1610,6 +1762,319 @@ class ApiService {
   async getSkills(): Promise<AgentSkillInfo[]> {
     return this.request<AgentSkillInfo[]>({ method: 'GET', url: '/v1/a2a/skills' });
   }
+
+  // ── ARTEX Lab (/api/artex/*) ──────────────────────────────────────────────
+
+  async getArtexOverview(): Promise<ArtexOverview> {
+    return this.request<ArtexOverview>({ method: 'GET', url: '/api/artex/overview', timeout: 8000 });
+  }
+
+  async getArtexLlmHealth(): Promise<ArtexLlmHealthSnapshot> {
+    return this.request<ArtexLlmHealthSnapshot>({
+      method: 'GET',
+      url: '/api/artex/llm-health',
+      timeout: 8000,
+    });
+  }
+
+  async resetArtexLlmBreaker(
+    modelId: string,
+  ): Promise<{ model_id: string; reset: boolean; snapshot: ArtexLlmHealthSnapshot }> {
+    return this.request<{ model_id: string; reset: boolean; snapshot: ArtexLlmHealthSnapshot }>({
+      method: 'POST',
+      url: `/api/artex/llm-health/reset/${encodeURIComponent(modelId)}`,
+      timeout: 8000,
+    });
+  }
+
+  async resetAllArtexLlmBreakers(): Promise<{
+    reset: boolean;
+    snapshot: ArtexLlmHealthSnapshot;
+  }> {
+    return this.request<{ reset: boolean; snapshot: ArtexLlmHealthSnapshot }>({
+      method: 'POST',
+      url: '/api/artex/llm-health/reset-all',
+      timeout: 8000,
+    });
+  }
+
+  async getArtexLessons(status?: string): Promise<{ lessons: ArtexRsiLesson[]; count: number }> {
+    const query = status ? `?status=${encodeURIComponent(status)}` : '';
+    return this.request<{ lessons: ArtexRsiLesson[]; count: number }>({
+      method: 'GET',
+      url: `/api/artex/lessons${query}`,
+      timeout: 8000,
+    });
+  }
+
+  async createArtexLesson(payload: {
+    cue: string;
+    action: string;
+    evidence: string;
+    source?: string;
+    tags?: string[];
+  }): Promise<ArtexRsiLesson> {
+    return this.request<ArtexRsiLesson>({
+      method: 'POST',
+      url: '/api/artex/lessons',
+      data: payload,
+      timeout: 8000,
+    });
+  }
+
+  async updateArtexLessonStatus(
+    lessonId: string,
+    status: 'candidate' | 'adopted' | 'rejected',
+    note = '',
+  ): Promise<ArtexRsiLesson> {
+    return this.request<ArtexRsiLesson>({
+      method: 'POST',
+      url: `/api/artex/lessons/${encodeURIComponent(lessonId)}/status`,
+      data: { status, note },
+      timeout: 8000,
+    });
+  }
+
+  async getArtexSkillGaps(status?: string): Promise<ArtexSkillGapListResponse> {
+    const query = status ? `?status=${encodeURIComponent(status)}` : '';
+    return this.request<ArtexSkillGapListResponse>({
+      method: 'GET',
+      url: `/api/artex/skill-gaps${query}`,
+      timeout: 8000,
+    });
+  }
+
+  async createArtexSkillGap(payload: {
+    tool_name: string;
+    symptom: string;
+    evidence?: string;
+    severity?: 'low' | 'medium' | 'high';
+    suggested_fix?: string;
+    occurrences?: number;
+  }): Promise<ArtexSkillGap> {
+    return this.request<ArtexSkillGap>({
+      method: 'POST',
+      url: '/api/artex/skill-gaps',
+      data: payload,
+      timeout: 8000,
+    });
+  }
+
+  async updateArtexSkillGapStatus(
+    gapId: string,
+    status: 'open' | 'planned' | 'resolved',
+  ): Promise<ArtexSkillGap> {
+    return this.request<ArtexSkillGap>({
+      method: 'POST',
+      url: `/api/artex/skill-gaps/${encodeURIComponent(gapId)}/status`,
+      data: { status },
+      timeout: 8000,
+    });
+  }
+
+  async getArtexExploration(): Promise<ArtexExplorationGraph> {
+    return this.request<ArtexExplorationGraph>({
+      method: 'GET',
+      url: '/api/artex/exploration',
+      timeout: 8000,
+    });
+  }
+
+  async createArtexExplorationNode(payload: {
+    kind: ArtexNodeKind;
+    title: string;
+    detail?: string;
+    confidence?: number;
+    tags?: string[];
+  }): Promise<ArtexExplorationNode> {
+    return this.request<ArtexExplorationNode>({
+      method: 'POST',
+      url: '/api/artex/exploration/nodes',
+      data: payload,
+      timeout: 8000,
+    });
+  }
+
+  async createArtexExplorationEdge(payload: {
+    from_id: string;
+    to_id: string;
+    kind: ArtexEdgeKind;
+    rationale?: string;
+  }): Promise<ArtexExplorationEdge> {
+    return this.request<ArtexExplorationEdge>({
+      method: 'POST',
+      url: '/api/artex/exploration/edges',
+      data: payload,
+      timeout: 8000,
+    });
+  }
+
+  async getArtexDreamerCandidates(): Promise<{
+    candidates: ArtexDreamerCandidate[];
+    count: number;
+  }> {
+    return this.request<{ candidates: ArtexDreamerCandidate[]; count: number }>({
+      method: 'GET',
+      url: '/api/artex/dreamer-candidates',
+      timeout: 8000,
+    });
+  }
+
+  async createArtexDreamerCandidate(payload: {
+    fact: string;
+    verbatim_quotes: string[];
+    topic?: string;
+    confidence?: number;
+    source_session?: string;
+  }): Promise<ArtexDreamerCandidate> {
+    return this.request<ArtexDreamerCandidate>({
+      method: 'POST',
+      url: '/api/artex/dreamer-candidates',
+      data: payload,
+      timeout: 8000,
+    });
+  }
+
+  async askArtexBtw(payload: {
+    question: string;
+    session_context?: string;
+    model?: string;
+  }): Promise<ArtexBtwResponse> {
+    return this.request<ArtexBtwResponse>({
+      method: 'POST',
+      url: '/api/artex/btw',
+      data: payload,
+      timeout: 30000,
+    });
+  }
+}
+
+export interface ArtexLlmBreakerEntry {
+  model_id: string;
+  status: 'open' | 'degraded' | 'healthy' | 'idle';
+  is_open: boolean;
+  remaining_cooldown_s: number;
+  consecutive_failures: number;
+  trip_count: number;
+  hard_tripped: boolean;
+  last_error: string;
+  last_status_code: number | null;
+  last_success_at: number | null;
+  last_failure_at: number | null;
+  open_until: number | null;
+  total_requests: number;
+  total_successes: number;
+  total_failures: number;
+}
+
+export interface ArtexLlmHealthSnapshot {
+  backoff_ladder_s: number[];
+  soft_trip_after: number;
+  total_models: number;
+  open_count: number;
+  degraded_count: number;
+  healthy_count: number;
+  models: ArtexLlmBreakerEntry[];
+  generated_at: number;
+}
+
+export type ArtexNodeKind = 'goal' | 'intent' | 'fact' | 'finding' | 'hint';
+export type ArtexEdgeKind = 'spawns' | 'derived_from' | 'yields' | 'proves';
+
+export interface ArtexExplorationNode {
+  id: string;
+  kind: ArtexNodeKind;
+  title: string;
+  detail: string;
+  source: string;
+  task_id: string | null;
+  confidence: number;
+  tags: string[];
+  created_at: string;
+}
+
+export interface ArtexExplorationEdge {
+  id: string;
+  from_id: string;
+  to_id: string;
+  kind: ArtexEdgeKind;
+  rationale: string;
+  created_at: string;
+}
+
+export interface ArtexExplorationGraph {
+  nodes: ArtexExplorationNode[];
+  edges: ArtexExplorationEdge[];
+  node_count: number;
+  edge_count: number;
+  counts_by_kind: Record<string, number>;
+}
+
+export interface ArtexRsiLesson {
+  id: string;
+  cue: string;
+  action: string;
+  evidence: string;
+  status: 'candidate' | 'adopted' | 'rejected';
+  source: string;
+  tags: string[];
+  created_at: string;
+  decided_at: string | null;
+  decided_by: string | null;
+  decision_note: string;
+}
+
+export interface ArtexSkillGap {
+  id: string;
+  tool_name: string;
+  symptom: string;
+  evidence: string;
+  severity: 'low' | 'medium' | 'high';
+  status: 'open' | 'planned' | 'resolved';
+  occurrences: number;
+  source: string;
+  suggested_fix: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ArtexSkillGapListResponse {
+  skill_gaps: ArtexSkillGap[];
+  manual_count: number;
+  auto_surfaced_count: number;
+  count: number;
+}
+
+export interface ArtexDreamerCandidate {
+  id: string;
+  fact: string;
+  topic: string;
+  confidence: number;
+  verbatim_quotes: string[];
+  source_session: string;
+  created_at: string;
+}
+
+export interface ArtexOverview {
+  node_count: number;
+  edge_count: number;
+  lesson_counts: { total: number; candidate: number; adopted: number; rejected: number };
+  skill_gap_counts: { total: number; open: number; planned: number; resolved: number };
+  dreamer_candidate_count: number;
+  auto_skill_gap_count: number;
+  llm_health: {
+    total_models: number;
+    open_count: number;
+    degraded_count: number;
+    healthy_count: number;
+  };
+}
+
+export interface ArtexBtwResponse {
+  question: string;
+  answer: string;
+  model: string;
+  ephemeral: boolean;
 }
 
 export const api = new ApiService();

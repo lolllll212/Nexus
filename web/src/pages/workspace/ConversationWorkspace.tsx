@@ -13,14 +13,18 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
+  ArrowDown,
   ArrowUp,
   AtSign,
   Check,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
+  Circle,
   Copy,
   CornerDownLeft,
   Cpu,
@@ -35,6 +39,7 @@ import {
   PinOff,
   Plus,
   RefreshCw,
+  Search,
   Sparkles,
   Square,
   Trash2,
@@ -369,7 +374,118 @@ function dateDividerLabel(iso: string): string {
   });
 }
 
-/* ── Markdown body ────────────────────────────────────────────────────────── */
+/* ── Markdown body (ARTEX code-block headers + copy) ──────────────────────── */
+
+function extractNodeText(node: React.ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(extractNodeText).join('');
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
+    return extractNodeText(node.props.children);
+  }
+  return '';
+}
+
+const CodeBlock: React.FC<{ language: string; code: string }> = ({ language, code }) => {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+    },
+    [],
+  );
+
+  const handleCopyCode = async () => {
+    const ok = await copyText(code);
+    if (!ok) return;
+    setCopied(true);
+    if (timerRef.current) window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => setCopied(false), 1800);
+  };
+
+  return (
+    <div className="aw-code-block">
+      <div className="aw-code-head">
+        <span className="aw-code-lang">{language || 'text'}</span>
+        <button
+          type="button"
+          className={`aw-code-copy${copied ? ' is-copied' : ''}`}
+          onClick={handleCopyCode}
+          aria-label={`Copy ${language || 'text'} code`}
+        >
+          {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+          <span>{copied ? 'Copied' : 'Copy'}</span>
+        </button>
+      </div>
+      <pre>
+        <code className={language ? `language-${language}` : undefined}>{code}</code>
+      </pre>
+    </div>
+  );
+};
+
+interface ParsedTodoItem {
+  id: string;
+  text: string;
+  status: 'completed' | 'in_progress' | 'pending';
+}
+
+function extractLatestTodos(messages: ChatMessage[]): ParsedTodoItem[] {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const runs = messages[i].toolRuns ?? [];
+    for (let j = runs.length - 1; j >= 0; j -= 1) {
+      const run = runs[j];
+      if (!/todo/i.test(run.tool) || !run.output) continue;
+      const trimmed = run.output.trim();
+      if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(trimmed) as unknown;
+          const list = Array.isArray(parsed)
+            ? parsed
+            : parsed && typeof parsed === 'object' && Array.isArray((parsed as { todos?: unknown[] }).todos)
+              ? (parsed as { todos: unknown[] }).todos
+              : [];
+          const items: ParsedTodoItem[] = list
+            .map((raw, idx) => {
+              if (!raw || typeof raw !== 'object') return null;
+              const obj = raw as Record<string, unknown>;
+              const text = String(obj.content ?? obj.title ?? obj.task ?? obj.text ?? '').trim();
+              if (!text) return null;
+              const statusRaw = String(obj.status ?? 'pending').toLowerCase();
+              const status: ParsedTodoItem['status'] =
+                statusRaw === 'done' || statusRaw === 'completed'
+                  ? 'completed'
+                  : statusRaw === 'in_progress' || statusRaw === 'running'
+                    ? 'in_progress'
+                    : 'pending';
+              return { id: String(obj.id ?? `todo-${idx}`), text, status };
+            })
+            .filter((x): x is ParsedTodoItem => x !== null);
+          if (items.length > 0) return items;
+        } catch {
+          /* fall through to markdown checklist parsing */
+        }
+      }
+      const lines = trimmed.split('\n');
+      const items: ParsedTodoItem[] = [];
+      for (let k = 0; k < lines.length; k += 1) {
+        const match = lines[k].match(/^\s*[-*]\s*\[(x|X| |\/|-)\]\s+(.+)$/);
+        if (!match) continue;
+        const mark = match[1].toLowerCase();
+        items.push({
+          id: `todo-md-${k}`,
+          text: match[2].trim(),
+          status: mark === 'x' ? 'completed' : mark === '/' ? 'in_progress' : 'pending',
+        });
+      }
+      if (items.length > 0) return items;
+    }
+  }
+  return [];
+}
+
+const DEFAULT_BOTTOM_THRESHOLD = 60;
 
 const MarkdownBody: React.FC<{ content: string }> = ({ content }) => (
   <div className="aw-md">
@@ -386,6 +502,16 @@ const MarkdownBody: React.FC<{ content: string }> = ({ content }) => (
             <table>{children}</table>
           </div>
         ),
+        pre: ({ children }) => {
+          const child = Array.isArray(children) ? children[0] : children;
+          if (React.isValidElement<{ className?: string; children?: React.ReactNode }>(child)) {
+            const match = (child.props.className ?? '').match(/language-([\w+-]+)/);
+            const raw = extractNodeText(child.props.children).replace(/\n$/, '');
+            return <CodeBlock language={match?.[1] ?? 'text'} code={raw} />;
+          }
+          const raw = extractNodeText(children).replace(/\n$/, '');
+          return <CodeBlock language="text" code={raw} />;
+        },
       }}
     >
       {content}
@@ -1047,7 +1173,22 @@ const ConversationItem: React.FC<ConversationItemProps> = ({
 
 /* ── Workspace ────────────────────────────────────────────────────────────── */
 
-export const ConversationWorkspace: React.FC = () => {
+export interface ConversationWorkspaceProps {
+  routeSessionId?: string | null;
+  onRouteSessionChange?: (sessionId: string | null) => void;
+}
+
+interface ActiveStreamEntry {
+  convId: string;
+  msgId: string;
+  abort: AbortController | null;
+  timers: number[];
+}
+
+export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
+  routeSessionId = null,
+  onRouteSessionChange,
+}) => {
   const toast = useToast();
   const liveApi = liveWorkspaceApi();
   const hasLiveHistory =
@@ -1068,6 +1209,7 @@ export const ConversationWorkspace: React.FC = () => {
     conversationsRef.current = conversations;
   }, [conversations]);
   const [selectedId, setSelectedId] = useState<string>(() => {
+    if (routeSessionId) return routeSessionId;
     if (typeof window === 'undefined') return SEED_CONVERSATIONS[0].id;
     try {
       const raw = window.localStorage.getItem(SELECTED_KEY);
@@ -1081,6 +1223,10 @@ export const ConversationWorkspace: React.FC = () => {
     return SEED_CONVERSATIONS[0].id;
   });
   const selectedIdRef = useRef(selectedId);
+  const routeSessionIdRef = useRef(routeSessionId);
+  useEffect(() => {
+    routeSessionIdRef.current = routeSessionId;
+  }, [routeSessionId]);
 
   useEffect(() => {
     selectedIdRef.current = selectedId;
@@ -1138,6 +1284,67 @@ export const ConversationWorkspace: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /* Sync deep-linked /chat/:sessionId into conversations (loads backend history or creates session). */
+  useEffect(() => {
+    if (!routeSessionId) return;
+    setSelectedId(routeSessionId);
+    const exists = conversationsRef.current.some((conv) => conv.id === routeSessionId);
+    if (!exists) {
+      const now = nowIso();
+      setConversations((prev) => {
+        if (prev.some((conv) => conv.id === routeSessionId)) return prev;
+        return [
+          {
+            id: routeSessionId,
+            title: 'New conversation',
+            agentId: 'main',
+            createdAt: now,
+            updatedAt: now,
+            messages: [],
+          },
+          ...prev,
+        ];
+      });
+    }
+    if (hasLiveHistory) {
+      const live = liveWorkspaceApi();
+      let alive = true;
+      void Promise.resolve()
+        .then(() => live.getConversation!(routeSessionId))
+        .then((detail) => {
+          if (!alive || !detail?.conversation) return;
+          const msgs = (detail.messages ?? [])
+            .filter((msg) => msg.role === 'user' || msg.role === 'assistant')
+            .map((msg) => ({
+              id: msg.id,
+              role: msg.role as 'user' | 'assistant',
+              content: msg.content ?? '',
+              createdAt: msg.created_at || nowIso(),
+              ...(msg.role === 'assistant' ? { agentId: 'main' as AgentId } : {}),
+            }));
+          if (msgs.length === 0) return;
+          setConversations((prev) =>
+            prev.map((conv) => {
+              if (conv.id !== routeSessionId || conv.messages.length > 0) return conv;
+              return {
+                ...conv,
+                title: detail.conversation.title || conv.title,
+                messages: msgs,
+                updatedAt: detail.conversation.updated_at || conv.updatedAt,
+              };
+            }),
+          );
+        })
+        .catch(() => {
+          /* new session not stored on backend yet — optimistic session stays ready */
+        });
+      return () => {
+        alive = false;
+      };
+    }
+    return undefined;
+  }, [hasLiveHistory, routeSessionId, setConversations]);
+
   /* Hydrate conversations from the backend's durable history store. */
   useEffect(() => {
     if (!hasLiveHistory) return undefined;
@@ -1185,11 +1392,26 @@ export const ConversationWorkspace: React.FC = () => {
           .sort(
             (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
           );
-        setConversations(mapped);
-        const current = selectedIdRef.current;
-        if (mapped.length > 0 && !mapped.some((conv) => conv.id === current)) {
-          setSelectedId(mapped[0].id);
-        } else if (mapped.length === 0) {
+        const deepLink = routeSessionIdRef.current;
+        const merged =
+          deepLink && !mapped.some((conv) => conv.id === deepLink)
+            ? [
+                known.find((conv) => conv.id === deepLink) ?? {
+                  id: deepLink,
+                  title: 'New conversation',
+                  agentId: 'main' as AgentId,
+                  createdAt: nowIso(),
+                  updatedAt: nowIso(),
+                  messages: [] as ChatMessage[],
+                },
+                ...mapped,
+              ]
+            : mapped;
+        setConversations(merged);
+        const current = deepLink || selectedIdRef.current;
+        if (merged.length > 0 && !merged.some((conv) => conv.id === current)) {
+          setSelectedId(merged[0].id);
+        } else if (merged.length === 0) {
           setSelectedId('');
         }
       } catch {
@@ -1218,6 +1440,10 @@ export const ConversationWorkspace: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const messagesRef = useRef<HTMLDivElement | null>(null);
+  const atBottomRef = useRef(true);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [todoOpen, setTodoOpen] = useState(false);
+  const todoWrapRef = useDismissable<HTMLDivElement>(todoOpen, () => setTodoOpen(false));
   const pendingFocusRef = useRef(false);
 
   const [sideOpen, setSideOpen] = useState(false);
@@ -1231,7 +1457,18 @@ export const ConversationWorkspace: React.FC = () => {
 
   const [modelId, setModelId] = useStoredState<string>(STORAGE_KEYS.model, MODEL_OPTIONS[0].id);
   const [liveModels, setLiveModels] = useState<ModelOption[] | null>(null);
+  const [modelsRefreshing, setModelsRefreshing] = useState(false);
+  const [modelQuery, setModelQuery] = useState('');
   const modelOptions = liveModels ?? MODEL_OPTIONS;
+  const filteredModelOptions = useMemo(() => {
+    const q = modelQuery.trim().toLowerCase();
+    if (!q) return modelOptions;
+    return modelOptions.filter((option) =>
+      `${option.name} ${option.id} ${option.provider} ${option.description} ${option.context}`
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [modelOptions, modelQuery]);
   const effectiveModelId = useMemo(() => {
     if (!liveModels || liveModels.length === 0) return modelId;
     if (modelId === 'nexus-auto' && liveModels.some((option) => option.id === 'auto')) {
@@ -1252,29 +1489,126 @@ export const ConversationWorkspace: React.FC = () => {
     return SEEDED_MODEL_IDS.has(effectiveModelId) ? undefined : effectiveModelId;
   }, [effectiveModelId, liveModels]);
   const [modelOpen, setModelOpen] = useState(false);
-  const modelRef = useDismissable<HTMLDivElement>(modelOpen, () => setModelOpen(false));
-
-  const [streamState, setStreamState] = useState<{
-    convId: string;
-    msgId: string;
-    phase: StreamPhase;
+  const modelTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const modelMenuRef = useRef<HTMLDivElement | null>(null);
+  const [modelMenuPos, setModelMenuPos] = useState<{
+    left: number;
+    top?: number;
+    bottom?: number;
+    maxHeight: number;
+    width: number;
   } | null>(null);
-  const streamRef = useRef<{ convId: string; msgId: string } | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
-  const sideGenerationRef = useRef(0);
-  const timersRef = useRef<number[]>([]);
 
-  const clearTimers = useCallback(() => {
-    timersRef.current.forEach((id) => window.clearTimeout(id));
-    timersRef.current = [];
+  const recomputeModelMenuPos = useCallback(() => {
+    const trigger = modelTriggerRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    const margin = 12;
+    const width = Math.min(390, Math.max(280, vw - margin * 2));
+    const left = Math.max(margin, Math.min(rect.left, vw - width - margin));
+    const spaceAbove = rect.top - margin - 8;
+    const spaceBelow = vh - rect.bottom - margin - 8;
+    if (spaceAbove >= 220 || spaceAbove >= spaceBelow) {
+      setModelMenuPos({
+        left,
+        bottom: Math.max(margin, vh - rect.top + 8),
+        maxHeight: Math.max(180, Math.min(460, spaceAbove)),
+        width,
+      });
+    } else {
+      setModelMenuPos({
+        left,
+        top: Math.max(margin, rect.bottom + 8),
+        maxHeight: Math.max(180, Math.min(460, spaceBelow)),
+        width,
+      });
+    }
   }, []);
 
-  const schedule = useCallback((fn: () => void, ms: number) => {
-    const id = window.setTimeout(() => {
-      timersRef.current = timersRef.current.filter((timer) => timer !== id);
-      fn();
-    }, ms);
-    timersRef.current.push(id);
+  useEffect(() => {
+    if (!modelOpen) {
+      setModelQuery('');
+      return undefined;
+    }
+    recomputeModelMenuPos();
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (modelTriggerRef.current?.contains(target)) return;
+      if (modelMenuRef.current?.contains(target)) return;
+      setModelOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setModelOpen(false);
+    };
+    const onReposition = () => recomputeModelMenuPos();
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onReposition);
+    window.addEventListener('scroll', onReposition, true);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onReposition);
+      window.removeEventListener('scroll', onReposition, true);
+    };
+  }, [modelOpen, recomputeModelMenuPos]);
+
+  const refreshModels = useCallback(async () => {
+    const live = liveWorkspaceApi();
+    if (typeof live.getModelCatalog !== 'function') return;
+    setModelsRefreshing(true);
+    try {
+      const catalog = await live.getModelCatalog();
+      const options = modelOptionsFromCatalog(catalog);
+      if (options.length > 0) setLiveModels(options);
+    } catch {
+      /* keep current model options */
+    } finally {
+      setModelsRefreshing(false);
+    }
+  }, []);
+
+  const draftsRef = useRef<Record<string, string>>({});
+  const [streamStates, setStreamStates] = useState<
+    Record<string, { msgId: string; phase: StreamPhase }>
+  >({});
+  const streamsRef = useRef<Map<string, ActiveStreamEntry>>(new Map());
+  const sideGenerationRef = useRef(0);
+
+  const scheduleForEntry = useCallback(
+    (entry: ActiveStreamEntry, fn: () => void, ms: number) => {
+      const id = window.setTimeout(() => {
+        entry.timers = entry.timers.filter((timer) => timer !== id);
+        fn();
+      }, ms);
+      entry.timers.push(id);
+    },
+    [],
+  );
+
+  const clearEntryTimers = useCallback((entry: ActiveStreamEntry) => {
+    entry.timers.forEach((id) => window.clearTimeout(id));
+    entry.timers = [];
+  }, []);
+
+  const setSessionPhase = useCallback(
+    (convId: string, msgId: string, phase: StreamPhase) => {
+      setStreamStates((prev) => ({ ...prev, [convId]: { msgId, phase } }));
+    },
+    [],
+  );
+
+  const clearSessionState = useCallback((convId: string, msgId?: string) => {
+    setStreamStates((prev) => {
+      const existing = prev[convId];
+      if (!existing) return prev;
+      if (msgId && existing.msgId !== msgId) return prev;
+      const next = { ...prev };
+      delete next[convId];
+      return next;
+    });
   }, []);
 
   const finalizeStream = useCallback(
@@ -1306,22 +1640,21 @@ export const ConversationWorkspace: React.FC = () => {
     [setConversations],
   );
 
-  const abortActiveStream = useCallback(
-    (notify: boolean) => {
-      clearTimers();
-      const active = streamRef.current;
-      streamRef.current = null;
-      if (abortRef.current) {
-        abortRef.current.abort();
-        abortRef.current = null;
+  const abortStreamForSession = useCallback(
+    (convId: string, notify: boolean) => {
+      const entry = streamsRef.current.get(convId);
+      if (!entry) return;
+      streamsRef.current.delete(convId);
+      clearEntryTimers(entry);
+      if (entry.abort) {
+        entry.abort.abort();
+        entry.abort = null;
       }
-      setStreamState(null);
-      if (active) {
-        finalizeStream(active.convId, active.msgId, 'stopped');
-        if (notify) toast('Generation stopped', 'info');
-      }
+      clearSessionState(convId, entry.msgId);
+      finalizeStream(entry.convId, entry.msgId, 'stopped');
+      if (notify) toast('Generation stopped', 'info');
     },
-    [clearTimers, finalizeStream, toast],
+    [clearEntryTimers, clearSessionState, finalizeStream, toast],
   );
 
   /* Live model catalog (falls back to seeded options when unavailable). */
@@ -1347,15 +1680,17 @@ export const ConversationWorkspace: React.FC = () => {
   /* Cleanup on unmount. */
   useEffect(
     () => () => {
-      timersRef.current.forEach((id) => window.clearTimeout(id));
-      timersRef.current = [];
+      streamsRef.current.forEach((entry) => {
+        entry.timers.forEach((id) => window.clearTimeout(id));
+        entry.timers = [];
+        if (entry.abort) {
+          entry.abort.abort();
+          entry.abort = null;
+        }
+      });
+      streamsRef.current.clear();
       if (sideTimerRef.current) window.clearTimeout(sideTimerRef.current);
       sideGenerationRef.current += 1;
-      streamRef.current = null;
-      if (abortRef.current) {
-        abortRef.current.abort();
-        abortRef.current = null;
-      }
     },
     [],
   );
@@ -1397,10 +1732,12 @@ export const ConversationWorkspace: React.FC = () => {
   const allVisibleSelected =
     visibleIds.length > 0 && visibleIds.every((id) => bulkSelected.includes(id));
 
-  const isStreamingHere = Boolean(
-    streamState && activeConversationId && streamState.convId === activeConversationId,
-  );
-  const phase = isStreamingHere && streamState ? streamState.phase : null;
+  const activeStreamState = activeConversationId
+    ? streamStates[activeConversationId] ?? null
+    : null;
+  const isStreamingHere = Boolean(activeStreamState);
+  const phase = activeStreamState ? activeStreamState.phase : null;
+  const runningSessionCount = Object.keys(streamStates).length;
 
   const tokenCount = useMemo(() => {
     if (!activeConversation) return 0;
@@ -1431,11 +1768,49 @@ export const ConversationWorkspace: React.FC = () => {
       (lastMessage.toolRuns?.length ?? 0) * 7
     : 0;
 
+  const latestTodos = useMemo(
+    () => extractLatestTodos(activeConversation?.messages ?? []),
+    [activeConversation?.messages],
+  );
+  const completedTodoCount = useMemo(
+    () => latestTodos.filter((t) => t.status === 'completed').length,
+    [latestTodos],
+  );
+
+  const handleMessagesScroll = useCallback(() => {
+    const el = messagesRef.current;
+    if (!el) return;
+    const atBottom =
+      el.clientHeight <= 0 ||
+      el.scrollTop + el.clientHeight >= el.scrollHeight - DEFAULT_BOTTOM_THRESHOLD;
+    atBottomRef.current = atBottom;
+    setShowScrollBottom(!atBottom);
+  }, []);
+
+  const jumpToBottom = useCallback(() => {
+    const el = messagesRef.current;
+    if (!el) return;
+    atBottomRef.current = true;
+    setShowScrollBottom(false);
+    if (typeof el.scrollTo === 'function') {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    } else {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, []);
+
   useEffect(() => {
+    atBottomRef.current = true;
+    setShowScrollBottom(false);
     const el = messagesRef.current;
     if (el) el.scrollTop = el.scrollHeight;
+  }, [activeConversationId]);
+
+  useEffect(() => {
+    const el = messagesRef.current;
+    if (!el || !atBottomRef.current) return;
+    el.scrollTop = el.scrollHeight;
   }, [
-    activeConversationId,
     activeConversation?.messages.length,
     lastMessageSignal,
     isStreamingHere,
@@ -1448,10 +1823,12 @@ export const ConversationWorkspace: React.FC = () => {
 
   const prevActiveRef = useRef<string | null>(activeConversationId);
   useEffect(() => {
-    if (prevActiveRef.current === activeConversationId) return;
+    const prevId = prevActiveRef.current;
+    if (prevId === activeConversationId) return;
+    if (prevId) draftsRef.current[prevId] = input;
     prevActiveRef.current = activeConversationId;
     sideGenerationRef.current += 1;
-    setInput('');
+    setInput(activeConversationId ? draftsRef.current[activeConversationId] ?? '' : '');
     setAttachments([]);
     setSideMessages([]);
     setSideInput('');
@@ -1466,6 +1843,7 @@ export const ConversationWorkspace: React.FC = () => {
       return () => window.clearTimeout(timer);
     }
     return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeConversationId]);
 
   useEffect(() => {
@@ -1480,6 +1858,7 @@ export const ConversationWorkspace: React.FC = () => {
   const selectConversation = (id: string) => {
     setSelectedId(id);
     setMobileListOpen(false);
+    onRouteSessionChange?.(id);
   };
 
   const handleNewConversation = () => {
@@ -1499,6 +1878,7 @@ export const ConversationWorkspace: React.FC = () => {
     localMutationRef.current = true;
     setConversations((prev) => [conversation, ...prev]);
     setSelectedId(conversation.id);
+    onRouteSessionChange?.(conversation.id);
     setAgentFilter('all');
     setSelectMode(false);
     setBulkSelected([]);
@@ -1545,13 +1925,23 @@ export const ConversationWorkspace: React.FC = () => {
             ),
           );
           setSelectedId((prev) => (prev === conversation.id ? nextId : prev));
-          if (selectedIdRef.current === conversation.id) selectedIdRef.current = nextId;
-          if (streamRef.current?.convId === conversation.id) {
-            streamRef.current = { ...streamRef.current, convId: nextId };
+          if (selectedIdRef.current === conversation.id) {
+            selectedIdRef.current = nextId;
+            onRouteSessionChange?.(nextId);
           }
-          setStreamState((prev) =>
-            prev && prev.convId === conversation.id ? { ...prev, convId: nextId } : prev,
-          );
+          const entry = streamsRef.current.get(conversation.id);
+          if (entry) {
+            streamsRef.current.delete(conversation.id);
+            entry.convId = nextId;
+            streamsRef.current.set(nextId, entry);
+          }
+          setStreamStates((prev) => {
+            const existing = prev[conversation.id];
+            if (!existing) return prev;
+            const next = { ...prev, [nextId]: existing };
+            delete next[conversation.id];
+            return next;
+          });
         })
         .catch(() => {
           /* keep the optimistic local conversation */
@@ -1682,21 +2072,17 @@ export const ConversationWorkspace: React.FC = () => {
     if (!deleteRequest) return;
     const ids = deleteRequest.ids;
     localMutationRef.current = true;
-    ids.forEach((id) => deletedConversationIdsRef.current.add(id));
-    const activeStream = streamRef.current;
-    if (activeStream && ids.includes(activeStream.convId)) {
-      clearTimers();
-      streamRef.current = null;
-      if (abortRef.current) {
-        abortRef.current.abort();
-        abortRef.current = null;
-      }
-      setStreamState(null);
-    }
+    ids.forEach((id) => {
+      deletedConversationIdsRef.current.add(id);
+      abortStreamForSession(id, false);
+      delete draftsRef.current[id];
+    });
     const remaining = conversations.filter((conv) => !ids.includes(conv.id));
     setConversations(remaining);
     if (selectedId && ids.includes(selectedId)) {
-      setSelectedId(remaining[0]?.id ?? '');
+      const nextId = remaining[0]?.id ?? '';
+      setSelectedId(nextId);
+      onRouteSessionChange?.(nextId || null);
     }
     setBulkSelected((prev) => prev.filter((id) => !ids.includes(id)));
     if (renamingId && ids.includes(renamingId)) setRenamingId(null);
@@ -1769,16 +2155,17 @@ export const ConversationWorkspace: React.FC = () => {
       }),
     );
     if (appendUser) {
-      setInput('');
+      draftsRef.current[convId] = '';
+      if (selectedIdRef.current === convId) setInput('');
       setAttachments([]);
       setModelOpen(false);
     }
 
     const requestModel = requestModelForSend();
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    abortRef.current = controller;
-    streamRef.current = { convId, msgId };
-    setStreamState({ convId, msgId, phase: 'thinking' });
+    const entry: ActiveStreamEntry = { convId, msgId, abort: controller, timers: [] };
+    streamsRef.current.set(convId, entry);
+    setSessionPhase(convId, msgId, 'thinking');
 
     let assistantContent = '';
     let assistantThinking = '';
@@ -1871,18 +2258,20 @@ export const ConversationWorkspace: React.FC = () => {
       finished = true;
       finalizeThought();
       syncToolRuns();
-      if (streamRef.current && streamRef.current.msgId === msgId) {
-        streamRef.current = null;
-        abortRef.current = null;
-        finalizeStream(convId, msgId, status);
-        setStreamState(null);
+      const active = streamsRef.current.get(entry.convId);
+      if (active && active.msgId === msgId) {
+        streamsRef.current.delete(entry.convId);
+        clearEntryTimers(active);
+        finalizeStream(entry.convId, msgId, status);
+        clearSessionState(entry.convId, msgId);
       }
       void persistTurn();
     };
 
     const handleEvent = (event: ChatStreamEvent) => {
       if (finished) return;
-      if (!streamRef.current || streamRef.current.msgId !== msgId) return;
+      const active = streamsRef.current.get(entry.convId);
+      if (!active || active.msgId !== msgId) return;
       const type = event.type;
       if (type === 'thought' || type === 'thinking') {
         const raw = event.content ?? event.token ?? event.delta;
@@ -1903,9 +2292,7 @@ export const ConversationWorkspace: React.FC = () => {
             activity: cloneActivity(activity),
           }));
         }
-        setStreamState((prev) =>
-          prev && prev.msgId === msgId ? { ...prev, phase: 'thinking' } : prev,
-        );
+        setSessionPhase(entry.convId, msgId, 'thinking');
         return;
       }
       if (type === 'tool_call' || type === 'tool_start') {
@@ -1943,9 +2330,7 @@ export const ConversationWorkspace: React.FC = () => {
           runStartTimes.set(run.id, Date.now());
         }
         syncToolRuns();
-        setStreamState((prev) =>
-          prev && prev.msgId === msgId ? { ...prev, phase: 'tools' } : prev,
-        );
+        setSessionPhase(entry.convId, msgId, 'tools');
         return;
       }
       if (type === 'observation') {
@@ -1996,9 +2381,7 @@ export const ConversationWorkspace: React.FC = () => {
             streaming: true,
           }));
         }
-        setStreamState((prev) =>
-          prev && prev.msgId === msgId ? { ...prev, phase: 'writing' } : prev,
-        );
+        setSessionPhase(entry.convId, msgId, 'writing');
         return;
       }
       if (type === 'error') {
@@ -2095,20 +2478,24 @@ export const ConversationWorkspace: React.FC = () => {
       }),
     );
     if (appendUser) {
-      setInput('');
+      draftsRef.current[convId] = '';
+      if (selectedIdRef.current === convId) setInput('');
       setAttachments([]);
       setModelOpen(false);
     }
-    streamRef.current = { convId, msgId };
-    setStreamState({ convId, msgId, phase: 'thinking' });
+    const entry: ActiveStreamEntry = { convId, msgId, abort: null, timers: [] };
+    streamsRef.current.set(convId, entry);
+    setSessionPhase(convId, msgId, 'thinking');
+
+    const isStillActive = () => streamsRef.current.get(entry.convId)?.msgId === msgId;
 
     let simulatedThinking = '';
     const appendThinking = (line: string | undefined) => {
-      if (!line || !streamRef.current || streamRef.current.msgId !== msgId) return;
+      if (!line || !isStillActive()) return;
       simulatedThinking = simulatedThinking ? `${simulatedThinking}\n\n${line}` : line;
       setConversations((prev) =>
         prev.map((conv) =>
-          conv.id === convId
+          conv.id === entry.convId
             ? {
                 ...conv,
                 messages: conv.messages.map((msg) =>
@@ -2116,10 +2503,10 @@ export const ConversationWorkspace: React.FC = () => {
                     ? {
                         ...msg,
                         thinking: simulatedThinking,
-                        activity: msg.activity?.map((entry) =>
-                          entry.kind === 'thought' && entry.active
-                            ? { ...entry, text: simulatedThinking }
-                            : entry,
+                        activity: msg.activity?.map((act) =>
+                          act.kind === 'thought' && act.active
+                            ? { ...act, text: simulatedThinking }
+                            : act,
                         ),
                       }
                     : msg,
@@ -2130,16 +2517,16 @@ export const ConversationWorkspace: React.FC = () => {
       );
     };
     const simulatedThinkingLines = buildSimulatedThinking(agentId, userContent);
-    schedule(() => appendThinking(simulatedThinkingLines[0]), 160);
-    schedule(() => appendThinking(simulatedThinkingLines[1]), 460);
+    scheduleForEntry(entry, () => appendThinking(simulatedThinkingLines[0]), 160);
+    scheduleForEntry(entry, () => appendThinking(simulatedThinkingLines[1]), 460);
 
     const completeTool = (index: number) => {
-      if (!streamRef.current || streamRef.current.msgId !== msgId) return;
+      if (!isStillActive()) return;
       const tool = simulated[index];
       if (!tool) return;
       setConversations((prev) =>
         prev.map((conv) => {
-          if (conv.id !== convId) return conv;
+          if (conv.id !== entry.convId) return conv;
           return {
             ...conv,
             messages: conv.messages.map((msg) =>
@@ -2160,20 +2547,18 @@ export const ConversationWorkspace: React.FC = () => {
     };
 
     const finalizeSimulatedThought = () => {
-      if (!streamRef.current || streamRef.current.msgId !== msgId) return;
-      // Capture the finish time eagerly — the state updater below may run
-      // after the scheduler clock has moved on.
+      if (!isStillActive()) return;
       const finishedAt = Date.now();
       setConversations((prev) =>
         prev.map((conv) =>
-          conv.id === convId
+          conv.id === entry.convId
             ? {
                 ...conv,
                 messages: conv.messages.map((msg) => {
                   if (msg.id !== msgId) return msg;
                   const activeThoughtEntry = msg.activity?.find(
-                    (entry): entry is ThoughtActivity =>
-                      entry.kind === 'thought' && Boolean(entry.active),
+                    (act): act is ThoughtActivity =>
+                      act.kind === 'thought' && Boolean(act.active),
                   );
                   const durationMs = activeThoughtEntry?.startedAt
                     ? Math.max(1, finishedAt - activeThoughtEntry.startedAt)
@@ -2181,10 +2566,10 @@ export const ConversationWorkspace: React.FC = () => {
                   return {
                     ...msg,
                     thinkingDurationMs: durationMs ?? msg.thinkingDurationMs,
-                    activity: msg.activity?.map((entry) =>
-                      entry.kind === 'thought' && entry.active
-                        ? { ...entry, active: false, durationMs }
-                        : entry,
+                    activity: msg.activity?.map((act) =>
+                      act.kind === 'thought' && act.active
+                        ? { ...act, active: false, durationMs }
+                        : act,
                     ),
                   };
                 }),
@@ -2194,35 +2579,42 @@ export const ConversationWorkspace: React.FC = () => {
       );
     };
 
-    schedule(() => {
-      completeTool(0);
-      finalizeSimulatedThought();
-      setStreamState((prev) =>
-        prev && prev.msgId === msgId ? { ...prev, phase: 'tools' } : prev,
-      );
-    }, 620);
+    scheduleForEntry(
+      entry,
+      () => {
+        completeTool(0);
+        finalizeSimulatedThought();
+        if (isStillActive()) setSessionPhase(entry.convId, msgId, 'tools');
+      },
+      620,
+    );
 
-    schedule(() => {
-      completeTool(1);
-    }, 1220);
+    scheduleForEntry(
+      entry,
+      () => {
+        completeTool(1);
+      },
+      1220,
+    );
 
     const answer = buildSimulatedAnswer(agentById(agents, agentId).name, userContent);
     const parts = answer.match(/\S+\s*/g) ?? [answer];
     let cursor = 0;
 
     const chunkStep = () => {
-      if (!streamRef.current || streamRef.current.msgId !== msgId) return;
+      if (!isStillActive()) return;
       if (cursor >= parts.length) {
-        finalizeStream(convId, msgId, 'success');
-        streamRef.current = null;
-        setStreamState(null);
+        finalizeStream(entry.convId, msgId, 'success');
+        streamsRef.current.delete(entry.convId);
+        clearEntryTimers(entry);
+        clearSessionState(entry.convId, msgId);
         return;
       }
       const chunk = parts.slice(cursor, cursor + 2).join('');
       cursor += 2;
       setConversations((prev) =>
         prev.map((conv) =>
-          conv.id === convId
+          conv.id === entry.convId
             ? {
                 ...conv,
                 messages: conv.messages.map((msg) =>
@@ -2232,17 +2624,19 @@ export const ConversationWorkspace: React.FC = () => {
             : conv,
         ),
       );
-      schedule(chunkStep, 34);
+      scheduleForEntry(entry, chunkStep, 34);
     };
 
-    schedule(() => {
-      if (!streamRef.current || streamRef.current.msgId !== msgId) return;
-      finalizeSimulatedThought();
-      setStreamState((prev) =>
-        prev && prev.msgId === msgId ? { ...prev, phase: 'writing' } : prev,
-      );
-      chunkStep();
-    }, 1460);
+    scheduleForEntry(
+      entry,
+      () => {
+        if (!isStillActive()) return;
+        finalizeSimulatedThought();
+        setSessionPhase(entry.convId, msgId, 'writing');
+        chunkStep();
+      },
+      1460,
+    );
   };
 
   const submitMessage = (textOverride?: string) => {
@@ -2252,9 +2646,23 @@ export const ConversationWorkspace: React.FC = () => {
     const files = usingOverride ? [] : attachments;
     if (!text && files.length === 0) return;
 
-    if (streamRef.current) abortActiveStream(false);
+    // ARTEX /btw inline shortcut: open side panel without interrupting stream.
+    const btwMatch = text.match(/^\/btw(?:\s+([\s\S]*))?$/i);
+    if (btwMatch) {
+      const aside = (btwMatch[1] ?? '').trim();
+      setSideOpen(true);
+      if (!usingOverride) {
+        if (activeConversationId) draftsRef.current[activeConversationId] = '';
+        setInput('');
+      }
+      if (aside) askSideQuestion(aside);
+      return;
+    }
 
     const convId = activeConversation.id;
+    // Allow true concurrent sending across multiple sessions: only stop an
+    // existing stream if it belongs to this exact same conversation.
+    if (streamsRef.current.has(convId)) abortStreamForSession(convId, false);
     const now = nowIso();
     const userContent =
       text || `Shared ${files.length} attachment${files.length === 1 ? '' : 's'}`;
@@ -2300,10 +2708,7 @@ export const ConversationWorkspace: React.FC = () => {
     if (userIndex < 0) return;
     const targetUser = sourceMessages[userIndex];
     if (!targetUser) return;
-    if (streamRef.current) {
-      if (streamRef.current.convId === convId) return;
-      abortActiveStream(false);
-    }
+    if (streamsRef.current.has(convId)) return;
 
     const userContent = targetUser.content;
     const now = nowIso();
@@ -2348,7 +2753,7 @@ export const ConversationWorkspace: React.FC = () => {
   };
 
   const handleStop = () => {
-    abortActiveStream(true);
+    if (activeConversationId) abortStreamForSession(activeConversationId, true);
   };
 
   const handleCopy = async (content: string): Promise<boolean> => {
@@ -2410,8 +2815,38 @@ export const ConversationWorkspace: React.FC = () => {
       setSideBusy(false);
     };
     const live = liveWorkspaceApi();
+    const sessionContext = (activeConversation?.messages ?? [])
+      .slice(-6)
+      .map((m) => `${m.role}: ${m.content.slice(0, 260)}`)
+      .join('\n');
+    const requestModel = requestModelForSend();
+    const apiWithBtw = api as typeof api & {
+      askArtexBtw?: (payload: {
+        question: string;
+        session_context?: string;
+        model?: string;
+      }) => Promise<{ answer?: string }>;
+    };
+    if (typeof apiWithBtw.askArtexBtw === 'function') {
+      void Promise.resolve()
+        .then(() =>
+          apiWithBtw.askArtexBtw!({
+            question,
+            session_context: sessionContext,
+            ...(requestModel ? { model: requestModel } : {}),
+          }),
+        )
+        .then((response) => {
+          const candidate =
+            response && typeof response.answer === 'string' ? response.answer : '';
+          appendAnswer(candidate.trim() || buildSideAnswer(question));
+        })
+        .catch(() => {
+          appendAnswer(buildSideAnswer(question));
+        });
+      return;
+    }
     if (typeof live.sendMessage === 'function') {
-      const requestModel = requestModelForSend();
       void Promise.resolve()
         .then(() =>
           live.sendMessage!({
@@ -2475,6 +2910,12 @@ export const ConversationWorkspace: React.FC = () => {
           <div className="aw-conv-list-title">
             <h2>Conversations</h2>
             <span className="aw-count-pill">{conversations.length}</span>
+            {runningSessionCount > 0 ? (
+              <span className="aw-running-pill" role="status" aria-live="polite">
+                <i aria-hidden="true" />
+                {runningSessionCount} running
+              </span>
+            ) : null}
           </div>
           <button
             type="button"
@@ -2679,6 +3120,44 @@ export const ConversationWorkspace: React.FC = () => {
             </div>
           </div>
           <div className="aw-chat-head-actions">
+            {latestTodos.length > 0 ? (
+              <div className="aw-todo-wrap" ref={todoWrapRef}>
+                <Button
+                  variant={todoOpen ? 'primary' : 'secondary'}
+                  size="sm"
+                  icon={CheckSquare}
+                  onClick={() => setTodoOpen((prev) => !prev)}
+                  aria-expanded={todoOpen}
+                  className="aw-todo-toggle"
+                >
+                  {`Todos ${completedTodoCount}/${latestTodos.length}`}
+                </Button>
+                {todoOpen ? (
+                  <div className="aw-todo-popover" role="region" aria-label="Task checklist">
+                    <div className="aw-todo-head">
+                      <span>Live Checklist</span>
+                      <span>
+                        {completedTodoCount}/{latestTodos.length} done
+                      </span>
+                    </div>
+                    <ul className="aw-todo-list">
+                      {latestTodos.map((item) => (
+                        <li key={item.id} className={`aw-todo-item is-${item.status}`}>
+                          {item.status === 'completed' ? (
+                            <Check size={13} aria-hidden="true" />
+                          ) : item.status === 'in_progress' ? (
+                            <Loader2 size={13} className="aw-spin" aria-hidden="true" />
+                          ) : (
+                            <Circle size={13} aria-hidden="true" />
+                          )}
+                          <span>{item.text}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             <Button
               variant={sideOpen ? 'primary' : 'secondary'}
               size="sm"
@@ -2697,6 +3176,7 @@ export const ConversationWorkspace: React.FC = () => {
             <div
               className="aw-messages"
               ref={messagesRef}
+              onScroll={handleMessagesScroll}
               role="log"
               aria-live="polite"
               aria-label={`${activeAgent.name} conversation`}
@@ -2755,10 +3235,8 @@ export const ConversationWorkspace: React.FC = () => {
                           onRedo={handleRedoMessage}
                           redoDisabled={isStreamingHere}
                           streamPhase={
-                            streamState &&
-                            streamState.convId === activeConversation.id &&
-                            streamState.msgId === msg.id
-                              ? streamState.phase
+                            streamStates[activeConversation.id]?.msgId === msg.id
+                              ? streamStates[activeConversation.id].phase
                               : null
                           }
                         />
@@ -2768,6 +3246,18 @@ export const ConversationWorkspace: React.FC = () => {
                 )}
               </div>
             </div>
+
+            {showScrollBottom ? (
+              <button
+                type="button"
+                className="aw-scroll-bottom-btn"
+                onClick={jumpToBottom}
+                aria-label="Scroll to latest message"
+              >
+                <ArrowDown size={14} aria-hidden="true" />
+                <span>Jump to latest</span>
+              </button>
+            ) : null}
 
             {activeConversation ? (
               <div className="aw-composer-zone">
@@ -2809,7 +3299,11 @@ export const ConversationWorkspace: React.FC = () => {
                     rows={1}
                     placeholder={`Ask ${activeAgent.name} anything… use @ to reference context, / for commands`}
                     aria-label={`Message ${activeAgent.name}`}
-                    onChange={(event) => setInput(event.target.value)}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      if (activeConversationId) draftsRef.current[activeConversationId] = next;
+                      setInput(next);
+                    }}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter' && !event.shiftKey) {
                         if (event.nativeEvent.isComposing) return;
@@ -2843,50 +3337,119 @@ export const ConversationWorkspace: React.FC = () => {
                         iconSize={16}
                         onClick={insertReference}
                       />
-                      <div className="aw-model-wrap" ref={modelRef}>
+                      <div className="aw-model-wrap">
                         <button
+                          ref={modelTriggerRef}
                           type="button"
                           className="aw-model-btn"
                           aria-haspopup="listbox"
                           aria-expanded={modelOpen}
                           aria-label={`Model: ${selectedModel.name}`}
-                          onClick={() => setModelOpen((prev) => !prev)}
+                          onClick={() => {
+                            setModelOpen((prev) => {
+                              if (!prev) recomputeModelMenuPos();
+                              return !prev;
+                            });
+                          }}
                         >
                           <Cpu size={14} aria-hidden="true" />
                           <span>{selectedModel.name}</span>
                           <ChevronDown size={13} aria-hidden="true" />
                         </button>
-                        {modelOpen ? (
-                          <div className="aw-menu aw-model-menu" role="listbox" aria-label="Select model">
-                            <p className="aw-menu-label">Model</p>
-                            {modelOptions.map((option) => (
-                              <button
-                                key={option.id}
-                                type="button"
-                                role="option"
-                                aria-selected={option.id === selectedModel.id}
-                                className={`aw-model-option${
-                                  option.id === selectedModel.id ? ' is-selected' : ''
-                                }`}
-                                onClick={() => {
-                                  setModelId(option.id);
-                                  setModelOpen(false);
-                                  toast(`Model switched to ${option.name}`, 'info');
+                        {modelOpen && typeof document !== 'undefined'
+                          ? createPortal(
+                              <div
+                                ref={modelMenuRef}
+                                className="aw-menu aw-model-menu is-portal"
+                                role="listbox"
+                                aria-label="Select model"
+                                style={{
+                                  left: `${modelMenuPos?.left ?? 16}px`,
+                                  width: `${modelMenuPos?.width ?? 360}px`,
+                                  ...(modelMenuPos?.bottom !== undefined
+                                    ? { bottom: `${modelMenuPos.bottom}px` }
+                                    : { top: `${modelMenuPos?.top ?? 16}px` }),
+                                  maxHeight: `${modelMenuPos?.maxHeight ?? 420}px`,
                                 }}
                               >
-                                <span className="aw-model-option-main">
-                                  <strong>{option.name}</strong>
-                                  <span>
-                                    {option.provider} · {option.context}
+                                <div className="aw-model-menu-head">
+                                  <span className="aw-menu-label">
+                                    Models ({filteredModelOptions.length}/{modelOptions.length})
                                   </span>
-                                </span>
-                                {option.id === selectedModel.id ? (
-                                  <Check size={14} aria-hidden="true" />
-                                ) : null}
-                              </button>
-                            ))}
-                          </div>
-                        ) : null}
+                                  <button
+                                    type="button"
+                                    className="aw-model-refresh"
+                                    aria-label="Refresh model catalog"
+                                    disabled={modelsRefreshing}
+                                    onClick={() => void refreshModels()}
+                                  >
+                                    <RefreshCw
+                                      size={12}
+                                      className={modelsRefreshing ? 'aw-spin' : undefined}
+                                      aria-hidden="true"
+                                    />
+                                    <span>Refresh</span>
+                                  </button>
+                                </div>
+                                <div className="aw-model-search">
+                                  <Search size={13} aria-hidden="true" />
+                                  <input
+                                    type="text"
+                                    value={modelQuery}
+                                    onChange={(event) => setModelQuery(event.target.value)}
+                                    placeholder="Filter NVIDIA NIM & local models…"
+                                    aria-label="Filter models"
+                                    autoFocus
+                                  />
+                                  {modelQuery ? (
+                                    <button
+                                      type="button"
+                                      aria-label="Clear model filter"
+                                      onClick={() => setModelQuery('')}
+                                    >
+                                      <X size={12} aria-hidden="true" />
+                                    </button>
+                                  ) : null}
+                                </div>
+                                <div className="aw-model-list">
+                                  {filteredModelOptions.length === 0 ? (
+                                    <div className="aw-model-empty">No models match “{modelQuery}”</div>
+                                  ) : (
+                                    filteredModelOptions.map((option) => (
+                                      <button
+                                        key={option.id}
+                                        type="button"
+                                        role="option"
+                                        aria-selected={option.id === selectedModel.id}
+                                        className={`aw-model-option${
+                                          option.id === selectedModel.id ? ' is-selected' : ''
+                                        }`}
+                                        onClick={() => {
+                                          setModelId(option.id);
+                                          setModelOpen(false);
+                                          toast(`Model switched to ${option.name}`, 'info');
+                                        }}
+                                      >
+                                        <span className="aw-model-option-main">
+                                          <strong>{option.name}</strong>
+                                          <span>
+                                            {option.provider} · {option.context}
+                                          </span>
+                                          {option.description ? (
+                                            <em className="aw-model-option-desc">{option.description}</em>
+                                          ) : null}
+                                        </span>
+                                        {option.id === selectedModel.id ? (
+                                          <Check size={14} aria-hidden="true" />
+                                        ) : null}
+                                      </button>
+                                    ))
+                                  )}
+                                </div>
+                              </div>,
+                              document.body,
+                            )
+                          : null}
                       </div>
                     </div>
 

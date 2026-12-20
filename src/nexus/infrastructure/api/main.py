@@ -37,6 +37,7 @@ from nexus.infrastructure.api.routes import (
     a2a,
     ai_feedback,
     analyze,
+    artex,
     audio,
     chat,
     coding,
@@ -175,6 +176,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     app.include_router(developer.router)
     app.include_router(graph.router)
     app.include_router(analyze.router)
+    app.include_router(artex.router)
     app.include_router(nim.router)
     app.include_router(integrations.router)
     app.include_router(llm.router)

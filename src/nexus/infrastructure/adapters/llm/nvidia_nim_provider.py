@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import re
+import time
 from collections.abc import AsyncGenerator, Sequence
 from typing import Any
 
@@ -31,6 +32,10 @@ from nexus.domain.value_objects.solution_brief import (
     detect_write_tool_call,
 )
 from nexus.domain.value_objects.token_usage import record_usage, usage_from_response
+from nexus.infrastructure.adapters.llm.llm_pool import (
+    classify_error_status,
+    get_global_nim_breaker_registry,
+)
 
 logger = logging.getLogger("nexus.nim")
 
@@ -253,6 +258,367 @@ SUPPORTED_NIM_MODELS = [
     },
 ]
 
+# Known EOL / 410-Gone model IDs from commit 94c2481 — excluded even if cached.
+RETIRED_NIM_MODELS: frozenset[str] = frozenset(
+    {
+        "meta/llama-3.3-70b-instruct",
+        "openai/gpt-oss-20b",
+        "z-ai/glm-5.3",
+    }
+)
+
+# Non-chat serverless models excluded from live chat catalog discovery.
+_NON_CHAT_NIM_MARKERS: tuple[str, ...] = (
+    "embed",
+    "rerank",
+    "reward",
+    "guard",
+    "parse",
+    "ocr",
+    "whisper",
+    "asr",
+    "tts",
+    "parakeet",
+    "riva",
+    "flux",
+    "sdxl",
+    "stable-diffusion",
+    "imagen",
+    "cosmos-predict",
+    "cosmos-transfer",
+    "cosmos-tokenize",
+    "audio2face",
+    "vila-diffusion",
+    "bge-",
+    "nvclip",
+    "deplot",
+    "neva",
+    "pali",
+    "clip",
+    "grounding-dino",
+    "sam",
+    "segformer",
+    "detect",
+    "safety",
+    "shield",
+    "moderation",
+    "nemoretriever",
+)
+
+NIM_FALLBACK_CHAINS: dict[str, tuple[str, ...]] = {
+    "fast": (
+        "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "nvidia/nemotron-3.5-bolt-e4b",
+        "minimaxai/minimax-m3.1-flash",
+        "z-ai/glm-5.3-flash",
+        "google/gemma-3-12b-it",
+        "stepfun-ai/step-5-preview",
+        "thinkingmachines/inkling-2-mini",
+    ),
+    "balanced": (
+        "qwen/qwen4-35b-a3b",
+        "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "z-ai/glm-5.3-flash",
+        "thinkingmachines/inkling-2-small",
+        "google/gemma-3-12b-it",
+        "minimaxai/minimax-m3.1-flash",
+    ),
+    "deep": (
+        "nvidia/nemotron-3-ultra-550b-a55b",
+        "moonshotai/kimi-k3.1-pro",
+        "qwen/qwen4-35b-a3b",
+        "nvidia/nemotron-3.5-lightning-30b-a3b",
+    ),
+    "coding": (
+        "poolside/laguna-xs-2.1",
+        "qwen/qwen4-35b-a3b",
+        "nvidia/nemotron-3-ultra-550b-a55b",
+        "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "z-ai/glm-5.3-flash",
+    ),
+    "research": (
+        "moonshotai/kimi-k3.1-pro",
+        "nvidia/nemotron-3-ultra-550b-a55b",
+        "qwen/qwen4-35b-a3b",
+        "nvidia/nemotron-3.5-lightning-30b-a3b",
+    ),
+    "vision": (
+        "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+    ),
+}
+
+_LIVE_CATALOG_TTL_S = 300.0
+_LIVE_CATALOG_CACHE: dict[str, Any] = {
+    "ts": 0.0,
+    "base_url": "",
+    "models": [],
+    "source": "curated",
+}
+
+
+def _nim_auto_fallback() -> bool:
+    return os.getenv("NEXUS_NIM_AUTO_FALLBACK", "true").lower() != "false"
+
+
+def _is_chat_capable_nim_id(model_id: str) -> bool:
+    low = (model_id or "").strip().lower()
+    if not low or "/" not in low:
+        return False
+    if low in RETIRED_NIM_MODELS:
+        return False
+    return not any(marker in low for marker in _NON_CHAT_NIM_MARKERS)
+
+
+def _humanize_model_id(model_id: str) -> str:
+    tail = model_id.split("/", 1)[-1]
+    parts = re.split(r"[-_]+", tail)
+    pretty: list[str] = []
+    for part in parts:
+        if re.fullmatch(r"\d+[bBmMkK]", part) or re.fullmatch(r"[aA]\d+[bB]", part):
+            pretty.append(part.upper())
+        elif part.lower() in ("vl", "it", "moe", "llm", "fp8", "fp4", "xs", "xl"):
+            pretty.append(part.upper())
+        elif part.lower().startswith("v") and len(part) <= 5 and any(ch.isdigit() for ch in part):
+            pretty.append(part.upper())
+        else:
+            pretty.append(part.capitalize())
+    return " ".join(pretty) or model_id
+
+
+def infer_nim_model_entry(model_id: str) -> dict[str, Any]:
+    """Build catalog metadata for a live-discovered free NVIDIA NIM model ID."""
+    vendor, _, _ = model_id.partition("/")
+    low = model_id.lower()
+    vendor_labels = {
+        "nvidia": "NVIDIA",
+        "meta": "Meta",
+        "deepseek-ai": "DeepSeek",
+        "qwen": "Qwen",
+        "mistralai": "Mistral AI",
+        "google": "Google",
+        "microsoft": "Microsoft",
+        "moonshotai": "Moonshot AI",
+        "minimaxai": "MiniMax",
+        "z-ai": "Z.ai",
+        "stepfun-ai": "StepFun",
+        "poolside": "Poolside",
+        "thinkingmachines": "Thinking Machines",
+        "openai": "OpenAI",
+        "baichuan-inc": "Baichuan",
+        "01-ai": "01.AI",
+        "ibm": "IBM",
+        "upstage": "Upstage",
+        "ai21labs": "AI21 Labs",
+        "sarvamai": "Sarvam AI",
+        "stockmark": "Stockmark",
+        "bytedance": "ByteDance",
+    }
+    vendor_name = vendor_labels.get(vendor.lower(), vendor.replace("-", " ").title() or "NIM")
+    caps = ["tool_use", "streaming"]
+    tags = ["free", "live"]
+    speed = "balanced"
+    if any(k in low for k in ("coder", "code", "codestral", "laguna", "devstral", "starcoder")):
+        caps.append("code")
+        tags.append("code")
+    else:
+        caps.append("code")
+    if any(k in low for k in ("reason", "r1", "think", "ultra", "pro", "v4", "v3", "nemotron-3", "kimi")):
+        caps.append("reasoning")
+        tags.append("reasoning")
+    if any(
+        k in low
+        for k in (
+            "vision",
+            "-vl",
+            "omni",
+            "multimodal",
+            "pixtral",
+            "llama-3.2-11b-vision",
+            "llama-3.2-90b-vision",
+        )
+    ):
+        caps.append("vision")
+        tags.append("vision")
+    if any(k in low for k in ("ultra", "550b", "671b", "405b", "235b", "pro", "large")):
+        speed = "deep"
+        tags.append("flagship")
+        caps.append("long_context")
+    elif any(
+        k in low
+        for k in ("flash", "mini", "bolt", "nano", "lightning", "tiny", "fast", "xs", "e4b", "8b", "7b", "3b")
+    ):
+        speed = "fastest"
+        tags.append("fast")
+    elif any(k in low for k in ("12b", "14b", "24b", "27b", "30b", "32b", "35b", "small")):
+        speed = "fast"
+    return {
+        "id": model_id,
+        "name": _humanize_model_id(model_id),
+        "provider": f"{vendor_name} / NVIDIA NIM",
+        "description": f"Live serverless free-tier model discovered on NVIDIA NIM ({model_id}).",
+        "tags": tags,
+        "context_window": None,
+        "speed": speed,
+        "best_for": "Discovered dynamically from the live NVIDIA NIM free endpoint catalog",
+        "capabilities": list(dict.fromkeys(caps)),
+        "free": True,
+        "source": "nvidia-nim-live",
+    }
+
+
+def _curated_entries() -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for entry in SUPPORTED_NIM_MODELS:
+        if entry["id"] in RETIRED_NIM_MODELS:
+            continue
+        item = dict(entry)
+        item.setdefault("free", True)
+        item.setdefault("source", "nvidia-nim")
+        tags = list(item.get("tags") or [])
+        if "free" not in tags:
+            tags.append("free")
+        item["tags"] = tags
+        out.append(item)
+    return out
+
+
+def get_cached_nim_models() -> list[dict[str, Any]]:
+    """Return merged curated + cached live NVIDIA NIM models synchronously."""
+    curated = _curated_entries()
+    seen = {item["id"] for item in curated}
+    live = _LIVE_CATALOG_CACHE.get("models") or []
+    merged = list(curated)
+    for item in live:
+        if (
+            isinstance(item, dict)
+            and item.get("id")
+            and item["id"] not in seen
+            and item["id"] not in RETIRED_NIM_MODELS
+        ):
+            seen.add(item["id"])
+            merged.append(dict(item))
+    return merged
+
+
+def get_cached_nim_model_ids() -> list[str]:
+    return [m["id"] for m in get_cached_nim_models()]
+
+
+async def fetch_live_nim_models(
+    base_url: str = DEFAULT_NIM_BASE_URL,
+    api_key: str | None = None,
+    *,
+    force_refresh: bool = False,
+    timeout: float = 4.0,
+) -> tuple[list[dict[str, Any]], str]:
+    """Fetch and merge live chat-capable free models from NVIDIA NIM ``/v1/models``.
+
+    Returns ``(merged_models, source_label)`` where ``source_label`` is
+    ``"live+curated"`` when the remote catalog answered, otherwise ``"curated"``.
+    """
+    clean_url = (base_url or DEFAULT_NIM_BASE_URL).rstrip("/")
+    now = time.monotonic()
+    if (
+        not force_refresh
+        and _LIVE_CATALOG_CACHE["base_url"] == clean_url
+        and _LIVE_CATALOG_CACHE["models"]
+        and (now - float(_LIVE_CATALOG_CACHE["ts"])) < _LIVE_CATALOG_TTL_S
+    ):
+        return get_cached_nim_models(), str(_LIVE_CATALOG_CACHE["source"])
+
+    headers: dict[str, str] = {}
+    key = (api_key or "").strip()
+    if key and key != "local-no-key":
+        headers["Authorization"] = f"Bearer {key}"
+
+    discovered: list[dict[str, Any]] = []
+    try:
+        import httpx
+
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            res = await client.get(f"{clean_url}/models", headers=headers)
+            if res.status_code == 200:
+                payload = res.json()
+                curated_ids = {m["id"] for m in SUPPORTED_NIM_MODELS}
+                raw_items = payload.get("data", []) if isinstance(payload, dict) else []
+                for raw in raw_items:
+                    mid = str(raw.get("id") or "").strip() if isinstance(raw, dict) else ""
+                    if not mid or mid in curated_ids or not _is_chat_capable_nim_id(mid):
+                        continue
+                    discovered.append(infer_nim_model_entry(mid))
+                discovered.sort(key=lambda item: (item["provider"], item["name"]))
+    except Exception as exc:
+        logger.debug("NVIDIA NIM live catalog fetch skipped: %s", exc)
+
+    if discovered:
+        _LIVE_CATALOG_CACHE["ts"] = now
+        _LIVE_CATALOG_CACHE["base_url"] = clean_url
+        _LIVE_CATALOG_CACHE["models"] = discovered
+        _LIVE_CATALOG_CACHE["source"] = "live+curated"
+        return get_cached_nim_models(), "live+curated"
+
+    return _curated_entries(), "curated"
+
+
+def select_nim_model_for_profile(
+    profile: Any,
+    available_ids: Sequence[str] | None = None,
+) -> str:
+    """Task-, vision-, coding-, research-, and effort-aware free NVIDIA NIM router."""
+    allowed = set(available_ids) if available_ids else set(get_cached_nim_model_ids())
+
+    def _pick(chain_name: str, fallback: str = DEFAULT_NIM_MODEL) -> str:
+        for candidate in NIM_FALLBACK_CHAINS.get(chain_name, ()):
+            if not allowed or candidate in allowed:
+                return candidate
+        return fallback
+
+    if getattr(profile, "has_images", False):
+        return _pick("vision", "nvidia/nemotron-3.5-super-vl-120b-a12b")
+
+    effort = str(getattr(profile, "effective_effort", "balanced") or "balanced").lower()
+    workstream = str(getattr(profile, "workstream", "") or "").lower()
+    coding = getattr(profile, "coding", None)
+    is_coding = bool(getattr(coding, "is_coding", False)) or workstream in (
+        "code_change",
+        "repository_creation",
+    )
+
+    if bool(getattr(profile, "deep_research", False)) or workstream == "current_research":
+        return _pick("research")
+    if is_coding:
+        if effort in ("deep", "max"):
+            return _pick("deep")
+        return _pick("coding")
+    if effort == "fast":
+        return _pick("fast")
+    if effort == "balanced":
+        return _pick("balanced")
+    return _pick("deep")
+
+
+def fallback_nim_models_for(model_id: str, available_ids: Sequence[str] | None = None) -> list[str]:
+    """Return ordered failover model IDs for ``model_id`` within its capability tier."""
+    allowed = set(available_ids) if available_ids else set(get_cached_nim_model_ids())
+    matched_chain: list[str] = []
+    for chain in NIM_FALLBACK_CHAINS.values():
+        if model_id in chain:
+            matched_chain.extend(chain)
+    if not matched_chain:
+        matched_chain = list(NIM_FALLBACK_CHAINS["fast"]) + list(NIM_FALLBACK_CHAINS["balanced"])
+    out: list[str] = []
+    seen = {model_id}
+    for candidate in matched_chain:
+        if (
+            candidate not in seen
+            and candidate not in RETIRED_NIM_MODELS
+            and (not allowed or candidate in allowed)
+        ):
+            seen.add(candidate)
+            out.append(candidate)
+    return out
+
 
 class NvidiaNimProvider(StreamingLLMProvider):
     """
@@ -310,6 +676,17 @@ class NvidiaNimProvider(StreamingLLMProvider):
         self._api_key = (api_key or "").strip()
         # Invalidate cache when API key changes (different model context).
         self._response_cache.clear()
+        self._client_instance = None
+
+    def clone_for_model(self, model: str) -> NvidiaNimProvider:
+        """Return an isolated per-request provider bound to ``model`` without mutating self."""
+        return NvidiaNimProvider(
+            api_key=self._api_key,
+            model=model,
+            base_url=self._base_url,
+            temperature=self._temperature,
+            default_max_tokens=self._default_max_tokens,
+        )
 
     def _cache_key(
         self,
@@ -1596,81 +1973,90 @@ class NvidiaNimProvider(StreamingLLMProvider):
         if not self.has_api_key:
             return self._simulated_response(messages)
 
-        # Response cache: return cached result for identical requests to avoid
-        # redundant LLM calls (saves tokens + latency on retries/repeats).
         cache_key = self._cache_key(messages, temperature, max_tokens, tools, response_format)
         if cache_key in self._response_cache:
             return self._response_cache[cache_key]
 
-        try:
-            kwargs: dict = {
-                "model": self._model,
-                "messages": messages,
-                "temperature": temperature if temperature is not None else self._temperature,
-                "max_tokens": max_tokens or self._default_max_tokens,
-            }
-            if tools:
-                kwargs["tools"] = tools
-            if response_format:
-                kwargs["response_format"] = response_format
-            resp = await self._create_with_retry(**kwargs)
-            usage = usage_from_response(resp, model=self._model, provider="nvidia-nim")
-            if usage is not None:
-                record_usage(usage)
-            message = resp.choices[0].message
-            content = message.content or ""
-            # Reasoning models (nemotron) can return the chain of thought in
-            # `reasoning_content` with an empty `content`. Never discard it.
-            if not content:
-                content = getattr(message, "reasoning_content", None) or ""
-            # Store in cache (bounded: evict oldest entry when full).
-            if len(self._response_cache) >= self._cache_max_entries:
-                self._response_cache.pop(next(iter(self._response_cache)))
-            self._response_cache[cache_key] = content
-            return content
-        except LLMRateLimitError as exc:
-            # All retries exhausted - fall back to simulated response if configured,
-            # otherwise re-raise so caller can decide.
-            if _nim_fallback_on_rate_limit():
-                logger.warning(
-                    "NVIDIA NIM rate limit exceeded after retries; falling back to simulated response: %s",
-                    exc,
+        breakers = get_global_nim_breaker_registry()
+        candidates = [self._model]
+        if _nim_auto_fallback():
+            candidates.extend(fallback_nim_models_for(self._model)[:3])
+        candidates = breakers.prioritize_candidates(candidates)
+
+        last_exc: Exception | None = None
+        for idx, model_id in enumerate(candidates):
+            try:
+                kwargs: dict = {
+                    "model": model_id,
+                    "messages": messages,
+                    "temperature": temperature if temperature is not None else self._temperature,
+                    "max_tokens": max_tokens or self._default_max_tokens,
+                }
+                if tools:
+                    kwargs["tools"] = tools
+                if response_format:
+                    kwargs["response_format"] = response_format
+                resp = await self._create_with_retry(**kwargs)
+                breakers.record_success(model_id)
+                usage = usage_from_response(resp, model=model_id, provider="nvidia-nim")
+                if usage is not None:
+                    record_usage(usage)
+                message = resp.choices[0].message
+                content = message.content or ""
+                if not content:
+                    content = getattr(message, "reasoning_content", None) or ""
+                if len(self._response_cache) >= self._cache_max_entries:
+                    self._response_cache.pop(next(iter(self._response_cache)))
+                self._response_cache[cache_key] = content
+                return content
+            except LLMRateLimitError as exc:
+                last_exc = exc
+                breakers.record_failure(model_id, str(exc), status_code=429)
+                if idx + 1 < len(candidates):
+                    logger.warning(
+                        "NVIDIA NIM model %s rate-limited; failing over to %s",
+                        model_id,
+                        candidates[idx + 1],
+                    )
+                    continue
+                if _nim_fallback_on_rate_limit():
+                    logger.warning(
+                        "NVIDIA NIM rate limit exceeded after retries; falling back to simulated response: %s",
+                        exc,
+                    )
+                    return self._simulated_response(messages)
+                raise
+            except Exception as exc:
+                last_exc = exc
+                breakers.record_failure(
+                    model_id,
+                    str(exc),
+                    status_code=classify_error_status(exc),
                 )
-                return self._simulated_response(messages)
-            raise
-        except Exception as exc:
-            err_str = str(exc).lower()
-            # Only fall back to simulation for known recoverable errors:
-            # auth failure, model EOL (410), server errors (5xx), network/timeout.
-            # For all other errors (including request too large, malformed, etc.)
-            # raise so the caller can handle it properly instead of silently
-            # returning a simulated response.
-            #
-            # A *live* call that fails must not answer for the model: the
-            # simulated reply is a generic plan ("## Practical solution plan")
-            # that answers a different question, and the caller stores it in
-            # the session transcript as if it were the model's answer. The
-            # session then forgets what it was doing - the failure is silent
-            # and permanent. The no-key simulation mode (the branch above) is
-            # untouched: that is a deliberate mode, not a failure path.
-            if (
-                "401" in err_str
-                or "410" in err_str
-                or "500" in err_str
-                or "502" in err_str
-                or "503" in err_str
-                or "504" in err_str
-                or "connection" in err_str
-                or "timeout" in err_str
-            ):
-                logger.warning(
-                    "NVIDIA NIM completion error (recoverable): %s. Raising instead of "
-                    "simulating a reply.",
-                    exc,
-                )
+                err_str = str(exc).lower()
+                if idx + 1 < len(candidates) and any(
+                    code in err_str for code in ("404", "410", "500", "502", "503", "504")
+                ):
+                    logger.warning(
+                        "NVIDIA NIM model %s failed (%s); failing over to %s",
+                        model_id,
+                        exc,
+                        candidates[idx + 1],
+                    )
+                    continue
+                if any(
+                    marker in err_str
+                    for marker in ("401", "410", "500", "502", "503", "504", "connection", "timeout")
+                ):
+                    logger.warning(
+                        "NVIDIA NIM completion error (recoverable): %s. Raising instead of "
+                        "simulating a reply.",
+                        exc,
+                    )
+                    raise LLMUnavailableError(f"NVIDIA NIM completion failed: {exc}") from exc
+                logger.error("NVIDIA NIM completion error (non-recoverable): %s", exc)
                 raise LLMUnavailableError(f"NVIDIA NIM completion failed: {exc}") from exc
-            logger.error("NVIDIA NIM completion error (non-recoverable): %s", exc)
-            raise LLMUnavailableError(f"NVIDIA NIM completion failed: {exc}") from exc
+        raise LLMUnavailableError(f"NVIDIA NIM completion failed: {last_exc}")
 
     async def complete_with_tools(
         self,
@@ -1684,6 +2070,7 @@ class NvidiaNimProvider(StreamingLLMProvider):
             text = self._simulated_response(messages)
             return {"type": "text", "content": text}
 
+        breakers = get_global_nim_breaker_registry()
         try:
             resp = await self._create_with_retry(
                 model=self._model,
@@ -1692,6 +2079,7 @@ class NvidiaNimProvider(StreamingLLMProvider):
                 temperature=temperature if temperature is not None else self._temperature,
                 max_tokens=max_tokens or self._default_max_tokens,
             )
+            breakers.record_success(self._model)
             msg = resp.choices[0].message
             usage = usage_from_response(resp, model=self._model, provider="nvidia-nim")
             if usage is not None:
@@ -1710,6 +2098,7 @@ class NvidiaNimProvider(StreamingLLMProvider):
                 }
             return {"type": "text", "content": msg.content or ""}
         except LLMRateLimitError as exc:
+            breakers.record_failure(self._model, str(exc), status_code=429)
             if _nim_fallback_on_rate_limit():
                 logger.warning(
                     "NVIDIA NIM rate limit exceeded after retries; falling back to simulated response: %s",
@@ -1718,6 +2107,11 @@ class NvidiaNimProvider(StreamingLLMProvider):
                 return {"type": "text", "content": self._simulated_response(messages)}
             raise
         except Exception as exc:
+            breakers.record_failure(
+                self._model,
+                str(exc),
+                status_code=classify_error_status(exc),
+            )
             logger.warning("NVIDIA NIM complete_with_tools error: %s", exc)
             # A live call that fails must not answer for the model - see the
             # same note in complete(): the simulated reply is a generic plan,
@@ -1762,15 +2156,20 @@ class NvidiaNimProvider(StreamingLLMProvider):
             return {"raw": content, "note": "parsed_fallback"}
 
     def get_supported_models(self) -> list[dict]:
-        return SUPPORTED_NIM_MODELS
+        return get_cached_nim_models()
 
     def get_tier_model(self, tier: str) -> str:
-        """Resolve model name for latency-tiered execution ('reflex', 'cortex', 'synthesis')."""
-        # Use only currently available models (meta/llama-3.3-70b-instruct was EOL 2026-08-26)
+        """Resolve model name for latency-tiered execution ('reflex', 'cortex', 'coding', 'research', 'vision', 'synthesis')."""
         tiers = {
-            "reflex": "nvidia/nemotron-3.5-lightning-30b-a3b",  # Fast, available
-            "cortex": "nvidia/nemotron-3.5-lightning-30b-a3b",  # Fast, available
-            "synthesis": "nvidia/nemotron-3-ultra-550b-a55b",  # Deep reasoning, available
+            "reflex": NIM_FALLBACK_CHAINS["fast"][0],
+            "fast": NIM_FALLBACK_CHAINS["fast"][0],
+            "cortex": NIM_FALLBACK_CHAINS["balanced"][0],
+            "balanced": NIM_FALLBACK_CHAINS["balanced"][0],
+            "coding": NIM_FALLBACK_CHAINS["coding"][0],
+            "research": NIM_FALLBACK_CHAINS["research"][0],
+            "vision": NIM_FALLBACK_CHAINS["vision"][0],
+            "synthesis": NIM_FALLBACK_CHAINS["deep"][0],
+            "deep": NIM_FALLBACK_CHAINS["deep"][0],
         }
         return tiers.get(tier.lower(), self._model)
 
@@ -1780,7 +2179,7 @@ class NvidiaNimProvider(StreamingLLMProvider):
         temperature: float = 0.7,
         max_tokens: int | None = None,
     ) -> AsyncGenerator[str, None]:
-        """Stream tokens from NVIDIA NIM or fallback to simulated stream."""
+        """Stream tokens from NVIDIA NIM with failover across free-tier models before first token."""
         if not self.has_api_key:
             simulated = self._simulated_response(messages)
             words = simulated.split(" ")
@@ -1790,25 +2189,55 @@ class NvidiaNimProvider(StreamingLLMProvider):
                 await asyncio.sleep(0.015)
             return
 
-        try:
-            client = self._client()
-            resp = await client.chat.completions.create(
-                model=self._model,
-                messages=messages,
-                temperature=temperature if temperature is not None else self._temperature,
-                max_tokens=max_tokens or self._default_max_tokens,
-                stream=True,
-            )
-            async for chunk in resp:
-                delta = chunk.choices[0].delta.content if chunk.choices else None
-                if delta:
-                    yield delta
-        except Exception as exc:
-            logger.warning("NVIDIA NIM streaming error: %s. Falling back to simulated stream.", exc)
-            simulated = self._simulated_response(messages)
-            for word in simulated.split(" "):
-                yield word + " "
-                await asyncio.sleep(0.01)
+        breakers = get_global_nim_breaker_registry()
+        candidates = [self._model]
+        if _nim_auto_fallback():
+            candidates.extend(fallback_nim_models_for(self._model)[:3])
+        candidates = breakers.prioritize_candidates(candidates)
+
+        last_exc: Exception | None = None
+        for idx, model_id in enumerate(candidates):
+            emitted = False
+            try:
+                resp = await self._create_with_retry(
+                    model=model_id,
+                    messages=messages,
+                    temperature=temperature if temperature is not None else self._temperature,
+                    max_tokens=max_tokens or self._default_max_tokens,
+                    stream=True,
+                )
+                async for chunk in resp:
+                    delta = chunk.choices[0].delta.content if chunk.choices else None
+                    if delta:
+                        emitted = True
+                        yield delta
+                breakers.record_success(model_id)
+                return
+            except Exception as exc:
+                last_exc = exc
+                breakers.record_failure(
+                    model_id,
+                    str(exc),
+                    status_code=classify_error_status(exc),
+                )
+                if emitted:
+                    logger.warning("NVIDIA NIM stream interrupted mid-reply on %s: %s", model_id, exc)
+                    raise LLMUnavailableError(f"NVIDIA NIM stream interrupted: {exc}") from exc
+                if idx + 1 < len(candidates):
+                    logger.warning(
+                        "NVIDIA NIM stream failed on %s (%s); failing over to %s",
+                        model_id,
+                        exc,
+                        candidates[idx + 1],
+                    )
+                    continue
+        logger.warning(
+            "NVIDIA NIM streaming error after failover: %s. Falling back to simulated stream.", last_exc
+        )
+        simulated = self._simulated_response(messages)
+        for word in simulated.split(" "):
+            yield word + " "
+            await asyncio.sleep(0.01)
 
     async def verify_connection(self) -> dict:
         """Check connection to NVIDIA NIM endpoint."""

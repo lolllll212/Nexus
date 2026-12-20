@@ -100,6 +100,8 @@ export type ViewId =
   | 'asset-sync'
   | 'workspace'
   | 'autonomy'
+  | 'intelligence'
+  | 'artex'
   | 'llm'
   | 'agent'
   | 'mcp'

@@ -44,10 +44,15 @@ __all__ = [
     "RepoGraph",
     "RepoScanner",
     "build_coupling",
+    "compare_coupling",
     "entanglement_report",
     "matrix_fingerprint",
+    "participation_ratio",
+    "renyi_entropy_bits",
     "schmidt_weights",
+    "shannon_entropy_bits",
     "spectral_entropy_bits",
+    "text_entropy_bits",
 ]
 
 NOISE_FLOOR = 1e-12
@@ -84,6 +89,8 @@ class EntanglementReport:
     is_volume_law: bool  # True when coupling overflows the bond dimension
     max_entropy_bits: float = 0.0  # log2(rank) ceiling, for context
     top_weight: float = 0.0  # weight of the dominant mode
+    renyi2_entropy_bits: float = 0.0  # collision entropy -log2(sum w_i^2)
+    participation_ratio: float = 0.0  # inverse purity 1 / sum(w_i^2)
 
     @property
     def saturation(self) -> float:
@@ -96,6 +103,8 @@ class EntanglementReport:
     def as_dict(self) -> dict[str, Any]:
         return {
             "spectral_entropy_bits": round(self.spectral_entropy_bits, 6),
+            "renyi2_entropy_bits": round(self.renyi2_entropy_bits, 6),
+            "participation_ratio": round(self.participation_ratio, 6),
             "truncation_error": round(self.truncation_error, 6),
             "effective_rank": self.effective_rank,
             "is_volume_law": self.is_volume_law,
@@ -143,6 +152,72 @@ def spectral_entropy_bits(coupling_matrix: Any) -> float:
     return float(max(0.0, -np.sum(weights * np.log2(np.maximum(weights, np.finfo(float).tiny)))))
 
 
+def shannon_entropy_bits(values: Sequence[float] | Mapping[Any, float]) -> float:
+    """Shannon entropy (bits) of non-negative counts or probability weights."""
+    raw = list(values.values()) if isinstance(values, Mapping) else list(values)
+    positives = [float(v) for v in raw if v is not None and float(v) > 0.0]
+    if not positives:
+        return 0.0
+    total = sum(positives)
+    if total <= 0.0:
+        return 0.0
+    probs = [v / total for v in positives]
+    return float(max(0.0, -sum(p * np.log2(max(p, np.finfo(float).tiny)) for p in probs)))
+
+
+def text_entropy_bits(text: str) -> float:
+    """Token-level Shannon entropy (bits) — low values flag boilerplate/repetition."""
+    tokens = [tok for tok in (text or "").lower().split() if tok]
+    if len(tokens) <= 1:
+        return 0.0
+    return shannon_entropy_bits(Counter(tokens))
+
+
+def renyi_entropy_bits(coupling_matrix: Any, alpha: float = 2.0) -> float:
+    """Rényi entropy of order ``alpha`` over the Schmidt spectrum, in bits."""
+    if alpha < 0.0:
+        raise ValueError("alpha must be >= 0")
+    weights = schmidt_weights(coupling_matrix)
+    if weights.size == 0:
+        return 0.0
+    if abs(alpha - 1.0) < 1e-9:
+        return float(max(0.0, -np.sum(weights * np.log2(np.maximum(weights, np.finfo(float).tiny)))))
+    if np.isinf(alpha):
+        return float(max(0.0, -np.log2(max(float(weights[0]), np.finfo(float).tiny))))
+    summed = float(np.sum(np.power(weights, alpha)))
+    if summed <= 0.0:
+        return 0.0
+    return float(max(0.0, np.log2(summed) / (1.0 - alpha)))
+
+
+def participation_ratio(coupling_matrix: Any) -> float:
+    """Effective dimension ``1 / sum(w_i^2)`` of the coupling spectrum."""
+    weights = schmidt_weights(coupling_matrix)
+    if weights.size == 0:
+        return 0.0
+    purity = float(np.sum(weights**2))
+    return 0.0 if purity <= 0.0 else float(1.0 / purity)
+
+
+def compare_coupling(before: EntanglementReport, after: EntanglementReport) -> dict[str, Any]:
+    """Compare coupling reports before and after a change."""
+    entropy_delta = after.spectral_entropy_bits - before.spectral_entropy_bits
+    trunc_delta = after.truncation_error - before.truncation_error
+    if before.is_volume_law and not after.is_volume_law:
+        shift = "volume->area"
+    elif not before.is_volume_law and after.is_volume_law:
+        shift = "area->volume"
+    else:
+        shift = "unchanged"
+    return {
+        "entropy_delta_bits": round(entropy_delta, 6),
+        "truncation_delta": round(trunc_delta, 6),
+        "rank_delta": after.effective_rank - before.effective_rank,
+        "regime_shift": shift,
+        "improved": bool(trunc_delta < -1e-9 or (abs(trunc_delta) <= 1e-9 and entropy_delta < -1e-9)),
+    }
+
+
 def entanglement_report(
     coupling_matrix: Any,
     chi_max: int = 4,
@@ -157,6 +232,9 @@ def entanglement_report(
         return EntanglementReport(0.0, 0.0, 0, False)
 
     entropy = float(max(0.0, -np.sum(weights * np.log2(np.maximum(weights, np.finfo(float).tiny)))))
+    purity = float(np.sum(weights**2))
+    renyi2 = float(max(0.0, -np.log2(max(purity, np.finfo(float).tiny)))) if purity > 0.0 else 0.0
+    part_ratio = float(1.0 / purity) if purity > 0.0 else 0.0
     truncation = float(np.sum(weights[chi_max:])) if weights.size > chi_max else 0.0
     effective_rank = int(np.count_nonzero(weights > 1e-3))
     max_entropy = float(np.log2(weights.size)) if weights.size > 1 else 0.0
@@ -168,6 +246,8 @@ def entanglement_report(
         is_volume_law=bool(truncation > tau),
         max_entropy_bits=max_entropy,
         top_weight=float(weights[0]),
+        renyi2_entropy_bits=renyi2,
+        participation_ratio=part_ratio,
     )
 
 

@@ -17,6 +17,7 @@ import {
   CloudOff,
   Code2,
   CornerDownLeft,
+  FlaskConical,
   HardDrive,
   LayoutDashboard,
   Lightbulb,
@@ -25,6 +26,7 @@ import {
   MessageSquare,
   MessagesSquare,
   Moon,
+  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   PanelsTopLeft,
@@ -35,6 +37,7 @@ import {
   Settings,
   Shield,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Sun,
   Terminal,
@@ -78,6 +81,8 @@ export const FUNCTION_NAV: NavItem[] = [
   { id: 'asset-sync', label: 'Asset Sync', icon: RefreshCw },
   { id: 'workspace', label: 'Workspace', icon: PanelsTopLeft },
   { id: 'autonomy', label: 'Dream & Self-Heal', icon: Moon },
+  { id: 'intelligence', label: 'Z3 & Entropy', icon: ShieldCheck },
+  { id: 'artex', label: 'ARTEX Lab', icon: FlaskConical },
 ];
 
 export const SYSTEM_NAV: NavItem[] = [
@@ -109,6 +114,8 @@ const VIEW_SUBTITLES: Record<ViewId, string> = {
   'asset-sync': 'Replication targets and sync jobs',
   workspace: 'Instance health and projects',
   autonomy: 'Dream cycles and tool self-healing',
+  intelligence: 'Z3 proofs, spectral entropy, architecture & plan gate',
+  artex: 'LLM breakers, exploration graph, RSI lessons & skill gaps',
   llm: 'Providers, routing, and defaults',
   agent: 'Agent definitions and runtime limits',
   mcp: 'Model Context Protocol servers',
@@ -225,6 +232,15 @@ function useSearchResults(query: string): Array<{ kind: SearchEntry['kind']; ite
 /* ── Component ────────────────────────────────────────────────────────────── */
 
 export type ThemeMode = 'light' | 'dark';
+export type ThemePreset = 'default' | 'neon' | 'tangerine' | 'brutalist' | 'soft-pop';
+
+const THEME_PRESET_OPTIONS: Array<{ id: ThemePreset; label: string; swatch: string }> = [
+  { id: 'default', label: 'Default', swatch: '#111113' },
+  { id: 'neon', label: 'Neon', swatch: '#00685f' },
+  { id: 'tangerine', label: 'Tangerine', swatch: '#e05d2c' },
+  { id: 'brutalist', label: 'Brutalist', swatch: '#eb3c27' },
+  { id: 'soft-pop', label: 'Soft Pop', swatch: '#574ae2' },
+];
 
 const SYNC_COPY: Record<
   WorkspaceSyncStatus,
@@ -247,6 +263,8 @@ interface WorkspaceChromeProps {
   onNavigate: (view: ViewId) => void;
   theme: ThemeMode;
   onToggleTheme: () => void;
+  themePreset?: ThemePreset;
+  onChangeThemePreset?: (preset: ThemePreset) => void;
   collapsed: boolean;
   onToggleCollapsed: () => void;
   children: React.ReactNode;
@@ -257,10 +275,14 @@ export const WorkspaceChrome: React.FC<WorkspaceChromeProps> = ({
   onNavigate,
   theme,
   onToggleTheme,
+  themePreset = 'default',
+  onChangeThemePreset,
   collapsed,
   onToggleCollapsed,
   children,
 }) => {
+  const [presetOpen, setPresetOpen] = useState(false);
+  const presetWrapRef = useDismissable<HTMLDivElement>(presetOpen, () => setPresetOpen(false));
   const [mobileOpen, setMobileOpen] = useState(false);
   // On small screens the sidebar is an off-canvas drawer: always show full labels there.
   const navCollapsed = collapsed && !mobileOpen;
@@ -615,6 +637,45 @@ export const WorkspaceChrome: React.FC<WorkspaceChromeProps> = ({
                 />
                 <span>{sync.label}</span>
               </span>
+              {onChangeThemePreset ? (
+                <div className="aw-preset-wrap" ref={presetWrapRef}>
+                  <button
+                    type="button"
+                    className={`aw-icon-btn aw-topbar-btn${presetOpen ? ' is-active' : ''}`}
+                    onClick={() => setPresetOpen((prev) => !prev)}
+                    aria-haspopup="menu"
+                    aria-expanded={presetOpen}
+                    aria-label="Choose theme preset"
+                    title="Choose theme preset"
+                  >
+                    <Palette size={17} aria-hidden="true" />
+                  </button>
+                  {presetOpen ? (
+                    <div className="aw-menu aw-preset-menu" role="menu" aria-label="Theme presets">
+                      {THEME_PRESET_OPTIONS.map((option) => (
+                        <button
+                          key={option.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={themePreset === option.id}
+                          className={`aw-preset-item${themePreset === option.id ? ' is-active' : ''}`}
+                          onClick={() => {
+                            onChangeThemePreset(option.id);
+                            setPresetOpen(false);
+                          }}
+                        >
+                          <span
+                            className="aw-preset-swatch"
+                            style={{ backgroundColor: option.swatch }}
+                            aria-hidden="true"
+                          />
+                          <span>{option.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
               <button
                 type="button"
                 className="aw-icon-btn aw-topbar-btn"

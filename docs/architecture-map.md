@@ -449,14 +449,27 @@ non-empty targets unless overwrite is explicit; and returns the actual files,
 Git status, and next commands. It can configure an existing GitHub remote but
 never creates or pushes a remote repository by itself.
 
-## API route modules (34)
+## API route modules (35)
 
 `infrastructure/api/routes/`: `chat`, `memory`, `tools`, `coding`, `goals`,
 `swarm`, `graph`, `system`, `telemetry`, `research`, `analyze`, `workflows`,
 `mcp`, `multimodal`, `audio`, `nim`, `integrations`, `coding_assistant`,
 `workspace`, `history`, `dashboard`, `models`, `ai_feedback`, `costs`, `llm`,
 `prompts`, `projects`, `rea`, `process_supervisor`, `openai_compat`, `a2a`,
-`trust`, `computer_use`, `developer`.
+`trust`, `computer_use`, `developer`, `artex`.
+
+### ARTEX Lab API
+
+`artex` serves `/api/artex/*` backed by `domain/entities/exploration.py`,
+`infrastructure/adapters/llm/llm_pool.py` (process-wide circuit breaker with
+1m -> 5m -> 30m backoff ladder, soft-trip after 3 transient failures, hard-trip
+on 401/402/410, and round-robin pre-first-event failover), and
+`infrastructure/adapters/persistence/artex_store.py`. It exposes live LLM
+breaker health and reset controls, dual-graph exploration lineage
+(`goal`/`intent`/`fact`/`finding`/`hint`), evidence-gated RSI lessons
+(admitted strictly as `candidate` with owner-attributed status transitions),
+skill gaps merged live from `tool_executor.execution_stats()`, verbatim-quote
+Dreamer candidate facts, and the non-interrupting `/api/artex/btw` side lane.
 
 ### Developer workbench API
 
@@ -738,6 +751,7 @@ fact, restart. The file is the record; the database is a cache of it.
 | `NEXUS_JWT_SECRET` | Secret key for JWT token signing (`HS256`) or path to PEM file for `RS256`. Required for production. |
 | `NEXUS_NIM_MAX_RETRY_DELAY` | Max delay per retry in seconds (`120`). |
 | `NEXUS_NIM_FALLBACK_ON_RATE_LIMIT` | Fall back to a simulated response after retries are exhausted (`false`). |
+| `NEXUS_NIM_AUTO_FALLBACK` | Fail over across same-tier free NIM models on 429/404/410/5xx (`true`). |
 | `NEXUS_EMBEDDING_MODEL` | Embedding model name (`text-embedding-3-large`). |
 | `NEXUS_EMBEDDING_BASE_URL` | Base URL for the embedding provider, for a local server. |
 | `NEXUS_EMBEDDING_DIMENSION` | Embedding vector width (`1536`); must match what the model actually returns. |

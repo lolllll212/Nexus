@@ -40,6 +40,8 @@ const NAV_LABELS = [
   'Asset Sync',
   'Workspace',
   'Dream & Self-Heal',
+  'Z3 & Entropy',
+  'ARTEX Lab',
   'LLM',
   'Agent',
   'MCP',

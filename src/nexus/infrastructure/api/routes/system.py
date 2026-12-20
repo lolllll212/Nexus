@@ -48,6 +48,10 @@ class DreamResponse(BaseModel):
     recall_hit_rate_before: float | None = None
     recall_hit_rate_after: float | None = None
     recall_delta: float | None = None
+    memory_entropy_before: float | None = None
+    memory_entropy_after: float | None = None
+    entropy_delta: float | None = None
+    errors: list[str] = Field(default_factory=list)
     compression: Any = None
     pruning: Any = None
     simulation: Any = None
@@ -66,6 +70,10 @@ class DreamLogEntry(BaseModel):
     recall_hit_rate_before: float | None = None
     recall_hit_rate_after: float | None = None
     recall_delta: float | None = None
+    memory_entropy_before: float | None = None
+    memory_entropy_after: float | None = None
+    entropy_delta: float | None = None
+    errors: list[str] = Field(default_factory=list)
     compression: Any = None
     pruning: Any = None
     simulation: Any = None
@@ -80,8 +88,11 @@ class SelfHealDiagnosticOut(BaseModel):
     reason: str = ""
     success_rate: float = 1.0
     use_count: int = 0
+    failure_count: int = 0
     self_generated: bool = False
     replacement_id: str | None = None
+    recent_errors: list[str] = Field(default_factory=list)
+    recommended_action: str = ""
 
 
 class SelfHealResponse(BaseModel):
@@ -91,10 +102,12 @@ class SelfHealResponse(BaseModel):
     tenant_id: str = "default"
     checked: int = 0
     threshold: float = 0.4
+    min_uses: int = 1
     regenerated: list[str] = Field(default_factory=list)
     healthy: list[str] = Field(default_factory=list)
     blocked: list[str] = Field(default_factory=list)
     failed: list[str] = Field(default_factory=list)
+    degraded_builtins: list[str] = Field(default_factory=list)
     denied_reason: str = ""
     started_at: str | None = None
     completed_at: str | None = None
@@ -128,6 +141,10 @@ def _dream_entry_from_payload(entry: dict[str, Any]) -> DreamLogEntry:
         recall_hit_rate_before=entry.get("recall_hit_rate_before"),
         recall_hit_rate_after=entry.get("recall_hit_rate_after"),
         recall_delta=entry.get("recall_delta"),
+        memory_entropy_before=entry.get("memory_entropy_before"),
+        memory_entropy_after=entry.get("memory_entropy_after"),
+        entropy_delta=entry.get("entropy_delta"),
+        errors=list(entry.get("errors") or []) if isinstance(entry.get("errors"), list) else [],
         compression=_phase_dict(entry.get("compression")),
         pruning=_phase_dict(entry.get("pruning")),
         simulation=_phase_dict(entry.get("simulation")),
