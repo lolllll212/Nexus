@@ -33,17 +33,33 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy source code and config
 COPY pyproject.toml .
 COPY src/ ./src/
+COPY config/ ./config/
 
 # Copy compiled production UI assets from Stage 1
 COPY --from=ui-builder /frontend/dist/ ./frontend/dist/
-COPY --from=ui-builder /frontend/dist/ ./frontend/
+
+# Run as an unprivileged user. The workspace stays writable because the agent's
+# file tools work inside it; /app/data is the durable state volume.
+RUN useradd --create-home --uid 10001 nexus \
+    && mkdir -p /app/data \
+    && chown -R nexus:nexus /app
 
 ENV PYTHONPATH=/app/src
 ENV PYTHONUNBUFFERED=1
+# One process: the default in-memory event bus and session state live in it.
+ENV WEB_CONCURRENCY=1
+ENV NEXUS_TODO_FILE=/app/data/todos.json
+
+USER nexus
+
+# Give uvicorn's shutdown the same window compose allows the container.
+STOPSIGNAL SIGTERM
 
 EXPOSE 8000
 
 HEALTHCHECK --interval=20s --timeout=5s --start-period=10s --retries=3 \
-  CMD curl -f http://localhost:8000/healthz || exit 1
+  CMD sh -c 'curl -f "http://localhost:${PORT:-8000}/healthz" || exit 1'
 
-CMD ["uvicorn", "nexus.infrastructure.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Honor $PORT (Render, Railway) and fall back to 8000 locally. One worker:
+# the default in-memory event bus and session state live in this process.
+CMD ["sh", "-c", "uvicorn nexus.infrastructure.api.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"]

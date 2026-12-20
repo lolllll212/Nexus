@@ -1,0 +1,356 @@
+/* ============================================================================
+   Settings — vertical section nav + honesty-first panels
+   ========================================================================== */
+
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+}
+
+.settings-layout {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+/* ── Section nav ─────────────────────────────────────────────────────────── */
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0.4rem;
+  background: var(--nx-surface);
+  border: 1px solid var(--nx-line);
+  border-radius: var(--nx-r-md);
+  position: sticky;
+  top: calc(var(--nx-header-h) + 0.85rem);
+}
+
+.settings-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.48rem 0.6rem;
+  border: 0;
+  border-radius: var(--nx-r-xs);
+  background: transparent;
+  color: var(--nx-ink-soft);
+  font: inherit;
+  font-size: var(--nx-text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-nav-item:hover {
+  background: var(--nx-surface-sunken);
+  color: var(--nx-ink);
+}
+
+.settings-nav-item.active {
+  background: var(--nx-accent-wash);
+  color: var(--nx-accent);
+  font-weight: 600;
+}
+
+/* ── Panel ───────────────────────────────────────────────────────────────── */
+.settings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1.25rem 1.35rem 1.4rem;
+  background: var(--nx-surface);
+  border: 1px solid var(--nx-line);
+  border-radius: var(--nx-r-md);
+  box-shadow: var(--nx-shadow-xs);
+  min-height: 340px;
+}
+
+.settings-panel h2 {
+  margin: 0;
+  font-size: var(--nx-text-lg);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--nx-ink);
+}
+
+.settings-hint {
+  margin: 0.4rem 0 1.1rem;
+  font-size: var(--nx-text-sm);
+  line-height: 1.6;
+  color: var(--nx-ink-muted);
+  max-width: var(--nx-measure);
+}
+
+.settings-hint code {
+  padding: 0.05rem 0.3rem;
+  border-radius: 4px;
+  background: var(--nx-surface-sunken);
+  border: 1px solid var(--nx-line-soft);
+  font-family: var(--nx-font-mono);
+  font-size: 0.74rem;
+  color: var(--nx-ink-soft);
+}
+
+.settings-hint em {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--nx-ink);
+}
+
+/* ── Connection status ───────────────────────────────────────────────────── */
+.settings-status {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.8rem 0.9rem;
+  margin-bottom: 1.2rem;
+  background: var(--nx-surface-sunken);
+  border: 1px solid var(--nx-line-soft);
+  border-radius: var(--nx-r-sm);
+}
+
+.settings-status-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--nx-ink-faint);
+}
+
+.settings-status-dot.ok {
+  background: var(--nx-success);
+  box-shadow: 0 0 0 3px var(--nx-success-wash);
+}
+
+.settings-status-dot.bad {
+  background: var(--nx-danger);
+  box-shadow: 0 0 0 3px var(--nx-danger-wash);
+}
+
+.settings-status > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-status strong {
+  display: block;
+  font-size: var(--nx-text-sm);
+  font-weight: 600;
+  color: var(--nx-ink);
+}
+
+.settings-status p {
+  margin: 0.15rem 0 0;
+  font-family: var(--nx-font-mono);
+  font-size: 0.72rem;
+  color: var(--nx-ink-muted);
+  overflow-wrap: anywhere;
+}
+
+/* ── Form ────────────────────────────────────────────────────────────────── */
+.settings-form {
+  max-width: 460px;
+}
+
+.settings-field-hint {
+  font-size: 0.72rem;
+  line-height: 1.5;
+  color: var(--nx-ink-faint);
+}
+
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.9rem;
+}
+
+/* ── Facts list ──────────────────────────────────────────────────────────── */
+.settings-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0;
+  max-width: 620px;
+}
+
+.settings-facts > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.45rem 0.1rem;
+  border-bottom: 1px solid var(--nx-line-soft);
+}
+
+.settings-facts > div:last-child {
+  border-bottom: 0;
+}
+
+.settings-facts dt {
+  font-size: var(--nx-text-sm);
+  color: var(--nx-ink-muted);
+  flex: none;
+}
+
+.settings-facts dd {
+  margin: 0;
+  font-size: var(--nx-text-sm);
+  font-weight: 500;
+  color: var(--nx-ink);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.settings-mono {
+  font-family: var(--nx-font-mono);
+  font-size: 0.74rem !important;
+  color: var(--nx-ink-soft) !important;
+}
+
+.settings-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.08rem 0.45rem;
+  border-radius: var(--nx-r-full);
+  background: var(--nx-accent-wash);
+  color: var(--nx-accent);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.settings-pill {
+  display: inline-block;
+  padding: 0.1rem 0.45rem;
+  border-radius: var(--nx-r-full);
+  background: var(--nx-surface-sunken);
+  border: 1px solid var(--nx-line);
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: capitalize;
+  color: var(--nx-ink-muted);
+}
+
+.settings-pill--ok {
+  background: var(--nx-success-wash);
+  border-color: color-mix(in srgb, var(--nx-success) 25%, transparent);
+  color: var(--nx-success);
+}
+
+.settings-pill--warn {
+  background: var(--nx-warning-wash);
+  border-color: color-mix(in srgb, var(--nx-warning) 25%, transparent);
+  color: var(--nx-warning);
+}
+
+/* ── Theme chooser ───────────────────────────────────────────────────────── */
+.theme-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  max-width: 520px;
+}
+
+.theme-option {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid var(--nx-line);
+  border-radius: var(--nx-r-sm);
+  background: var(--nx-surface);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--nx-dur-fast) var(--nx-ease),
+    background var(--nx-dur-fast) var(--nx-ease);
+}
+
+.theme-option:hover {
+  border-color: var(--nx-line-strong);
+  background: var(--nx-surface-sunken);
+}
+
+.theme-option.selected {
+  border-color: var(--nx-accent-soft);
+  background: var(--nx-accent-wash);
+}
+
+.theme-option > svg {
+  flex: none;
+  color: var(--nx-accent);
+}
+
+.theme-swatch {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--nx-r-sm);
+  border: 1px solid var(--nx-line);
+}
+
+.theme-swatch--light {
+  background: linear-gradient(135deg, #faf7f2 0%, #f1eae0 60%, #c46a3f 140%);
+}
+
+.theme-swatch--dark {
+  background: linear-gradient(135deg, #1a1815 0%, #24211d 60%, #d98b5f 140%);
+}
+
+.theme-option-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.theme-option-body strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: var(--nx-text-sm);
+  font-weight: 600;
+  color: var(--nx-ink);
+}
+
+.theme-option-body span {
+  font-size: 0.72rem;
+  line-height: 1.45;
+  color: var(--nx-ink-muted);
+}
+
+/* ── Responsive ──────────────────────────────────────────────────────────── */
+@media (max-width: 860px) {
+  .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-nav {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .settings-nav-item {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 560px) {
+  .settings-facts > div {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.15rem;
+  }
+
+  .settings-facts dd {
+    text-align: left;
+  }
+}

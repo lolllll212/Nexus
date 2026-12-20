@@ -19,12 +19,23 @@ from typing import Any
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
+from nexus.domain.exceptions import LLMRateLimitError, LLMUnavailableError
 from nexus.infrastructure.api.dependencies import get_container, require_identity
 from nexus.infrastructure.api.routes.nim import _get_nim_provider
 from nexus.infrastructure.di.container import Container
 
 logger = logging.getLogger("nexus.coding_assistant")
 router = APIRouter(prefix="/api/coding", tags=["coding_assistant"], dependencies=[Depends(require_identity)])
+
+# What the route says when the model could not be reached. The tool telemetry
+# below it is real; the model produced nothing, and saying so is the point.
+# (A provider that answers with its offline simulation instead would put a
+# generic plan in the transcript as if it were the model's answer.)
+_MODEL_UNAVAILABLE_NOTE = (
+    "The coding model was briefly unavailable - the provider could not be reached, "
+    "so no code was generated and nothing was changed. The tool results below are "
+    "what actually ran."
+)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -62,7 +73,7 @@ class CodingChatRequest(BaseModel):
     prompt: str
     messages: list[CodingChatMessage] | None = None
     session_id: str | None = None
-    model: str | None = "meta/llama-3.3-70b-instruct"
+    model: str | None = "nvidia/nemotron-3.5-lightning-30b-a3b"
     enable_web_search: bool = True
     enable_code_exec: bool = True
     enable_github: bool = True
@@ -286,18 +297,35 @@ async def coding_chat(
     if req.model:
         nim_provider.model = req.model
 
+    model_unavailable = False
     try:
         raw_response = await nim_provider.complete(
             messages=llm_messages,
             temperature=req.temperature,
             max_tokens=req.max_tokens,
         )
+    except (LLMUnavailableError, LLMRateLimitError) as exc:
+        # The model could not be reached (rate limit, network, provider error).
+        # The tools above already ran, so return their telemetry with an honest
+        # note instead of a 5xx - and instead of a simulated plan, which would
+        # read as the model's answer.
+        logger.warning("Coding assistant model unavailable: %s", exc)
+        raw_response = ""
+        model_unavailable = True
     finally:
         nim_provider.model = original_model
 
     # Parse thinking block
     thinking, main_content = _extract_thinking(raw_response)
-    if not thinking:
+    if model_unavailable:
+        thinking = (
+            f"1. Problem Formulation: Analyzed requirement '{prompt[:80]}'.\n"
+            f"2. Tool Integration: Evaluated {len(tools_used)} tool executions.\n"
+            "3. Model Availability: the provider could not be reached, so the model "
+            "produced no code. The tool results below are what actually ran."
+        )
+        main_content = _MODEL_UNAVAILABLE_NOTE
+    elif not thinking:
         thinking = (
             f"1. Problem Formulation: Analyzed requirement '{prompt[:80]}'.\n"
             f"2. Architecture & Design: Selecting optimal algorithms, idioms, and edge-case handling.\n"
@@ -362,7 +390,7 @@ async def coding_chat(
         thinking=thinking,
         tools_used=tools_used,
         artifacts=artifacts,
-        model=req.model or "meta/llama-3.3-70b-instruct",
+        model=req.model or "nvidia/nemotron-3.5-lightning-30b-a3b",
         duration_seconds=duration,
     )
 

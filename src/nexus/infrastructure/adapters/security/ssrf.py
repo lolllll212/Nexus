@@ -27,12 +27,30 @@ BLOCKED_IP_STRINGS = {
 }
 
 
+def _unwrap_ipv4_mapped(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    """Unwrap IPv4-mapped IPv6 addresses (::ffff:0:0/96, 64:ff9b::/96) to their IPv4 form."""
+    if isinstance(ip, ipaddress.IPv6Address):
+        # Check for IPv4-mapped (::ffff:0:0/96)
+        if ip.ipv4_mapped is not None:
+            return ip.ipv4_mapped
+        # 64:ff9b::/96 (IPv4-translatable, RFC 6052) - extract embedded IPv4
+        # Prefix is 12 bytes (96 bits): 00:64:ff:9b:00:00:00:00:00:00:00:00
+        if ip.packed[:12] == bytes([0x00, 0x64, 0xFF, 0x9B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]):
+            # Last 4 bytes (bytes 12-15) are the embedded IPv4 address
+            return ipaddress.IPv4Address(ip.packed[12:16])
+    return ip
+
+
 def is_safe_ip(ip_str: str) -> bool:
     """Return True if the IP address is globally routable and safe from SSRF."""
     try:
         ip = ipaddress.ip_address(ip_str)
         if ip_str in BLOCKED_IP_STRINGS:
             return False
+        # Unwrap IPv4-mapped/embedded IPv6 addresses before checking
+        ip = _unwrap_ipv4_mapped(ip)
         if ip.is_loopback:
             return False
         if ip.is_private:
@@ -147,19 +165,45 @@ class PinnedHTTPHandler(urllib.request.HTTPHandler):
         super().__init__()
         self.pinned_ip = pinned_ip
         self.original_host = original_host
+        # Format pinned IP for HTTPConnection (bracket IPv6 addresses)
+        self._connect_host = self._format_connect_host(pinned_ip)
+
+    def _format_connect_host(self, ip: str) -> str:
+        """Format IP for http.client connection - bracket IPv6 addresses."""
+        try:
+            ipaddress.ip_address(ip)
+            if ":" in ip and not ip.startswith("["):
+                # IPv6 address - bracket it
+                return f"[{ip}]"
+        except ValueError:
+            pass
+        return ip
 
     def http_open(self, req):
         return self.do_open(self._build_connection, req)
 
     def _build_connection(self, host, timeout=30, **kwargs):
         port = None
-        if ":" in host:
+        # Properly parse host:port, handling IPv6 addresses
+        # IPv6 addresses are bracketed: [2001:db8::1]:80
+        if host.startswith("["):
+            # IPv6 with port: [addr]:port
+            bracket_end = host.find("]")
+            if bracket_end != -1 and len(host) > bracket_end + 1 and host[bracket_end + 1] == ":":
+                port_str = host[bracket_end + 2 :]
+                try:
+                    port = int(port_str)
+                except ValueError:
+                    pass
+        elif ":" in host and host.count(":") == 1:
+            # IPv4 or hostname with port (single colon)
             _, port_str = host.split(":", 1)
             try:
                 port = int(port_str)
             except ValueError:
                 pass
-        return http.client.HTTPConnection(self.pinned_ip, port=port, timeout=timeout, **kwargs)
+        # For IPv6 without port (multiple colons, no brackets), no port to extract
+        return http.client.HTTPConnection(self._connect_host, port=port, timeout=timeout, **kwargs)
 
 
 class PinnedHTTPSHandler(urllib.request.HTTPSHandler):
@@ -169,6 +213,19 @@ class PinnedHTTPSHandler(urllib.request.HTTPSHandler):
         super().__init__()
         self.pinned_ip = pinned_ip
         self.original_host = original_host
+        # Format pinned IP for HTTPConnection (bracket IPv6 addresses)
+        self._connect_host = self._format_connect_host(pinned_ip)
+
+    def _format_connect_host(self, ip: str) -> str:
+        """Format IP for http.client connection - bracket IPv6 addresses."""
+        try:
+            ipaddress.ip_address(ip)
+            if ":" in ip and not ip.startswith("["):
+                # IPv6 address - bracket it
+                return f"[{ip}]"
+        except ValueError:
+            pass
+        return ip
 
     def https_open(self, req):
         return self.do_open(self._build_connection, req)
@@ -178,17 +235,35 @@ class PinnedHTTPSHandler(urllib.request.HTTPSHandler):
 
         port = None
         hostname = self.original_host
-        if ":" in hostname:
+        # Parse original_host for port (handle IPv6)
+        if hostname.startswith("["):
+            bracket_end = hostname.find("]")
+            if bracket_end != -1 and len(hostname) > bracket_end + 1 and hostname[bracket_end + 1] == ":":
+                hostname = hostname[: bracket_end + 1]  # Keep bracketed IPv6
+            elif ":" in hostname:
+                hostname = hostname.split(":", 1)[0]
+        elif ":" in hostname and hostname.count(":") == 1:
             hostname = hostname.split(":", 1)[0]
-        if ":" in host:
+
+        # Parse host for port (handle IPv6)
+        if host.startswith("["):
+            bracket_end = host.find("]")
+            if bracket_end != -1 and len(host) > bracket_end + 1 and host[bracket_end + 1] == ":":
+                port_str = host[bracket_end + 2 :]
+                try:
+                    port = int(port_str)
+                except ValueError:
+                    pass
+        elif ":" in host and host.count(":") == 1:
             _, port_str = host.split(":", 1)
             try:
                 port = int(port_str)
             except ValueError:
                 pass
+
         context = ssl.create_default_context()
         conn = http.client.HTTPSConnection(
-            self.pinned_ip, port=port, timeout=timeout, context=context, **kwargs
+            self._connect_host, port=port, timeout=timeout, context=context, **kwargs
         )
         orig_connect = conn.connect
 

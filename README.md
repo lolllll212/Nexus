@@ -1,25 +1,27 @@
 <div align="center">
 
-# NEXUS &bull; AI WORKSHOP OS
+# NEXUS • Autonomous Cognitive Architecture
 
-### Autonomous Cognitive Architecture &bull; Second Brain OS &bull; Claude Coding Studio
-
-**Deep ReAct Reasoning &bull; NVIDIA NIM Acceleration &bull; Recursive Self-Evolution &bull; Subconscious Dreaming**
+### Dual-Loop Cortex/Subcortex • NVIDIA NIM Acceleration • Recursive Self-Evolution • CRDT State Sync
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![React 19](https://img.shields.io/badge/react-19.3-61dafb.svg)](https://react.dev/)
-[![Tailwind CSS v4](https://img.shields.io/badge/tailwindcss-v4.0-38bdf8.svg)](https://tailwindcss.com/)
-[![NVIDIA NIM](https://img.shields.io/badge/NVIDIA-NIM%20Ready-76b900.svg)](https://developer.nvidia.com/nim)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Tests Passing](https://img.shields.io/badge/tests-735%20passed-brightgreen)](#testing)
+[![Node 22+](https://img.shields.io/badge/node-22+-green.svg)](https://nodejs.org/)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![Tests: 735+ passing](https://img.shields.io/badge/tests-735%2B%20passing-brightgreen)](#testing)
+[![Architecture: Hexagonal](https://img.shields.io/badge/architecture-hexagonal-orange)](#system-architecture)
+[![CI](https://github.com/lolllll212/Nexus/actions/workflows/ci.yml/badge.svg)](https://github.com/lolllll212/Nexus/actions/workflows/ci.yml)
 
 </div>
 
 ---
 
-## Overview
+## Elevator Pitch
 
-**NEXUS** is an enterprise-grade autonomous AI cognitive operating system built on strict hexagonal architecture (ports & adapters). It merges high-velocity interactive reasoning (**The Cortex**) with continuous background memory consolidation and synthesis (**The Subcortex**).
+**NEXUS** is an autonomous AI cognitive operating system that merges high-velocity interactive reasoning (**The Cortex**) with continuous background memory consolidation and synthesis (**The Subcortex**). It features a strict hexagonal architecture (ports & adapters), 20+ built-in tools, recursive self-evolution via tool synthesis, and enterprise-grade security (SSRF guard, fail-closed autonomy, RBAC). Deploy locally with zero external dependencies or scale to production with Docker Compose (Redis, Neo4j, Qdrant, Celery).
+
+---
+
+## Overview
 
 The system features four dedicated spatial operating modes and interconnected frontend experiences:
 0. **PRIMARY WORKSPACE DASHBOARD (Light-Canvas Interface)**: The app's front door — a premium off-white (`#F9FAFB`) light-mode workspace with a fixed thin line-art navigation rail, the "Hi Nixtio, Ready to Achieve Great Things?" header, an animated onboarding hero (a friendly 3D robot companion, NIX-7, inside a floating translucent chat bubble), and a three-card feature matrix (Fast Start · orange geometric icon, Collaborate with Team · multi-colored collaborative grid, Planning · blue application calendar). The **Advanced System Cockpit** floats at the bottom: a dark graphite (`#0B0F19`) pill console with a textarea and four integrated action chips — **Deep Research** (`POST /api/research/execute`, dark-cyan border + background execution stream), **Make an Image** (`POST /api/workspace/image`, procedural art engine), **Search** (`POST /api/workspace/search`, unified multi-modal retrieval), and **Create music** (`POST /api/workspace/music`, generative WAV synthesis). While the server works, the console renders an active dual-layer cyan + violet pulse aura visualising the live `THINKING` / `STREAMING` states. The console also takes **whisper-flow voice input** (mic button; live Web Speech transcription with an amplitude-reactive flowing-ribbon canvas that breathes with your voice, and a real MediaRecorder → `POST /api/audio/stt` fallback) and **multimodal attachments** — images, video, audio and documents staged via picker, drag-and-drop or paste, then really uploaded (images/video/docs → `POST /api/multimodal/process`, audio → `POST /api/audio/stt`) with a rich perception dossier in the result sheet.
@@ -610,4 +612,4 @@ pytest tests/unit/test_production_hardening.py -v
 
 ## License
 
-MIT &copy; 2026 lolllll212/Nexus contributors.
+Apache 2.0 © 2026 NEXUS contributors.

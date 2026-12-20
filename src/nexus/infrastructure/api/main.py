@@ -34,29 +34,42 @@ from nexus.domain.exceptions import (
 )
 from nexus.infrastructure.api.dependencies import get_container
 from nexus.infrastructure.api.routes import (
+    a2a,
     ai_feedback,
     analyze,
+    artex,
     audio,
     chat,
     coding,
     coding_assistant,
+    computer_use,
+    costs,
+    developer,
     goals,
     graph,
     history,
     integrations,
+    llm,
     mcp,
     memory,
     models,
     multimodal,
     nim,
+    openai_compat,
+    process_supervisor,
+    projects,
+    prompts,
+    rea,
     research,
     swarm,
     system,
     telemetry,
     tools,
+    trust,
     workflows,
     workspace,
 )
+from nexus.infrastructure.api.routes import dashboard as dashboard_routes
 from nexus.infrastructure.di.container import Config, Container
 
 
@@ -150,6 +163,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     app.include_router(chat.router)
     app.include_router(ai_feedback.router)
     app.include_router(history.router)
+    app.include_router(dashboard_routes.router)
     app.include_router(models.router)
     app.include_router(goals.router)
     app.include_router(goals.autonomy_router)
@@ -158,10 +172,14 @@ def create_app(config: Config | None = None) -> FastAPI:
     app.include_router(tools.router)
     app.include_router(system.router)
     app.include_router(coding.router)
+    app.include_router(computer_use.router)
+    app.include_router(developer.router)
     app.include_router(graph.router)
     app.include_router(analyze.router)
+    app.include_router(artex.router)
     app.include_router(nim.router)
     app.include_router(integrations.router)
+    app.include_router(llm.router)
     app.include_router(research.router)
     app.include_router(workflows.router)
     app.include_router(audio.router)
@@ -169,7 +187,16 @@ def create_app(config: Config | None = None) -> FastAPI:
     app.include_router(coding_assistant.router)
     app.include_router(multimodal.router)
     app.include_router(mcp.router)
+    app.include_router(a2a.router)
+    app.include_router(trust.router)
     app.include_router(workspace.router)
+    app.include_router(rea.router)
+    app.include_router(costs.router)
+    app.include_router(prompts.router)
+    app.include_router(projects.router)
+    app.include_router(process_supervisor.router)
+    # OpenAI-compatible surface: any OpenAI client can point at NEXUS.
+    app.include_router(openai_compat.router)
 
     @app.api_route("/healthz", methods=["GET", "HEAD"], tags=["meta"], include_in_schema=False)
     async def healthz() -> dict:

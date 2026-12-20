@@ -1,11 +1,13 @@
 """API routes for NEXUS."""
 
 from nexus.infrastructure.api.routes import (
+    a2a,
     analyze,
     audio,
     chat,
     coding,
     coding_assistant,
+    computer_use,
     goals,
     graph,
     integrations,
@@ -13,20 +15,24 @@ from nexus.infrastructure.api.routes import (
     memory,
     multimodal,
     nim,
+    rea,
     research,
     swarm,
     system,
     telemetry,
     tools,
+    trust,
     workflows,
 )
 
 __all__ = [
+    "a2a",
     "analyze",
     "audio",
     "chat",
     "coding",
     "coding_assistant",
+    "computer_use",
     "goals",
     "graph",
     "integrations",
@@ -34,10 +40,12 @@ __all__ = [
     "memory",
     "multimodal",
     "nim",
+    "rea",
     "research",
     "swarm",
     "system",
     "telemetry",
     "tools",
+    "trust",
     "workflows",
 ]

@@ -12,12 +12,20 @@
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=JetBrains+Mono:wght@300;400;500;700&display=swap" rel="stylesheet">
 <style>
   :root {
-    --bg: #020408;
-    --cyan: #00f0ff;
-    --mint: #7dffd9;
-    --amber: #facc15;
-    --line: rgba(0, 240, 255, 0.16);
-    --glass: rgba(8, 18, 28, 0.72);
+    --bg: #070709;
+    --panel: #0f0f12;
+    --line: #23232b;
+    --line-hover: #33333d;
+    --text: #e8e8ed;
+    --text-muted: #9aa0a8;
+    --code-text: #e8e8ed;
+    --accent: #f59e0b;
+    --accent-hover: #d97706;
+    --success: #10b981;
+    --success-muted: #34d399;
+    --warning: #ef4444;
+    --glass: rgba(15, 15, 18, 0.72);
+    --ink: #161619;
   }
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { height: 100%; }
@@ -39,65 +47,66 @@
   header {
     display: flex; align-items: center; justify-content: space-between;
     padding: 12px 22px; border-bottom: 1px solid var(--line);
-    backdrop-filter: blur(14px); background: rgba(2, 6, 12, 0.6);
+    backdrop-filter: blur(14px); background: var(--glass);
   }
   .wordmark {
     font-family: 'Chakra Petch', sans-serif; font-weight: 700;
-    font-size: 16px; letter-spacing: .34em; color: #eafff8;
+    font-size: 16px; letter-spacing: .34em; color: #e8e8ed;
   }
   .wordmark small { display: block; font-family: 'JetBrains Mono', monospace; font-weight: 400;
-    font-size: 8.5px; letter-spacing: .3em; color: rgba(125,255,217,.5); margin-top: 2px; }
+    font-size: 8.5px; letter-spacing: .3em; color: #9aa0a8; margin-top: 2px; }
   .hud-right { display: flex; align-items: center; gap: 12px; }
-  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: #37474f; flex-shrink: 0; }
-  .status-dot.on { background: var(--mint); box-shadow: 0 0 10px var(--mint); animation: pulse 2s infinite; }
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: #33333d; flex-shrink: 0; }
+  .status-dot.on { background: var(--success-muted); box-shadow: 0 0 10px var(--success-muted); animation: pulse 2s infinite; }
   @keyframes pulse { 50% { opacity: .55; } }
   .model-pick {
     display: flex; align-items: center; gap: 9px; padding: 7px 12px;
-    background: rgba(8,18,28,.6); border: 1px solid var(--line); border-radius: 11px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 11px;
   }
   #model-pick {
     appearance: none; -webkit-appearance: none; background: transparent; border: none; outline: none;
-    color: #d9fbff; font-family: 'JetBrains Mono', monospace; font-size: 10.5px; letter-spacing: .06em;
+    color: #e8e8ed; font-family: 'JetBrains Mono', monospace; font-size: 10.5px; letter-spacing: .06em;
     cursor: pointer; max-width: 240px;
   }
-  #model-pick option, #model-pick optgroup { background: #071019; color: #d9fbff; }
-  .hud-link { color: #628793; text-decoration: none; font-size: 9.5px; letter-spacing: .2em;
+  #model-pick option, #model-pick optgroup { background: #161619; color: #e8e8ed; }
+  .hud-link { color: #9aa0a8; text-decoration: none; font-size: 9.5px; letter-spacing: .2em;
     padding: 8px 11px; border-radius: 9px; transition: all .2s; }
-  .hud-link:hover { color: var(--cyan); background: rgba(0,240,255,.06); }
+  .hud-link:hover { color: var(--accent); background: rgba(245,158,11,.1); }
+  .hud-link.on { color: var(--accent); background: rgba(245,158,11,.08); border: 1px solid rgba(33,33,43,1); }
 
   /* NIM key row (shown only when a NIM model is picked without a key) */
   #key-row {
     display: flex; align-items: center; gap: 10px; padding: 9px 22px;
-    border-bottom: 1px solid rgba(250,204,21,.22); background: rgba(38,30,4,.5);
-    font-size: 10px; letter-spacing: .18em; color: var(--amber);
+    border-bottom: 1px solid #33333d;
+    font-size: 10px; letter-spacing: .18em; color: var(--accent);
   }
   #key-row input {
-    flex: 1; max-width: 360px; background: rgba(0,0,0,.4); border: 1px solid rgba(250,204,21,.3);
-    border-radius: 8px; outline: none; color: #ffe9a3; font-family: 'JetBrains Mono', monospace;
+    flex: 1; max-width: 360px; background: #161619; border: 1px solid #33333d;
+    border-radius: 8px; outline: none; color: #f59e0b; font-family: 'JetBrains Mono', monospace;
     font-size: 11px; padding: 7px 10px;
   }
   #key-row button {
     cursor: pointer; font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .18em;
-    padding: 7px 14px; border-radius: 8px; border: 1px solid rgba(250,204,21,.4);
-    background: rgba(250,204,21,.12); color: var(--amber);
+    padding: 7px 14px; border-radius: 8px; border: 1px solid #33333d;
+    background: rgba(245,158,11,.1); color: var(--accent);
   }
-  #key-row button.ghost { background: transparent; border-color: rgba(125,255,217,.25); color: #7a95a1; }
+  #key-row button.ghost { background: transparent; border-color: #33333d; color: #9aa0a8; }
 
   /* ── Stream ─────────────────────────────────────────────── */
   #stream { flex: 1; overflow-y: auto; padding: 34px 24px 12px; scroll-behavior: smooth; overscroll-behavior: contain; scrollbar-gutter: stable; }
   #stream::-webkit-scrollbar { width: 8px; }
-  #stream::-webkit-scrollbar-thumb { background: rgba(0,240,255,.14); border-radius: 8px; }
+  #stream::-webkit-scrollbar-thumb { background: rgba(33,33,43,1); border-radius: 8px; }
 
   #intro { max-width: 860px; margin: 4vh auto 0; text-align: center; transition: opacity .5s, transform .5s; }
   #intro.gone { opacity: 0; transform: translateY(-24px); pointer-events: none; height: 0; margin: 0; overflow: hidden; }
-  #intro .over { font-size: 10.5px; letter-spacing: .42em; color: var(--mint); opacity: .8; }
+  #intro .over { font-size: 10.5px; letter-spacing: .42em; color: var(--success-muted); opacity: .8; }
   #intro h1 {
     font-family: 'Chakra Petch', sans-serif; font-weight: 700; letter-spacing: .1em;
     font-size: clamp(38px, 7vw, 84px); line-height: 1.02; margin: 18px 0 14px;
-    background: linear-gradient(180deg, #eafff8 55%, rgba(0,240,255,.75));
+    background: linear-gradient(180deg, #e8e8ed 55%, rgba(245,158,11,.4));
     -webkit-background-clip: text; background-clip: text; color: transparent;
   }
-  #intro p { max-width: 520px; margin: 0 auto; font-size: 12px; line-height: 1.9; color: #7a95a1; }
+  #intro p { max-width: 520px; margin: 0 auto; font-size: 12px; line-height: 1.9; color: #9aa0a8; }
 
   .wrap { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
   .row { display: flex; }
@@ -109,24 +118,28 @@
   }
   @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
   .row.user .bubble {
-    background: rgba(0, 240, 255, 0.09); border: 1px solid rgba(0,240,255,.32);
-    color: #d9fbff; border-bottom-right-radius: 5px; box-shadow: 0 6px 24px rgba(0,240,255,.08);
+    background: rgba(0, 240, 255, 0.09); border: 1px solid rgba(33,33,43,1);
+    color: #e8e8ed; border-bottom-right-radius: 5px; box-shadow: 0 6px 24px #1a1a20;
   }
   .row.bot .bubble {
-    background: var(--glass); border: 1px solid var(--line); color: #cfe9e4;
+    background: var(--glass); border: 1px solid var(--line); color: #d8d8dd;
     border-bottom-left-radius: 5px; box-shadow: 0 10px 34px rgba(0,0,0,.5);
   }
-  .meta { font-size: 9px; letter-spacing: .22em; color: #54707c; margin-bottom: 7px; display: flex; gap: 10px; align-items: center; }
+  .meta { font-size: 9px; letter-spacing: .22em; color: #73737e; margin-bottom: 7px; display: flex; gap: 10px; align-items: center; }
   .row.user .meta { justify-content: flex-end; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
   .chip {
     font-size: 9px; letter-spacing: .14em; padding: 4px 9px; border-radius: 999px;
-    border: 1px solid rgba(125,255,217,.28); color: var(--mint); background: rgba(125,255,217,.05);
+    border: 1px solid #33333d; color: var(--success-muted); background: #1a1a20;
   }
-  .chip.tool { border-color: rgba(0,240,255,.3); color: var(--cyan); background: rgba(0,240,255,.05); }
+  .chip.tool { border-color: rgba(33,33,43,1); color: var(--accent); background: #1a1a20; }
+  .chip.tool.rea { border-color: rgba(0,240,255,.35); color: #7dffd9; background: #0b1a1c; }
+  .chip.tool.blueprint { border-color: rgba(168,85,247,.35); color: #c9a8ff; background: #17101f; }
+  .chip.stat { border-color: #33333d; color: #d8d8dd; background: #161619; }
+  .chip.stat .val { font-weight: 700; color: #f59e0b; }
 
   .typing { display: inline-flex; gap: 5px; padding: 4px 2px; }
-  .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--mint); animation: blink 1.2s infinite; }
+  .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--success-muted); animation: blink 1.2s infinite; }
   .typing i:nth-child(2) { animation-delay: .18s; }
   .typing i:nth-child(3) { animation-delay: .36s; }
   @keyframes blink { 0%, 70%, 100% { opacity: .25; transform: none; } 35% { opacity: 1; transform: translateY(-3px); } }
@@ -136,64 +149,64 @@
   .qp {
     cursor: pointer; display: flex; align-items: baseline; gap: 8px;
     padding: 7px 13px; border-radius: 10px; font-size: 10.5px; letter-spacing: .05em;
-    color: #7a95a1; background: rgba(8,18,28,.4); border: 1px solid rgba(0,240,255,.1);
+    color: #9aa0a8; var(--panel)
     transition: all .2s; user-select: none;
   }
-  .qp:hover { color: #eafff8; border-color: rgba(0,240,255,.4); transform: translateY(-1px); }
-  .qp .no { font-size: 8.5px; color: var(--cyan); letter-spacing: .2em; opacity: .8; }
+  .qp:hover { color: #e8e8ed; border-color: rgba(33,33,43,1); transform: translateY(-1px); }
+  .qp .no { font-size: 8.5px; color: var(--accent); letter-spacing: .2em; opacity: .8; }
 
   /* ── Composer ───────────────────────────────────────────── */
   #composer {
     padding: 14px 24px 22px; border-top: 1px solid var(--line);
-    background: rgba(2, 6, 12, 0.72); backdrop-filter: blur(14px);
+    background: var(--glass); backdrop-filter: blur(14px);
   }
   .bar { max-width: 860px; margin: 0 auto; display: flex; align-items: flex-end; gap: 10px;
-    background: rgba(8,18,28,.7); border: 1px solid var(--line); border-radius: 18px; padding: 10px 12px; }
-  .bar:focus-within { border-color: rgba(0,240,255,.5); box-shadow: 0 0 24px rgba(0,240,255,.12); }
+    var(--glass) padding: 10px 12px; }
+  .bar:focus-within { border-color: rgba(33,33,43,1); box-shadow: 0 0 24px rgba(245,158,11,.08); }
   #input {
     flex: 1; background: transparent; border: none; outline: none; resize: none;
-    color: #eafff8; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; line-height: 1.6;
+    color: #e8e8ed; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; line-height: 1.6;
     max-height: 140px; padding: 6px 4px;
   }
   #input::placeholder { color: #4d6570; }
   .icon-btn {
     width: 38px; height: 38px; border-radius: 12px; display: flex; align-items: center; justify-content: center;
-    background: rgba(255,255,255,.04); border: 1px solid var(--line); color: #7a95a1;
+    background: rgba(255,255,255,.04); border: 1px solid var(--line); color: #9aa0a8;
     cursor: pointer; transition: all .2s; flex-shrink: 0; font-size: 14px;
   }
-  .icon-btn:hover { color: var(--cyan); border-color: rgba(0,240,255,.4); }
+  .icon-btn:hover { color: var(--accent); border-color: rgba(33,33,43,1); }
   .icon-btn.rec { color: #ff6b6b; border-color: rgba(255,107,107,.5); box-shadow: 0 0 14px rgba(255,80,80,.3); animation: pulse 1.1s infinite; }
-  .icon-btn.on { color: var(--mint); border-color: rgba(125,255,217,.5); }
+  .icon-btn.on { color: var(--success-muted); border-color: #9aa0a8; }
   #send {
     height: 38px; padding: 0 20px; border-radius: 12px; border: none; cursor: pointer;
     font-family: 'Chakra Petch', sans-serif; font-weight: 700; font-size: 11.5px; letter-spacing: .22em;
-    color: #001318; background: linear-gradient(90deg, var(--cyan), var(--mint));
-    box-shadow: 0 0 22px rgba(0,240,255,.3); transition: all .2s; flex-shrink: 0;
+    color: #001318; background: linear-gradient(90deg, var(--accent), var(--success-muted));
+    box-shadow: 0 0 22px rgba(33,33,43,1); transition: all .2s; flex-shrink: 0;
   }
   #send:hover { filter: brightness(1.12); }
   #send:disabled { opacity: .35; cursor: not-allowed; box-shadow: none; }
   .hint { max-width: 860px; margin: 8px auto 0; text-align: center; font-size: 9px; letter-spacing: .2em; color: #3f545e; }
-  .hint b { color: #628793; font-weight: 500; }
+  .hint b { color: #9aa0a8; font-weight: 500; }
 
   /* ── Claude/Gemini-style reasoning accordion (overrides shared/hud.css) ── */
   .bubble { position: relative; }
-  .bubble .thinking-block { margin: 2px 0 10px; padding: 0; border: 1px solid rgba(0,240,255,.14); background: rgba(0,240,255,.03); border-radius: 10px; overflow: hidden; text-align: left; }
-  .thinking-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; user-select: none; font-size: 9px; letter-spacing: .2em; text-transform: uppercase; color: rgba(125,255,217,.55); }
-  .thinking-head:hover { color: var(--mint); background: rgba(125,255,217,.05); }
-  .thinking-head .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 8px var(--mint); animation: pulse 1.6s infinite; }
-  .thinking-head .dur { color: #54707c; letter-spacing: .1em; }
-  .thinking-head .chev { margin-left: auto; transition: transform .25s; font-size: 9px; color: rgba(125,255,217,.5); }
+  .bubble .thinking-block { margin: 2px 0 10px; padding: 0; border: 1px solid rgba(33,33,43,1); background: #1a1a20; border-radius: 10px; overflow: hidden; text-align: left; }
+  .thinking-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; user-select: none; font-size: 9px; letter-spacing: .2em; text-transform: uppercase; color: #9aa0a8; }
+  .thinking-head:hover { color: var(--success-muted); background: #1a1a20; }
+  .thinking-head .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success-muted); box-shadow: 0 0 8px var(--success-muted); animation: pulse 1.6s infinite; }
+  .thinking-head .dur { color: #73737e; letter-spacing: .1em; }
+  .thinking-head .chev { margin-left: auto; transition: transform .25s; font-size: 9px; color: #9aa0a8; }
   .thinking-block.open .chev { transform: rotate(90deg); }
   .thinking-body { max-height: 0; opacity: 0; overflow-y: auto; padding: 0 12px; font-size: 10px; line-height: 1.65; color: #5a6b62; white-space: pre-wrap; word-break: break-word; transition: max-height .3s ease, opacity .3s ease, padding .3s ease; }
   .thinking-block.open .thinking-body { max-height: 150px; opacity: 1; padding: 2px 12px 10px; }
   /* copy action (appears on hover, like Claude/Gemini) */
-  .copy-btn { position: absolute; top: 8px; right: 10px; border: 1px solid var(--line); background: rgba(8,18,28,.7); color: #628793; border-radius: 7px; font-size: 9px; padding: 3px 8px; cursor: pointer; opacity: 0; transition: all .2s; }
+  .copy-btn { position: absolute; top: 8px; right: 10px; border: 1px solid var(--line); background: var(--glass); color: #9aa0a8; border-radius: 7px; font-size: 9px; padding: 3px 8px; cursor: pointer; opacity: 0; transition: all .2s; }
   .bubble:hover .copy-btn { opacity: 1; }
-  .copy-btn:hover { color: var(--cyan); border-color: rgba(0,240,255,.4); }
+  .copy-btn:hover { color: var(--accent); border-color: rgba(33,33,43,1); }
   /* composer capsule: violet->cyan pulse while busy / listening */
   .bar.processing { border-color: rgba(224,86,253,.55); animation: capsulePulse 1.5s ease-in-out infinite; }
-  .bar.listening { border-color: rgba(0,240,255,.65); animation: capsulePulse 1.5s ease-in-out infinite; }
-  @keyframes capsulePulse { 0%,100% { box-shadow: 0 0 14px rgba(224,86,253,.18); } 50% { box-shadow: 0 0 26px rgba(0,240,255,.30); } }
+  .bar.listening { border-color: rgba(33,33,43,1); animation: capsulePulse 1.5s ease-in-out infinite; }
+  @keyframes capsulePulse { 0%,100% { box-shadow: 0 0 14px rgba(245,158,11,.18); } 50% { box-shadow: 0 0 26px rgba(33,33,43,1); } }
   /* shimmer thinking text */
   .shimmer { background: linear-gradient(90deg, #5a6b62 25%, #9fd8cc 50%, #5a6b62 75%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmerMove 1.8s linear infinite; }
   @keyframes shimmerMove { from { background-position: 200% 0; } to { background-position: -200% 0; } }
@@ -203,25 +216,461 @@
   #stop[hidden], #jump-latest[hidden] { display: none; }
   #jump-latest {
     position: absolute; right: 24px; bottom: 154px; z-index: 6; cursor: pointer;
-    padding: 8px 12px; border-radius: 999px; border: 1px solid rgba(0,240,255,.45);
-    background: rgba(4,18,24,.92); color: #d9fbff; font-family: 'JetBrains Mono', monospace;
+    padding: 8px 12px; border-radius: 999px; border: 1px solid rgba(33,33,43,1);
+    background: rgba(4,18,24,.92); color: #e8e8ed; font-family: 'JetBrains Mono', monospace;
     font-size: 9.5px; letter-spacing: .14em; box-shadow: 0 10px 28px rgba(0,0,0,.45);
   }
   button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible {
-    outline: 2px solid var(--cyan); outline-offset: 2px;
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+
+  /* Accessibility: visually hidden but accessible to screen readers */
+  .visually-hidden {
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px !important;
+    padding: 0 !important;
+    margin: -1px !important;
+    overflow: hidden !important;
+    clip: rect(0, 0, 0, 0) !important;
+    white-space: nowrap !important;
+    border: 0 !important;
   }
 
   @media (max-width: 640px) {
     header { padding: 14px 16px; } #stream { padding: 20px 14px 8px; }
     .bubble { max-width: 92%; } #composer { padding: 10px 14px 16px; }
   }
+
+  /* ── Sub-task / Tool Call Visualization (Claude-style) ── */
+  .subtask-block {
+    margin: 8px 0; padding: 10px 12px;
+    background: rgba(0, 240, 255, 0.03); border: 1px solid rgba(0, 240, 255, 0.1);
+    border-radius: 8px; font-size: 11px; line-height: 1.6;
+    animation: slideIn .25s ease both;
+  }
+  @keyframes slideIn { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: none; } }
+  .subtask-header {
+    display: flex; align-items: center; gap: 8px; margin-bottom: 6px;
+    font-size: 10px; letter-spacing: .15em; text-transform: uppercase;
+    color: rgba(125, 255, 217, 0.7);
+  }
+  .subtask-header .dot { width: 6px; height: 6px; border-radius: 50%;
+    background: var(--success-muted); box-shadow: 0 0 8px var(--success-muted); animation: pulse 1.6s infinite; }
+  .subtask-header .dur { color: #73737e; letter-spacing: .1em; margin-left: auto; }
+  .subtask-body {
+    font-family: 'JetBrains Mono', monospace; font-size: 10.5px; line-height: 1.7;
+    color: #d8d8dd; white-space: pre-wrap; word-break: break-word;
+    padding-left: 20px; border-left: 2px solid rgba(0, 240, 255, 0.15);
+  }
+  .subtask-tool {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 2px 8px; margin: 2px 0;
+    background: rgba(0, 240, 255, 0.06); border: 1px solid rgba(0, 240, 255, 0.15);
+    border-radius: 6px; font-size: 10px;
+  }
+  .subtask-tool .icon { width: 14px; height: 14px; flex-shrink: 0; }
+  .subtask-tool .name { color: var(--accent); font-weight: 500; }
+  .subtask-tool .params { color: #9aa0a8; font-size: 9.5px; max-width: 400px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .subtask-tool .duration { color: var(--accent); font-size: 9px; margin-left: auto; }
+  .subtask-tool.read { border-color: rgba(0, 240, 255, 0.3); }
+  .subtask-tool.write { border-color: rgba(250, 204, 21, 0.3); }
+  .subtask-tool.edit { border-color: rgba(138, 43, 226, 0.3); }
+  .subtask-tool.shell { border-color: rgba(255, 107, 107, 0.3); }
+  .subtask-tool.search { border-color: rgba(125, 255, 217, 0.3); }
+
+  .tool-result {
+    margin-top: 8px; padding: 8px 10px;
+    background: rgba(0, 0, 0, 0.2); border: 1px solid rgba(125, 255, 217, 0.1);
+    border-radius: 6px; font-size: 10px; line-height: 1.6;
+    color: #9fd8cc; max-height: 200px; overflow-y: auto;
+  }
+  .tool-result.error { border-color: rgba(255, 77, 77, 0.3); color: #ff9a9a; }
+
+  .exploration-badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; margin: 4px 0;
+    background: rgba(125, 255, 217, 0.08); border: 1px solid rgba(125, 255, 217, 0.2);
+    border-radius: 999px; font-size: 10px; letter-spacing: .1em;
+    color: var(--success-muted); animation: fadeIn .3s ease;
+  }
+  .exploration-badge .count { background: var(--success-muted); color: #020408; padding: 1px 6px; border-radius: 999px; font-weight: 600; }
+
+  /* ── Claude-style thinking blocks ── */
+  .claude-think {
+    margin: 10px 0 6px; border: 1px solid #334155; border-radius: 10px;
+    background: #0f1012; overflow: hidden; animation: slideIn .25s ease both;
+  }
+  .claude-think-head {
+    display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer;
+    user-select: none; font-family: 'JetBrains Mono', monospace; font-size: 10px;
+    letter-spacing: .1em; text-transform: uppercase; color: #a855f7; font-weight: 700;
+    background: #111214; border-bottom: 1px solid #334155;
+  }
+  .claude-think-head:hover { background: #14161a; color: #c084fc; }
+  .claude-think-head .dot { width: 7px; height: 7px; border-radius: 50%; background: #a855f7;
+    box-shadow: 0 0 10px #a855f7; animation: pulse 1.6s infinite; flex-shrink: 0; }
+  .claude-think-head .num { color: #94a3b8; margin-right: 6px; }
+  .claude-think-head .chev { margin-left: auto; font-size: 10px; color: #64748b;
+    transition: transform .2s; }
+  .claude-think.open .chev { transform: rotate(90deg); }
+  .claude-think-body { max-height: 0; opacity: 0; overflow-y: auto; padding: 0 12px;
+    font-family: 'JetBrains Mono', monospace; font-size: 10.5px; line-height: 1.6;
+    color: #cbd5e1; white-space: pre-wrap; word-break: break-word;
+    transition: max-height .3s ease, opacity .3s ease, padding .3s ease; background: #0b0b0c; }
+  .claude-think.open .claude-think-body { max-height: 400px; opacity: 1; padding: 8px 12px 10px; }
+
+  /* Streaming status indicator */
+  .stream-status {
+    position: fixed; right: 24px; bottom: 100px; z-index: 5;
+    padding: 8px 14px; border-radius: 999px;
+    background: rgba(8, 18, 28, 0.9); border: 1px solid var(--line);
+    backdrop-filter: blur(10px); font-size: 10px; letter-spacing: .1em;
+    color: var(--success-muted); display: none; align-items: center; gap: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  }
+  .stream-status.active { display: flex; }
+  .stream-status .spinner { width: 12px; height: 12px; border: 2px solid transparent; border-top-color: var(--success-muted); border-radius: 50%; animation: spin 0.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ── Question Modal (Nexus asks user) ── */
+  .question-modal {
+    position: fixed; inset: 0; z-index: 100; display: none;
+    align-items: center; justify-content: center;
+    background: rgba(2, 4, 8, 0.92); backdrop-filter: blur(8px);
+  }
+  .question-modal.active { display: flex; }
+  .question-card {
+    width: 90%; max-width: 640px; background: var(--glass);
+    border: 1px solid var(--line); border-radius: 16px;
+    padding: 24px; box-shadow: 0 24px 48px rgba(0,0,0,.6);
+    animation: slideUp .3s ease both;
+  }
+  @keyframes slideUp { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
+  .question-header {
+    display: flex; align-items: center; gap: 10px; margin-bottom: 16px;
+    font-size: 10px; letter-spacing: .15em; text-transform: uppercase;
+    color: rgba(125, 255, 217, 0.7);
+  }
+  .question-header .dot { width: 8px; height: 8px; border-radius: 50%;
+    background: var(--accent); box-shadow: 0 0 12px var(--accent); animation: pulse 1.6s infinite; }
+  .question-text {
+    font-size: 14px; line-height: 1.7; color: #e8e8ed; margin-bottom: 20px;
+    white-space: pre-wrap;
+  }
+  .question-options {
+    display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px;
+  }
+  .question-option {
+    flex: 1; min-width: 140px; padding: 12px 16px;
+    var(--glass)
+    border-radius: 10px; color: #e8e8ed;
+    font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: .05em;
+    cursor: pointer; transition: all .2s;
+  }
+  .question-option:hover { border-color: var(--accent); background: #1a1a20; transform: translateY(-1px); }
+  .question-option.primary { border-color: var(--accent); background: rgba(245,158,11,.08); }
+  .question-option.danger { border-color: rgba(255,77,77,.3); background: rgba(255,77,77,.08); }
+  .question-freeform {
+    display: flex; gap: 10px; margin-top: 12px;
+  }
+  .question-freeform input {
+    flex: 1; background: rgba(0,0,0,.4); border: 1px solid var(--line);
+    border-radius: 10px; padding: 12px 16px; color: #e8e8ed;
+    font-family: 'JetBrains Mono', monospace; font-size: 12px; outline: none;
+  }
+  .question-freeform input:focus { border-color: var(--accent); box-shadow: 0 0 16px rgba(245,158,11,.08); }
+  .question-freeform button {
+    padding: 12px 24px; background: linear-gradient(90deg, var(--accent), var(--success-muted));
+    color: #001318; border: none; border-radius: 10px;
+    font-family: 'Chakra Petch', sans-serif; font-weight: 700; font-size: 11px; letter-spacing: .15em;
+    cursor: pointer; transition: all .2s;
+  }
+  .question-freeform button:hover { filter: brightness(1.1); }
+  .question-dismiss {
+    text-align: right; margin-top: 12px;
+  }
+  .question-dismiss button {
+    padding: 8px 16px; background: transparent; border: 1px solid #33333d;
+    color: #9aa0a8; border-radius: 8px; font-size: 10px; letter-spacing: .1em;
+    cursor: pointer; transition: all .2s;
+  }
+  .question-dismiss button:hover { color: var(--success-muted); border-color: var(--success-muted); }
+
+  #stop { color: #ff9a9a; border-color: rgba(255,107,107,.45); font-size: 11px; }
+  #stop:hover { color: #ffd1d1; border-color: rgba(255,107,107,.75); }
+  #stop[hidden], #jump-latest[hidden] { display: none; }
+  #jump-latest {
+    position: absolute; right: 24px; bottom: 154px; z-index: 6; cursor: pointer;
+    padding: 8px 12px; border-radius: 999px; border: 1px solid rgba(33,33,43,1);
+    background: rgba(4,18,24,.92); color: #e8e8ed; font-family: 'JetBrains Mono', monospace;
+    font-size: 9.5px; letter-spacing: .14em; box-shadow: 0 10px 28px rgba(0,0,0,.45);
+  }
+  button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+
+  @media (max-width: 640px) {
+    header { padding: 14px 16px; } #stream { padding: 20px 14px 8px; }
+    .bubble { max-width: 92%; } #composer { padding: 10px 14px 16px; }
+    .question-card { width: 95%; padding: 20px; }
+    .question-option { min-width: 0; flex: 1 1 100%; }
+  }
+
+  /* ── Working / Checkpoints drawer (Claude-style) ── */
+  #working-drawer {
+    position: fixed; inset: 0 0 0 100%; z-index: 40;
+    width: min(420px, 92vw); max-height: 100%;
+    background: var(--panel); border-left: 1px solid var(--line);
+    backdrop-filter: blur(14px); display: flex; flex-direction: column;
+    transition: transform .28s ease; transform: translateX(100%);
+    box-shadow: -12px 0 40px rgba(0,0,0,.55);
+  }
+  #working-drawer {
+    position: fixed; inset: 0 0 0 auto; z-index: 40;
+    width: min(460px, 96vw); max-height: 100%;
+    background: #0b0b0c; border-left: 1px solid #334155;
+    display: flex; flex-direction: column; transform: none;
+    box-shadow: -8px 0 32px rgba(0,0,0,.5);
+  }
+  .drawer-content { flex: 1; overflow-y: auto; padding: 16px 14px 18px; display: flex; flex-direction: column; gap: 10px; }
+  .drawer-header {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding-bottom: 8px; border-bottom: 1px solid #334155;
+  }
+  .drawer-title { font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: #22c55e; font-weight: 700; }
+  .drawer-count { font-family: 'JetBrains Mono', monospace; font-size: 10px; color: #a855f7; background: rgba(168,85,247,.08); border: 1px solid rgba(168,85,247,.22); border-radius: 6px; padding: 2px 8px; font-weight: 700; }
+
+  /* OpenCode CLI-style checkpoint boxes: green topics, purple text, white body, grey border */
+  .checkpoint {
+    display: flex; flex-direction: column; gap: 6px;
+    background: #111214; border: 1px solid #334155; border-radius: 8px; padding: 8px 10px; animation: slideIn .25s ease both;
+  }
+  .checkpoint.ok { border-color: #22c55e; }
+  .checkpoint.error { border-color: #ef4444; }
+  .checkpoint-head {
+    display: flex; align-items: center; gap: 8px; font-family: 'JetBrains Mono', monospace; font-size: 9px; letter-spacing: .1em; text-transform: uppercase;
+  }
+  .checkpoint-step {
+    width: 18px; height: 18px; border-radius: 4px; display: flex; align-items: center; justify-content: center;
+    font-size: 10px; font-weight: 800; flex-shrink: 0;
+    background: #22c55e; color: #0b0b0c; border: 1px solid #22c55e;
+  }
+  .checkpoint.ok .checkpoint-step { background: #22c55e; color: #0b0b0c; border-color: #22c55e; }
+  .checkpoint.error .checkpoint-step { background: #ef4444; color: #fff; border-color: #ef4444; }
+  .checkpoint-tool { color: #a855f7; font-weight: 700; }
+  .checkpoint-target { color: #94a3b8; font-family: 'JetBrains Mono', monospace; font-size: 9px; }
+  .checkpoint-body { font-family: 'JetBrains Mono', monospace; font-size: 11px; line-height: 1.55; color: #f1f5f9; margin-top: 4px; white-space: pre-wrap; word-break: break-word; }
+  .checkpoint-meta { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-family: 'JetBrains Mono', monospace; font-size: 8.5px; color: #64748b; letter-spacing: .05em; }
+  .status-dot-mini { width: 7px; height: 7px; border-radius: 50%; }
+  .status-ok { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+  .status-err { background: #ef4444; box-shadow: 0 0 8px #ef4444; }
+
+  /* Expanded checkpoint detail (what Nexus wrote) */
+  .checkpoint-detail {
+    margin-top: 8px; border-top: 1px solid #334155; padding-top: 8px;
+    display: block; animation: fadeIn .3s ease;
+  }
+  .checkpoint-head.clickable { cursor: pointer; }
+
+  /* Enhanced artifact blocks (OpenCode CLI: grey box, purple title, white code) */
+  .artifact-block {
+    margin: 10px 0; border: 1px solid #334155; background: #111214; border-radius: 8px; overflow: hidden; animation: slideIn .25s ease both;
+  }
+  .artifact-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 8px 12px; background: #0f1012; border-bottom: 1px solid #334155;
+    font-family: 'JetBrains Mono', monospace; font-size: 9px; letter-spacing: .12em; text-transform: uppercase;
+  }
+  .artifact-title { color: #a855f7; font-weight: 700; }
+  .artifact-kind { color: #22c55e; font-size: 8.5px; border: 1px solid rgba(34,197,94,.35); border-radius: 6px; padding: 1px 7px; font-weight: 700; }
+  .artifact-file { color: #cbd5e1; font-family: 'JetBrains Mono', monospace; font-size: 9px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .artifact-actions { display: flex; gap: 6px; }
+  .artifact-copy { background: #1e2024; border: 1px solid #334155; color: #94a3b8; border-radius: 6px; font-family: 'JetBrains Mono', monospace; font-size: 8.5px; padding: 2px 7px; cursor: pointer; }
+  .artifact-copy:hover { color: #22c55e; border-color: #22c55e; }
+  .artifact-copy.copied { color: #22c55e; border-color: #22c55e; }
+  .artifact-body { padding: 10px 12px; overflow: auto; max-height: 420px; }
+  .artifact-body pre { margin: 0; font-family: 'JetBrains Mono', monospace; font-size: 10.5px; line-height: 1.55; color: #f1f5f9; }
+  .artifact-body code { display: block; padding: 0; color: inherit; }
+  .artifact-empty { color: #64748b; font-family: 'JetBrains Mono', monospace; font-size: 9.5px; padding: 10px 12px; text-align: center; }
+
+  /* ── OpenCode CLI tool animations ── */
+  .tool-anim {
+    position: fixed; right: 24px; bottom: 140px; z-index: 50;
+    display: none; align-items: center; gap: 10px;
+    background: #0f1012; border: 1px solid #334155; border-radius: 10px;
+    padding: 8px 12px; color: #f1f5f9; font-family: 'JetBrains Mono', monospace;
+    font-size: 10px; box-shadow: 0 10px 32px rgba(0,0,0,.5); backdrop-filter: blur(8px);
+    animation: slideIn .2s ease both;
+  }
+  .tool-anim.active { display: flex; }
+  .tool-anim .anim-dot {
+    width: 8px; height: 8px; border-radius: 50%; background: #a855f7;
+    box-shadow: 0 0 10px #a855f7; animation: blink 1s infinite;
+  }
+  .tool-anim .anim-label { color: #94a3b8; }
+  .tool-anim .anim-tool { color: #22c55e; font-weight: 700; }
+  .tool-anim .anim-target { color: #cbd5e1; font-size: 9px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* Undo button on checkpoint items */
+  .checkpoint-undo {
+    background: #1e2024; border: 1px solid #334155; color: #ef4444;
+    border-radius: 6px; font-family: 'JetBrains Mono', monospace; font-size: 8.5px;
+    padding: 2px 7px; cursor: pointer; flex-shrink: 0;
+  }
+  .checkpoint-undo:hover { background: #ef4444; color: #fff; border-color: #ef4444; }
+  .checkpoint-undo:disabled { opacity: .5; cursor: not-allowed; }
+
+  /* Edit option button */
+  .checkpoint-edit {
+    background: #1e2024; border: 1px solid #334155; color: #a855f7;
+    border-radius: 6px; font-family: 'JetBrains Mono', monospace; font-size: 8.5px;
+    padding: 2px 7px; cursor: pointer; flex-shrink: 0;
+  }
+  .checkpoint-edit:hover { background: #a855f7; color: #0b0b0c; border-color: #a855f7; }
+
+  /* Writing / typing animation for file content */
+  .typewriter {
+    overflow: hidden; border-right: 2px solid #a855f7; white-space: nowrap;
+    animation: typing 3s steps(40, end), blink-caret .75s step-end infinite;
+  }
+  @keyframes typing { from { width: 0 } to { width: 100% } }
+  @keyframes blink-caret { from, to { border-color: transparent } 50% { border-color: #a855f7 } }
+
+  /* Pulse for active tool */
+  @keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 rgba(34,197,94,.4); } 70% { box-shadow: 0 0 0 10px rgba(34,197,94,0); } 100% { box-shadow: 0 0 0 0 rgba(34,197,94,0); } }
+  .anim-pulse { animation: pulse-ring 1.5s infinite; }
+
+  /* ── RL / improvement metrics panel ── */
+  .rl-metrics {
+    position: fixed; top: 14px; right: 14px; z-index: 30;
+    width: min(340px, 94vw);
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 12px 14px; backdrop-filter: blur(10px); box-shadow: 0 12px 40px rgba(0,0,0,.5);
+    animation: slideIn .25s ease both;
+  }
+  .rl-metrics.hidden { display: none; }
+  .rl-metrics-header {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin-bottom: 8px;
+  }
+  .rl-metrics-title {
+    font-family: 'JetBrains Mono', monospace; font-size: 9px; letter-spacing: .12em;
+    text-transform: uppercase; color: #22c55e; font-weight: 700;
+  }
+  .rl-metrics-stage {
+    font-family: 'JetBrains Mono', monospace; font-size: 8px; font-weight: 700;
+    padding: 1px 6px; border-radius: 4px; letter-spacing: .05em;
+  }
+  .rl-stage-cold_start { background: rgba(239,68,68,.15); color: #ef4444; border: 1px solid rgba(239,68,68,.3); }
+  .rl-stage-learning { background: rgba(245,158,11,.15); color: #f59e0b; border: 1px solid rgba(245,158,11,.3); }
+  .rl-stage-advancing { background: rgba(59,130,246,.15); color: #3b82f6; border: 1px solid rgba(59,130,246,.3); }
+  .rl-stage-advanced { background: rgba(34,197,94,.15); color: #22c55e; border: 1px solid rgba(34,197,94,.3); }
+  .rl-metrics-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+  .rl-metric {
+    background: #111214; border: 1px solid #334155; border-radius: 8px; padding: 8px;
+  }
+  .rl-metric-label { font-family: 'JetBrains Mono', monospace; font-size: 8px; color: #64748b; text-transform: uppercase; letter-spacing: .08em; margin-bottom: 2px; }
+  .rl-metric-value { font-family: 'JetBrains Mono', monospace; font-size: 13px; font-weight: 700; color: #e8e8ed; }
+  .rl-metric-value.ok { color: #22c55e; }
+  .rl-metric-value.warn { color: #f59e0b; }
+  .rl-metric-value.err { color: #ef4444; }
+  .rl-metric-bar { height: 4px; background: #1e2024; border-radius: 2px; margin-top: 4px; overflow: hidden; }
+  .rl-metric-bar-fill { height: 100%; border-radius: 2px; transition: width .5s ease; }
+  .rl-recent-errors {
+    margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px;
+  }
+  .rl-error-item {
+    display: flex; align-items: start; gap: 8px; padding: 6px;
+    background: #111214; border: 1px solid #334155; border-radius: 6px; margin-bottom: 4px;
+    font-family: 'JetBrains Mono', monospace; font-size: 8.5px; color: #d8d8dd;
+  }
+  .rl-error-item .dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; margin-top: 2px; }
+  .rl-error-dot-err { background: #ef4444; box-shadow: 0 0 6px #ef4444; }
+  .rl-error-dot-warn { background: #f59e0b; box-shadow: 0 0 6px #f59e0b; }
+  .rl-error-text { flex: 1; }
+  .rl-error-category { font-size: 7px; text-transform: uppercase; color: #94a3b8; margin-bottom: 1px; }
+  .rl-toggle {
+    background: transparent; border: 1px solid var(--line); color: #9aa0a8;
+    border-radius: 6px; font-family: 'JetBrains Mono', monospace; font-size: 8.5px;
+    padding: 2px 8px; cursor: pointer; flex-shrink: 0;
+  }
+  .rl-toggle:hover { color: var(--accent); border-color: rgba(245,158,11,.3); }
+
+  /* ── Blender 3D simulation panel ── */
+  .blender-panel {
+    position: fixed; bottom: 14px; left: 14px; z-index: 30;
+    width: min(420px, 94vw); max-height: 85vh;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 12px 14px; backdrop-filter: blur(10px); box-shadow: 0 12px 40px rgba(0,0,0,.5);
+    animation: slideIn .25s ease both; display: flex; flex-direction: column; gap: 10px;
+  }
+  .blender-panel.hidden { display: none; }
+  .blender-panel-header {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin-bottom: 8px;
+  }
+  .blender-panel-title {
+    font-family: 'JetBrains Mono', monospace; font-size: 9px; letter-spacing: .12em;
+    text-transform: uppercase; color: #a855f7; font-weight: 700;
+  }
+  .blender-panel-toggle {
+    background: transparent; border: 1px solid var(--line); color: #9aa0a8;
+    border-radius: 6px; font-family: 'JetBrains Mono', monospace; font-size: 8.5px;
+    padding: 2px 8px; cursor: pointer; flex-shrink: 0;
+  }
+  .blender-panel-toggle:hover { color: #a855f7; border-color: rgba(168,85,247,.3); }
+  .blender-section {
+    border: 1px solid #334155; border-radius: 8px; padding: 8px 10px; background: #111214;
+  }
+  .blender-section-title {
+    font-family: 'JetBrains Mono', monospace; font-size: 8px; letter-spacing: .1em;
+    text-transform: uppercase; color: #94a3b8; margin-bottom: 6px;
+  }
+  .blender-row {
+    display: flex; gap: 8px; margin-bottom: 6px; align-items: center;
+  }
+  .blender-row label {
+    font-family: 'JetBrains Mono', monospace; font-size: 9px; color: #9aa0a8;
+    min-width: 85px;
+  }
+  .blender-row input, .blender-row select {
+    flex: 1; background: #0b0b0c; border: 1px solid #334155; border-radius: 6px;
+    color: #e8e8ed; font-family: 'JetBrains Mono', monospace; font-size: 9px;
+    padding: 4px 6px;
+  }
+  .blender-row input:focus, .blender-row select:focus {
+    border-color: var(--accent);
+  }
+  .blender-btn {
+    background: linear-gradient(90deg, var(--accent), #d97706);
+    color: #001318; border: none; border-radius: 6px;
+    font-family: 'JetBrains Mono', monospace; font-size: 9px; font-weight: 700;
+    padding: 6px 10px; cursor: pointer; width: 100%;
+  }
+  .blender-btn:hover { filter: brightness(1.12); }
+  .blender-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .blender-result {
+    margin-top: 8px; padding: 8px; background: #0b0b0c; border: 1px solid #334155;
+    border-radius: 6px; font-family: 'JetBrains Mono', monospace; font-size: 8.5px;
+    color: #cbd5e1; overflow-x: auto; max-height: 200px; overflow-y: auto;
+  }
+  .blender-result.ok { border-color: #22c55e; color: #22c55e; }
+  .blender-result.error { border-color: #ef4444; color: #ef4444; }
+
+  /* make hljs play nice with dark theme */
+  pre.hljs code.hljs { padding: 0 !important; }
 </style>
+<!-- Syntax highlighting for artifacts / code Nexus writes (Claude/OpenCode style) -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/stackoverflow-dark.min.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
 </head>
 <body>
 <canvas id="ambient"></canvas>
 <div id="vignette"></div>
 
 <div class="shell">
+  <main id="main-content" role="main">
   <header>
     <div class="wordmark">NEXUS<small>COGNITIVE OS</small></div>
     <div class="hud-right">
@@ -229,6 +678,7 @@
         <span class="status-dot" id="status-dot"></span>
         <select id="model-pick"></select>
       </label>
+      <button id="think-toggle" class="hud-link" title="Extended thinking — step-by-step reasoning before acting" aria-pressed="false">THINKING: OFF</button>
       <a class="hud-link" href="/workspace">WORKSPACE</a>
       <a class="hud-link" href="/workspace#spaces">SPACES</a>
       <a class="hud-link" href="/">GRAPH</a>
@@ -236,8 +686,41 @@
     </div>
   </header>
 
+  <!-- RL / Improvement metrics panel -->
+  <div id="rl-metrics" class="rl-metrics">
+    <div class="rl-metrics-header">
+      <span class="rl-metrics-title">NEXUS RL</span>
+      <button class="rl-toggle" id="rl-toggle" title="Toggle RL metrics">▾</button>
+    </div>
+    <div class="rl-metrics-grid">
+      <div class="rl-metric">
+        <div class="rl-metric-label">Improvement</div>
+        <div class="rl-metric-value ok" id="rl-improvement-score">--</div>
+        <div class="rl-metric-bar"><div class="rl-metric-bar-fill" id="rl-improvement-bar" style="width:0%"></div></div>
+      </div>
+      <div class="rl-metric">
+        <div class="rl-metric-label">Success Rate</div>
+        <div class="rl-metric-value" id="rl-success-rate">--</div>
+      </div>
+      <div class="rl-metric">
+        <div class="rl-metric-label">Stage</div>
+        <div class="rl-metric-value" id="rl-stage">--</div>
+      </div>
+      <div class="rl-metric">
+        <div class="rl-metric-label">Outcomes</div>
+        <div class="rl-metric-value" id="rl-outcomes">--</div>
+      </div>
+    </div>
+    <div class="rl-recent-errors">
+      <div class="rl-metric-label">Recent Error Outcomes</div>
+      <div id="rl-error-list">
+        <div style="font-family:'JetBrains Mono',monospace;font-size:8px;color:#64748b;padding:4px;">No error outcomes yet.</div>
+      </div>
+    </div>
+  </div>
+
   <div id="key-row" hidden>
-    <span>NVIDIA NIM API KEY</span>
+    <label for="nim-key">NVIDIA NIM API KEY</label>
     <input type="password" id="nim-key" placeholder="nvapi-..." autocomplete="off" spellcheck="false" />
     <button id="key-save">SAVE</button>
     <button id="key-cancel" class="ghost">CANCEL</button>
@@ -252,6 +735,172 @@
     </div>
     <div class="wrap" id="messages" aria-live="polite"></div>
   </div>
+
+  <!-- Working / Checkpoints panel — auto-launched (OpenCode CLI style), no toggle -->
+  <div id="working-drawer">
+    <div class="drawer-content">
+      <div class="drawer-header">
+        <span class="drawer-title">NEXUS WORKING</span>
+        <span class="drawer-count" id="working-count">0 steps</span>
+      </div>
+      <div id="checkpoints-list"></div>
+      <div style="font-family:'JetBrains Mono',monospace;font-size:9px;color:#64748b;margin-top:8px;padding-top:8px;border-top:1px solid #334155;">Checkpoints appear here as Nexus works.</div>
+    </div>
+  </div>
+
+  <!-- Blender 3D simulation panel -->
+  <div id="blender-panel" class="blender-panel">
+    <div class="blender-panel-header">
+      <span class="blender-panel-title">BLENDER 3D</span>
+      <button class="blender-panel-toggle" id="blender-toggle" title="Toggle Blender panel">▾</button>
+    </div>
+    <div class="blender-section">
+      <div class="blender-section-title">Create Object</div>
+      <div class="blender-row">
+        <label>Type</label>
+        <select id="blend-obj-type">
+          <option value="cube">Cube</option>
+          <option value="sphere">Sphere</option>
+          <option value="cylinder">Cylinder</option>
+          <option value="cone">Cone</option>
+          <option value="torus">Torus</option>
+          <option value="monkey">Monkey</option>
+          <option value="plane">Plane</option>
+          <option value="circle">Circle</option>
+          <option value="ico_sphere">Ico Sphere</option>
+          <option value="empty">Empty</option>
+        </select>
+      </div>
+      <div class="blender-row">
+        <label>Name</label>
+        <input id="blend-obj-name" type="text" value="MyObject" />
+      </div>
+      <div class="blender-row">
+        <label>Size</label>
+        <input id="blend-obj-size" type="number" value="1" step="0.1" />
+      </div>
+      <div class="blender-row">
+        <label>Location X,Y,Z</label>
+        <input id="blend-obj-loc" type="text" value="0,0,0" />
+      </div>
+      <button class="blender-btn" id="blend-btn-create">Create Object</button>
+    </div>
+    <div class="blender-section">
+      <div class="blender-section-title">Set Transform</div>
+      <div class="blender-row">
+        <label>Object</label>
+        <input id="blend-xf-name" type="text" placeholder="object name" />
+      </div>
+      <div class="blender-row">
+        <label>Location</label>
+        <input id="blend-xf-loc" type="text" value="0,0,0" />
+      </div>
+      <div class="blender-row">
+        <label>Rotation</label>
+        <input id="blend-xf-rot" type="text" value="0,0,0" />
+      </div>
+      <div class="blender-row">
+        <label>Scale</label>
+        <input id="blend-xf-scale" type="text" value="1,1,1" />
+      </div>
+      <button class="blender-btn" id="blend-btn-transform">Set Transform</button>
+    </div>
+    <div class="blender-section">
+      <div class="blender-section-title">Set Material</div>
+      <div class="blender-row">
+        <label>Object</label>
+        <input id="blend-mat-name" type="text" placeholder="object name" />
+      </div>
+      <div class="blender-row">
+        <label>Material</label>
+        <input id="blend-mat-matname" type="text" value="MyMaterial" />
+      </div>
+      <div class="blender-row">
+        <label>Color (R,G,B,A)</label>
+        <input id="blend-mat-color" type="text" value="0.8,0.8,0.8,1" />
+      </div>
+      <div class="blender-row">
+        <label>Roughness</label>
+        <input id="blend-mat-rough" type="number" value="0.5" step="0.1" />
+      </div>
+      <div class="blender-row">
+        <label>Metallic</label>
+        <input id="blend-mat-metal" type="number" value="0" step="0.1" />
+      </div>
+      <button class="blender-btn" id="blend-btn-material">Set Material</button>
+    </div>
+    <div class="blender-section">
+      <div class="blender-section-title">Physics Simulation</div>
+      <div class="blender-row">
+        <label>Object</label>
+        <input id="blend-phys-name" type="text" placeholder="object name" />
+      </div>
+      <div class="blender-row">
+        <label>Type</label>
+        <select id="blend-phys-type">
+          <option value="rigid_body">Rigid Body</option>
+          <option value="soft_body">Soft Body</option>
+          <option value="cloth">Cloth</option>
+          <option value="collision">Collision</option>
+        </select>
+      </div>
+      <div class="blender-row">
+        <label>Mass</label>
+        <input id="blend-phys-mass" type="number" value="1" step="0.1" />
+      </div>
+      <div class="blender-row">
+        <label>Bounciness</label>
+        <input id="blend-phys-bounce" type="number" value="0.5" step="0.1" />
+      </div>
+      <div class="blender-row">
+        <label>Friction</label>
+        <input id="blend-phys-fric" type="number" value="0.5" step="0.1" />
+      </div>
+      <div class="blender-row">
+        <label>Frame Start</label>
+        <input id="blend-phys-fstart" type="number" value="1" />
+      </div>
+      <div class="blender-row">
+        <label>Frame End</label>
+        <input id="blend-phys-fend" type="number" value="250" />
+      </div>
+      <button class="blender-btn" id="blend-btn-physics">Add Physics</button>
+    </div>
+    <div class="blender-section">
+      <div class="blender-section-title">Render Scene</div>
+      <div class="blender-row">
+        <label>Output Path</label>
+        <input id="blend-render-path" type="text" value="/tmp/blender_render.png" />
+      </div>
+      <div class="blender-row">
+        <label>Resolution</label>
+        <input id="blend-render-resx" type="number" value="1920" />
+        <input id="blend-render-resy" type="number" value="1080" />
+      </div>
+      <div class="blender-row">
+        <label>Samples</label>
+        <input id="blend-render-samples" type="number" value="128" />
+      </div>
+      <div class="blender-row">
+        <label>Engine</label>
+        <select id="blend-render-engine">
+          <option value="EEVEE">EEVEE</option>
+          <option value="CYCLES">CYCLES</option>
+        </select>
+      </div>
+      <button class="blender-btn" id="blend-btn-render">Render Scene</button>
+    </div>
+    <div class="blender-section">
+      <div class="blender-section-title">Inspect .blend</div>
+      <div class="blender-row">
+        <label>File Path</label>
+        <input id="blend-inspect-path" type="text" placeholder="/path/to/file.blend" />
+      </div>
+      <button class="blender-btn" id="blend-btn-inspect">Inspect File</button>
+    </div>
+    <div class="blender-result" id="blend-result"></div>
+  </div>
+
   <button id="jump-latest" type="button" hidden>Jump to latest ↓</button>
 
   <div id="quick">
@@ -270,6 +919,39 @@
       <button id="send" type="button">SEND</button>
     </div>
     <div class="hint">ENTER to send &nbsp;·&nbsp; SHIFT+ENTER newline &nbsp;·&nbsp; STOP halts the browser request &nbsp;·&nbsp; <b id="latency">cortex ready</b></div>
+  </div>
+  </main>
+</div>
+
+<div class="stream-status" id="stream-status" aria-live="polite">
+  <div class="spinner"></div>
+  <span id="stream-status-text">Connecting to cortex...</span>
+</div>
+
+<!-- OpenCode CLI tool animation toast -->
+<div id="tool-anim" class="tool-anim">
+  <div class="anim-dot"></div>
+  <span class="anim-label">Running</span>
+  <span class="anim-tool" id="anim-tool-name"></span>
+  <span class="anim-target" id="anim-target"></span>
+</div>
+
+<!-- Question Modal - Nexus asks user -->
+<div class="question-modal" id="question-modal" role="dialog" aria-modal="true" aria-labelledby="question-title">
+  <div class="question-card">
+    <div class="question-header">
+      <span class="dot"></span>
+      <span id="question-title">NEXUS needs your input</span>
+    </div>
+    <div class="question-text" id="question-text"></div>
+    <div class="question-options" id="question-options"></div>
+    <div class="question-freeform" id="question-freeform" hidden>
+      <input type="text" id="question-input" placeholder="Type your response..." autocomplete="off" />
+      <button type="button" id="question-submit">Submit</button>
+    </div>
+    <div class="question-dismiss">
+      <button type="button" id="question-cancel">Cancel</button>
+    </div>
   </div>
 </div>
 
@@ -295,12 +977,12 @@
       if (p.y < 0) p.y = H; if (p.y > H) p.y = 0;
       const a = .25 + .3 * Math.abs(Math.sin(p.tw));
       x.beginPath(); x.arc(p.x, p.y, p.r, 0, 6.283);
-      x.fillStyle = 'rgba(0,240,255,' + a.toFixed(3) + ')'; x.fill();
+      x.fillStyle = 'rgba(52,217,157,' + a.toFixed(3) + ')'; x.fill();
     }
     for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
       const a = pts[i], b = pts[j], dx = a.x - b.x, dy = a.y - b.y, d2 = dx * dx + dy * dy;
       if (d2 < 13000) {
-        x.strokeStyle = 'rgba(125,255,217,' + (0.05 * (1 - d2 / 13000)).toFixed(3) + ')';
+        x.strokeStyle = 'rgba(52,217,157,' + (0.05 * (1 - d2 / 13000)).toFixed(3) + ')';
         x.beginPath(); x.moveTo(a.x, a.y); x.lineTo(b.x, b.y); x.stroke();
       }
     }
@@ -315,10 +997,29 @@ const dot = document.getElementById('status-dot'),
       keyRow = document.getElementById('key-row'),
       nimKey = document.getElementById('nim-key');
 let activeModel = { provider: 'local', model: '' };
+let extendedThinking = false;
+
+const thinkToggle = document.getElementById('think-toggle');
+thinkToggle.addEventListener('click', () => {
+  extendedThinking = !extendedThinking;
+  thinkToggle.classList.toggle('on', extendedThinking);
+  thinkToggle.textContent = 'THINKING: ' + (extendedThinking ? 'ON' : 'OFF');
+  thinkToggle.setAttribute('aria-pressed', extendedThinking);
+});
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, ch => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[ch]));
+}
+
+// Auth helper — all API calls need the bearer token so the backend's
+// require_identity dependency accepts them.
+const NEXUS_API_KEY = 'sk-local-dev';
+function authHeaders(extra) {
+  return Object.assign({
+    'Content-Type': 'application/json',
+    'Authorization': 'Bearer ' + NEXUS_API_KEY,
+  }, extra || {});
 }
 
 function setActiveLabel(reachable) {
@@ -329,7 +1030,7 @@ function setActiveLabel(reachable) {
 
 async function loadModels() {
   try {
-    const d = await fetch('/api/llm/models').then(r => r.json());
+    const d = await fetch('/api/llm/models', { headers: authHeaders() }).then(r => r.json());
     activeModel = d.active || activeModel;
     const locals = (d.local && d.local.models) || [];
     const nim = (d.nim && d.nim.models) || [];
@@ -353,7 +1054,7 @@ async function switchModel(provider, model) {
   const prev = pick.value;
   try {
     const d = await fetch('/api/llm/model', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: authHeaders(),
       body: JSON.stringify({ provider: provider, model: model })
     }).then(r => r.json());
     if (d.needs_key) {
@@ -383,7 +1084,7 @@ document.getElementById('key-save').addEventListener('click', async () => {
   const parts = (pick.value || 'nim|').split('|');
   try {
     const d = await fetch('/api/llm/model', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: authHeaders(),
       body: JSON.stringify({ provider: 'nim', model: parts[1] || '', api_key: key })
     }).then(r => r.json());
     if (d.ok) {
@@ -436,17 +1137,26 @@ function saveDraft() {
   try { sessionStorage.setItem(CHAT_DRAFT_KEY, input.value); } catch (_) {}
 }
 
-function addMsg(role, text, extras) {
+function addMsg(role, text, extras, totalTokens, elapsedSeconds) {
   const row = document.createElement('div');
   row.className = 'row ' + (role === 'user' ? 'user' : 'bot');
   const who = role === 'user' ? 'OPERATOR' : 'NEXUS · J.A.R.V.I.S.';
   let chips = '';
   if (extras) {
     const bits = [];
-    (extras.tools_used || []).forEach(t => bits.push('<span class="chip tool">' + escapeHtml(t) + '</span>'));
+    (extras.tools_used || []).forEach(t => {
+      const cls = t === 'rea' ? ' rea' : t.indexOf('blueprint_') === 0 ? ' blueprint' : '';
+      bits.push('<span class="chip tool' + cls + '">' + escapeHtml(t) + '</span>');
+    });
     if (extras.memories_recalled) bits.push('<span class="chip">' + extras.memories_recalled + ' memories</span>');
     if (extras.nodes && extras.nodes.length) bits.push('<span class="chip">' + extras.nodes.length + ' nodes</span>');
     if (bits.length) chips = '<div class="chips">' + bits.join('') + '</div>';
+  }
+  let stats = '';
+  if (role !== 'user' && (totalTokens || totalTokens === 0)) {
+    const t = totalTokens != null ? totalTokens : 0;
+    const e = elapsedSeconds != null ? elapsedSeconds : '0.0';
+    stats = '<span class="chip stat"><span class="val">' + t + ' tok</span> · ' + e + 's</span>';
   }
   let think = '';
   if (extras && extras.reasoning) {
@@ -457,7 +1167,7 @@ function addMsg(role, text, extras) {
       '<div class="thinking-body"></div></div>';
   }
   row.innerHTML =
-    '<div class="bubble"><div class="meta"><span>' + who + '</span><span>' + now() + '</span></div>' +
+    '<div class="bubble"><div class="meta"><span>' + who + '</span>' + stats + '<span>' + now() + '</span></div>' +
     think +
     '<div class="txt"></div>' + chips + '</div>';
   if (think) {
@@ -528,35 +1238,513 @@ async function ask(text) {
   const t0 = performance.now();
   const trow = typing();
   document.querySelector('.bar').classList.add('processing');
+  
+  // Show streaming status
+  const streamStatus = document.getElementById('stream-status');
+  const streamStatusText = document.getElementById('stream-status-text');
+  streamStatus.classList.add('active');
+  streamStatusText.textContent = 'Connecting to cortex...';
+  
+  let answerBuffer = '';
+  let thoughtBuffer = '';
+  let currentThoughtRow = null;
+  let subtaskCount = 0;
+  let toolCount = 0;
+  let thinkCount = 0;
+  let lastEventTime = performance.now();
+  let currentSessionId = null;
+  let totalTokens = 0;
+  let modelsUsed = new Set();
+  
   try {
-    const r = await fetch('/chat', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text }),
+    const r = await fetch('/v1/chat/stream', {
+      method: 'POST', headers: authHeaders(),
+      body: JSON.stringify({ message: text, mode: 'coding', stream: true, effort: 'balanced', extended_thinking: extendedThinking, deep_research: false, artifacts: true }),
       signal: activeController.signal
     });
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    const d = await r.json();
-    d.reasoningMs = ((performance.now() - t0) / 1000).toFixed(1) + 's';
+    
+    streamStatusText.textContent = 'Receiving stream...';
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    
+    const processEvent = (eventType, data) => {
+      lastEventTime = performance.now();
+      streamStatusText.textContent = eventType === 'thought' ? 'Reasoning...' : 
+                                    eventType === 'tool_call' ? 'Using tool: ' + data.tool_id :
+                                    eventType === 'observation' ? 'Tool completed' :
+                                    eventType === 'answer' ? 'Finalizing...' : 'Processing...';
+      
+      if (eventType === 'start') {
+        console.log('Stream started:', data.model);
+        currentSessionId = data.session_id || null;
+      } else if (eventType === 'thought') {
+        const content = data.content || '';
+        if (content.trim()) {
+          // Accumulate thought buffer for fallback answer display
+          thoughtBuffer += (thoughtBuffer ? '\n' : '') + content;
+          // If the thought carries a FINAL ANSWER, treat it as the answer
+          const faMatch = content.match(/FINAL ANSWER:\s*([\s\S]*)/i);
+          if (faMatch) {
+            answerBuffer = faMatch[1].trim();
+          }
+          // Claude-style: every thought gets its own prominent expandable block
+          if (!faMatch) {
+            thinkCount++;
+            const thinkRow = document.createElement('div');
+            thinkRow.className = 'row bot';
+            thinkRow.innerHTML = '<div class="bubble"><div class="meta"><span>NEXUS · J.A.R.V.I.S.</span><span>thinking</span></div>' +
+              '<div class="claude-think" id="think-' + thinkCount + '">' +
+              '<div class="claude-think-head clickable" onclick="document.getElementById(\'think-' + thinkCount + '\').classList.toggle(\'open\')">' +
+              '<span class="dot"></span><span class="num">Thinking ' + thinkCount + '</span>' +
+              '<span class="dur">' + ((performance.now() - t0) / 1000).toFixed(1) + 's</span>' +
+              '<span class="chev">&#9654;</span></div>' +
+              '<div class="claude-think-body"></div></div></div>';
+            box.appendChild(thinkRow);
+            scrollDown();
+            const body = thinkRow.querySelector('.claude-think-body');
+            if (body) body.textContent = content;
+            // Syntax highlight if it looks like code
+            try { hljs.highlightElement(body); } catch (_) {}
+          }
+        }
+      } else if (eventType === 'quality_repair') {
+        // Quality repair in progress - brief status, no UI change needed
+        streamStatusText.textContent = 'Repairing answer...';
+      } else if (eventType === 'tool_call') {
+        toolCount++;
+        const toolId = data.tool_id || 'unknown';
+        const params = data.params || {};
+        const paramStr = JSON.stringify(params).slice(0, 200);
+        
+        // Determine tool type for styling
+        let toolClass = '';
+        if (toolId.includes('read') || toolId === 'grep' || toolId === 'find_files' || toolId === 'list_directory') toolClass = 'read';
+        else if (toolId.includes('write') || toolId.includes('edit') || toolId === 'create_file') toolClass = 'write';
+        else if (toolId.includes('shell') || toolId === 'run_shell') toolClass = 'shell';
+        else if (toolId.includes('search')) toolClass = 'search';
+        else if (toolId === 'rea') toolClass = 'search';
+        else if (toolId.indexOf('blueprint_') === 0) toolClass = 'read';
+        else toolClass = 'edit';
+        
+        // Create tool call card
+        const toolRow = document.createElement('div');
+        toolRow.className = 'row bot';
+        const toolIcon = getToolIcon(toolId);
+        const startTime = performance.now();
+        toolRow.innerHTML = '<div class="bubble"><div class="meta"><span>NEXUS · J.A.R.V.I.S.</span><span>tool</span></div>' +
+          '<div class="subtask-block"><div class="subtask-header"><span class="dot"></span><span>Tool Call</span><span class="dur"></span></div>' +
+          '<div class="subtask-body">' +
+          '  <div class="subtask-tool ' + toolClass + '">' +
+          '    <span class="icon">' + toolIcon + '</span>' +
+          '    <span class="name">' + escapeHtml(toolId) + '</span>' +
+          '    <span class="params">' + escapeHtml(paramStr) + '</span>' +
+          '    <span class="duration">0.0s</span>' +
+          '  </div>' +
+          '  <div class="tool-result"></div>' +
+          '</div></div></div>';
+        box.appendChild(toolRow);
+        scrollDown();
+        
+        // Store start time on element for duration updates
+        toolRow.dataset.toolStart = startTime;
+        toolRow.dataset.toolId = toolId;
+      } else if (eventType === 'observation') {
+        // Find the most recent tool call row and update it
+        const toolRows = box.querySelectorAll('.row.bot .subtask-tool');
+        if (toolRows.length > 0) {
+          const lastTool = toolRows[toolRows.length - 1];
+          const toolRow = lastTool.closest('.row');
+          const startTime = parseFloat(toolRow.dataset.toolStart) || performance.now();
+          const duration = ((performance.now() - startTime) / 1000).toFixed(1);
+          
+          // Update duration
+          const durEl = toolRow.querySelector('.duration');
+          if (durEl) durEl.textContent = duration + 's';
+          
+          // Show result
+          const resultEl = toolRow.querySelector('.tool-result');
+          const content = data.content || '';
+          if (resultEl) {
+            resultEl.textContent = content.slice(0, 2000);
+            resultEl.classList.toggle('error', data.error || false);
+          }
+        }
+      } else if (eventType === 'artifact') {
+        // Interactive artifact panel (code, test results, diagnostics)
+        const art = data.artifact || {};
+        const artRow = document.createElement('div');
+        artRow.className = 'row bot';
+        const fileLabel = art.metadata && art.metadata.path ? escapeHtml(art.metadata.path) : '';
+        artRow.innerHTML = '<div class="bubble"><div class="meta"><span>NEXUS · Artifact</span><span>' + escapeHtml(art.kind || 'text') + '</span></div>' +
+          '<div class="artifact-block"><div class="artifact-head">' +
+          '<span class="artifact-title">' + escapeHtml(art.title || 'Artifact') + '</span>' +
+          '<span class="artifact-kind">' + escapeHtml(art.kind || 'text') + '</span>' +
+          (fileLabel ? '<span class="artifact-file">' + fileLabel + '</span>' : '') +
+          '<div class="artifact-actions"><button class="artifact-copy" title="Copy">Copy</button></div>' +
+          '</div><div class="artifact-body"><pre><code class="language-' + escapeHtml(art.language || 'text') + '">' +
+          escapeHtml(art.content || '') + '</code></pre></div></div></div>';
+        box.appendChild(artRow);
+        scrollDown();
+
+        // Syntax highlight the artifact block
+        try { hljs.highlightElement(artRow.querySelector('code')); } catch (_) {}
+
+        const copyBtn = artRow.querySelector('.artifact-copy');
+        if (copyBtn) {
+          copyBtn.addEventListener('click', () => {
+            navigator.clipboard.writeText(art.content || '').then(() => {
+              copyBtn.textContent = 'Copied';
+              copyBtn.classList.add('copied');
+              setTimeout(() => { copyBtn.textContent = 'Copy'; copyBtn.classList.remove('copied'); }, 1200);
+            }).catch(() => {});
+          });
+        }
+      } else if (eventType === 'checkpoint') {
+        // Claude/OpenCode-style checkpoint: durable record of what this step did
+        const list = document.getElementById('checkpoints-list');
+        const footer = document.getElementById('working-footer');
+        const countEl = document.getElementById('working-count');
+        const drawer = document.getElementById('working-drawer');
+        if (!list) return;
+
+        const c = data || {};
+        const stepNum = c.step != null ? c.step : '?';
+        const ok = c.ok !== false;
+        const cls = 'checkpoint' + (ok ? ' ok' : ' error');
+        const statusDot = ok ? '<span class="status-dot-mini status-ok"></span>' : '<span class="status-dot-mini status-err"></span>';
+        const summary = escapeHtml(c.summary || c.tool_id || 'step');
+        const target = c.target ? '<span class="checkpoint-target">' + escapeHtml(c.target) + '</span>' : '';
+        const detail = c.detail ? ('<div class="checkpoint-detail"><pre><code>' + escapeHtml(c.detail) + '</code></pre></div>') : '';
+
+        const cpRow = document.createElement('div');
+        cpRow.className = 'row bot';
+        cpRow.innerHTML = '<div class="bubble"><div class="checkpoint ' + cls + ' open">' +
+          '<div class="checkpoint-head clickable" onclick="this.parentElement.classList.toggle(\'open\')">' +
+          '<span class="checkpoint-step">' + stepNum + '</span>' +
+          '<span class="checkpoint-tool">' + escapeHtml(c.tool_id || 'tool') + '</span>' +
+          target +
+          statusDot +
+          '<button class="checkpoint-undo" title="Undo this write/edit" onclick="undoCheckpoint(' + stepNum + ')">↩ Undo</button>' +
+          '<button class="checkpoint-edit" title="Edit the system prompt" onclick="editPrompt(' + stepNum + ')">Edit prompt</button>' +
+          '<span class="chev">&#9654;</span></div>' +
+          '<div class="checkpoint-body"><div class="checkpoint-summary">' + summary + '</div>' +
+          detail +
+          '<div class="checkpoint-meta">' + statusDot + '<span>' + (ok ? 'done' : 'error') + '</span></div>' +
+          '</div></div></div>';
+        list.appendChild(cpRow);
+        scrollDown();
+
+        // Update counts
+        const n = list.querySelectorAll('.checkpoint').length;
+        if (countEl) countEl.textContent = n + ' step' + (n === 1 ? '' : 's');
+        if (footer) footer.textContent = 'Checkpoints appear here as Nexus works.';
+        if (drawer) drawer.classList.add('open');
+
+        // Syntax highlight detail code block
+        try { hljs.highlightElement(cpRow.querySelector('code')); } catch (_) {}
+
+      } else if (eventType === 'tool_start') {
+        // OpenCode CLI animation: show tool running toast
+        const anim = document.getElementById('tool-anim');
+        const animTool = document.getElementById('anim-tool-name');
+        const animTarget = document.getElementById('anim-target');
+        if (anim && animTool && animTarget) {
+          animTool.textContent = escapeHtml(data.tool_name || data.tool_id || 'tool');
+          animTarget.textContent = data.target ? escapeHtml(String(data.target)) : '';
+          anim.classList.add('active');
+          autoHideAnim();
+        }
+      } else if (eventType === 'tool_end') {
+        // Hide animation toast when tool finishes
+        const anim = document.getElementById('tool-anim');
+        if (anim) anim.classList.remove('active');
+      } else if (eventType === 'metadata') {
+        // Capture token usage and model info from the stream metadata frame
+        const usage = data.usage || [];
+        let turnTokens = 0;
+        usage.forEach((u) => {
+          if (u && typeof u.total_tokens === 'number') turnTokens += u.total_tokens;
+          if (u && u.model) modelsUsed.add(u.model);
+        });
+        totalTokens += turnTokens;
+      } else if (eventType === 'answer') {
+        answerBuffer = data.content || '';
+      } else if (eventType === 'subtask' || eventType === 'exploration') {
+        // Handle subtask/exploration events
+        subtaskCount++;
+        const badge = document.createElement('div');
+        badge.className = 'row bot';
+        badge.innerHTML = '<div class="bubble">' +
+          '<div class="exploration-badge">' +
+          '  <span class="count">' + subtaskCount + '</span>' +
+          '  <span>' + escapeHtml(data.description || data.message || 'Sub-task') + '</span>' +
+          '</div></div>';
+        box.appendChild(badge);
+        scrollDown();
+      } else if (eventType === 'question') {
+        // Nexus is asking the user a question - show modal
+        showQuestionModal(data);
+      }
+    };
+    
+    const handleFrame = (frame) => {
+      let event = null;
+      let data = '';
+      frame.split('\n').forEach((line) => {
+        if (line.startsWith('event:')) event = line.slice(6).trim();
+        else if (line.startsWith('data:')) data += line.slice(5).trim();
+      });
+      if (!data) return;
+      try {
+        const parsed = JSON.parse(data);
+        // Prefer the explicit SSE event type, otherwise use the JSON 'type' field
+        const eventType = event || parsed.type || 'message';
+        processEvent(eventType, parsed);
+      } catch (e) {
+        console.warn('Failed to parse SSE frame:', e);
+      }
+    };
+    
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let split = buffer.indexOf('\n\n');
+      while (split >= 0) {
+        const frame = buffer.slice(0, split).trim();
+        buffer = buffer.slice(split + 2);
+        if (frame) handleFrame(frame);
+        split = buffer.indexOf('\n\n');
+      }
+    }
+    if (buffer.trim()) handleFrame(buffer.trim());
+    
+    streamStatus.classList.remove('active');
     trow.remove();
-    const answer = d.answer || d.response || 'The cortex returned no content.';
-    addMsg('bot', answer, d);
-    speak(answer);
+    
+    // If we have an answer, show it
+    if (answerBuffer) {
+      const d = { answer: answerBuffer, tools_used: [], memories_recalled: 0 };
+      addMsg('bot', answerBuffer, d, totalTokens, ((performance.now() - t0) / 1000).toFixed(1));
+      speak(answerBuffer);
+    } else if (thoughtBuffer) {
+      const d = { answer: thoughtBuffer, tools_used: [], memories_recalled: 0 };
+      addMsg('bot', thoughtBuffer, d, totalTokens, ((performance.now() - t0) / 1000).toFixed(1));
+      speak(thoughtBuffer);
+    } else {
+      addMsg('bot', 'The cortex returned no content.', null, totalTokens, ((performance.now() - t0) / 1000).toFixed(1));
+    }
     lat.textContent = 'answered in ' + ((performance.now() - t0) / 1000).toFixed(1) + 's';
   } catch (err) {
+    streamStatus.classList.remove('active');
     trow.remove();
     if (err.name === 'AbortError') {
       addMsg('bot', 'Generation stopped. The browser request was cancelled; a non-streaming backend task may still finish server-side.');
       lat.textContent = 'generation stopped';
     } else {
-      addMsg('bot', 'Link to the cortex failed (' + err.message + '). Is the backend running? Try: python backend/main.py');
+      addMsg('bot', 'Link to the cortex failed (' + err.message + '). Is the backend running? Try: python -m uvicorn nexus.infrastructure.api.main:app --host 127.0.0.1 --port 8000');
       lat.textContent = 'link error';
     }
   } finally {
     busy = false; activeController = null;
     sendBtn.disabled = false; stopBtn.hidden = true; input.focus();
     document.querySelector('.bar').classList.remove('processing');
+    streamStatus.classList.remove('active');
   }
 }
+
+// Question modal handler
+let questionResolve = null;
+
+function showQuestionModal(data) {
+  const modal = document.getElementById('question-modal');
+  const titleEl = document.getElementById('question-title');
+  const textEl = document.getElementById('question-text');
+  const optionsEl = document.getElementById('question-options');
+  const freeformEl = document.getElementById('question-freeform');
+  const inputEl = document.getElementById('question-input');
+  const submitBtn = document.getElementById('question-submit');
+  const cancelBtn = document.getElementById('question-cancel');
+
+  titleEl.textContent = data.title || 'NEXUS needs your input';
+  textEl.textContent = data.text || data.message || 'NEXUS needs your input to continue.';
+
+  // Clear previous options
+  optionsEl.innerHTML = '';
+  freeformEl.hidden = true;
+  inputEl.value = '';
+
+  // If options provided, show as buttons
+  if (data.options && Array.isArray(data.options) && data.options.length > 0) {
+    data.options.forEach((opt, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'question-option' + (opt.primary ? ' primary' : '') + (opt.danger ? ' danger' : '');
+      btn.textContent = opt.label || opt.value || 'Option ' + (idx + 1);
+      btn.onclick = () => resolveQuestion(opt.value || opt.label || 'option_' + idx);
+      optionsEl.appendChild(btn);
+    });
+  } else {
+    // Free-form input
+    freeformEl.hidden = false;
+    inputEl.placeholder = data.placeholder || 'Type your response...';
+    inputEl.focus();
+  }
+
+  // Return a promise that resolves when user responds
+  return new Promise((resolve) => {
+    questionResolve = resolve;
+
+    const submitBtn = document.getElementById('question-submit');
+    const cancelBtn = document.getElementById('question-cancel');
+
+    const cleanup = () => {
+      questionResolve = null;
+      modal.classList.remove('active');
+      submitBtn.onclick = null;
+      cancelBtn.onclick = null;
+      document.removeEventListener('keydown', onKeydown);
+    };
+
+    const onKeydown = (e) => {
+      if (e.key === 'Escape') {
+        cleanup();
+        resolve({ cancelled: true });
+      } else if (e.key === 'Enter' && !e.shiftKey) {
+        if (inputEl && !freeformEl.hidden && document.activeElement === inputEl) {
+          e.preventDefault();
+          cleanup();
+          resolve(inputEl.value.trim());
+        }
+      }
+    };
+
+    submitBtn.onclick = () => {
+      cleanup();
+      resolve(inputEl.value.trim());
+    };
+
+    cancelBtn.onclick = () => {
+      cleanup();
+      resolve({ cancelled: true });
+    };
+
+    document.addEventListener('keydown', onKeydown);
+    modal.classList.add('active');
+  });
+}
+
+// Expose for backend to call
+window.resolveQuestion = (value) => {
+  if (questionResolve) {
+    questionResolve(value);
+    questionResolve = null;
+    const modal = document.getElementById('question-modal');
+    modal.classList.remove('active');
+  }
+};
+
+// Helper to get tool icon
+function getToolIcon(toolId) {
+  if (toolId.includes('read') || toolId === 'grep' || toolId === 'find_files' || toolId === 'list_directory') return '📖';
+  if (toolId.includes('write') || toolId === 'create_file') return '✏️';
+  if (toolId.includes('edit')) return '✂️';
+  if (toolId.includes('shell') || toolId === 'run_shell') return '🐚';
+  if (toolId.includes('search') || toolId === 'find_files') return '🔍';
+  if (toolId.includes('git')) return '🌿';
+  if (toolId === 'calculator') return '🧮';
+  if (toolId === 'current_datetime') return '🕐';
+  return '🔧';
+}
+
+/* ── Undo / edit for checkpoints ── */
+let animHideTimer = null;
+function autoHideAnim() {
+  if (animHideTimer) clearTimeout(animHideTimer);
+  animHideTimer = setTimeout(() => {
+    const anim = document.getElementById('tool-anim');
+    if (anim) anim.classList.remove('active');
+  }, 2500);
+}
+
+async function undoCheckpoint(stepNum) {
+  const list = document.getElementById('checkpoints-list');
+  const cps = list.querySelectorAll('.checkpoint');
+  const cp = cps[stepNum - 1];
+  if (!cp) return;
+  const btn = cp.querySelector('.checkpoint-undo');
+  const toolEl = cp.querySelector('.checkpoint-tool');
+  const targetEl = cp.querySelector('.checkpoint-target');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'undoing…';
+  }
+  try {
+    const res = await fetch('/v1/chat/undo', {
+      method: 'POST', headers: authHeaders(),
+      body: JSON.stringify({ session_id: currentSessionId }),
+    });
+    if (!res.ok) throw new Error('undo failed');
+    const data = await res.json();
+    if (data.ok) {
+      if (btn) { btn.textContent = 'undone'; btn.classList.add('copied'); }
+      const toolName = toolEl ? toolEl.textContent : '';
+      const target = targetEl ? targetEl.textContent : '';
+      const anim = document.getElementById('tool-anim');
+      const animTool = document.getElementById('anim-tool-name');
+      const animTarget = document.getElementById('anim-target');
+      if (anim && animTool && animTarget) {
+        animTool.textContent = 'Undo ' + toolName;
+        animTarget.textContent = target;
+        anim.classList.add('active');
+        autoHideAnim();
+      }
+    } else {
+      if (btn) { btn.disabled = false; btn.textContent = '↩ Undo'; }
+    }
+  } catch (err) {
+    if (btn) { btn.disabled = false; btn.textContent = '↩ Undo'; }
+  }
+}
+
+function editPrompt(stepNum) {
+  // Open a prompt to edit the system prompt for this session.
+  const current = prompt('Edit the system prompt for this session:', '');
+  if (current !== null && current.trim() !== '') {
+    fetch('/v1/chat/edit-prompt', {
+      method: 'POST', headers: authHeaders(),
+      body: JSON.stringify({ session_id: currentSessionId, system_prompt: current.trim() }),
+    }).then(async (res) => {
+      if (!res.ok) {
+        const txt = await res.text().catch(() => '');
+        throw new Error(txt || 'edit-prompt failed');
+      }
+      return res.json();
+    }).then((data) => {
+      const anim = document.getElementById('tool-anim');
+      const animTool = document.getElementById('anim-tool-name');
+      const animTarget = document.getElementById('anim-target');
+      if (anim && animTool && animTarget) {
+        animTool.textContent = 'Prompt updated';
+        animTarget.textContent = 'session ' + (currentSessionId || '').slice(0, 8);
+        anim.classList.add('active');
+        autoHideAnim();
+      }
+    }).catch((err) => {
+      alert('Failed to update prompt: ' + err.message);
+    });
+  }
+}
+
+/* ── Working panel is auto-launched (OpenCode CLI style): no toggle. Highlight.js init ── */
+// Highlight any pre-existing code blocks once hljs loads
+window.addEventListener('load', () => {
+  document.querySelectorAll('pre code.hljs, pre code').forEach(block => {
+    try { hljs.highlightElement(block); } catch (_) {}
+  });
+});
 
 sendBtn.addEventListener('click', () => ask(input.value));
 stopBtn.addEventListener('click', stopAsk);
@@ -659,6 +1847,200 @@ try {
   }
 } catch (_) {}
 input.focus();
+
+/* ── RL / Improvement metrics polling ── */
+const rlMetricsEl = document.getElementById('rl-metrics');
+const rlToggle = document.getElementById('rl-toggle');
+let rlVisible = true;
+
+rlToggle.addEventListener('click', () => {
+  rlVisible = !rlVisible;
+  rlMetricsEl.classList.toggle('hidden', !rlVisible);
+  rlToggle.textContent = rlVisible ? '▾' : '▸';
+});
+
+async function fetchRLMetrics() {
+  try {
+    const res = await fetch('/v1/chat/rl/metrics?window_hours=48', {
+      headers: authHeaders(),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+
+    const scoreEl = document.getElementById('rl-improvement-score');
+    const barEl = document.getElementById('rl-improvement-bar');
+    const rateEl = document.getElementById('rl-success-rate');
+    const stageEl = document.getElementById('rl-stage');
+    const outcomesEl = document.getElementById('rl-outcomes');
+
+    if (scoreEl) scoreEl.textContent = (data.improvement_score ?? 0) + '%';
+    if (barEl) barEl.style.width = Math.min(Math.max(data.improvement_score ?? 0, 0), 100) + '%';
+    if (rateEl) {
+      rateEl.textContent = ((data.success_rate ?? 0) * 100).toFixed(1) + '%';
+      rateEl.className = 'rl-metric-value ' + (data.success_rate >= 0.8 ? 'ok' : data.success_rate >= 0.5 ? 'warn' : 'err');
+    }
+    if (stageEl) {
+      stageEl.textContent = data.stage || '--';
+      stageEl.className = 'rl-metric-value rl-stage-' + (data.stage || 'cold_start');
+    }
+    if (outcomesEl) outcomesEl.textContent = data.total_outcomes ?? 0;
+
+    // Bar color by stage
+    if (barEl) {
+      barEl.className = 'rl-metric-bar-fill rl-stage-' + (data.stage || 'cold_start');
+    }
+  } catch (_) {}
+}
+
+async function fetchRLErrors() {
+  try {
+    const res = await fetch('/v1/chat/rl/outcomes?window_hours=48&limit=8', {
+      headers: authHeaders(),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    const listEl = document.getElementById('rl-error-list');
+    if (!listEl) return;
+    const outcomes = data.outcomes || [];
+    if (outcomes.length === 0) {
+      listEl.innerHTML = '<div style="font-family:\'JetBrains Mono\',monospace;font-size:8px;color:#64748b;padding:4px;">No error outcomes yet.</div>';
+      return;
+    }
+    listEl.innerHTML = outcomes.map(o => {
+      const cls = o.succeeded ? 'rl-error-dot-warn' : 'rl-error-dot-err';
+      const cat = (o.context && o.context.category) || 'tool_error';
+      const msg = (o.context && o.context.message) || o.action_id || 'unknown';
+      return '<div class="rl-error-item"><div class="dot ' + cls + '"></div><div class="rl-error-text"><div class="rl-error-category">' + escapeHtml(cat) + '</div>' + escapeHtml(msg) + '</div></div>';
+    }).join('');
+  } catch (_) {}
+}
+
+async function pollRL() {
+  await fetchRLMetrics();
+  await fetchRLErrors();
+}
+pollRL();
+setInterval(pollRL, 10000);
+
+/* ── Blender 3D simulation panel ── */
+const blenderPanel = document.getElementById('blender-panel');
+const blenderToggle = document.getElementById('blender-toggle');
+let blenderVisible = true;
+
+blenderToggle.addEventListener('click', () => {
+  blenderVisible = !blenderVisible;
+  blenderPanel.classList.toggle('hidden', !blenderVisible);
+  blenderToggle.textContent = blenderVisible ? '▾' : '▸';
+});
+
+function parseVec3(s, def = [0, 0, 0]) {
+  if (!s || s.trim() === '') return def;
+  const parts = s.split(',').map(v => parseFloat(v.trim()));
+  if (parts.length === 1) return [parts[0], parts[0], parts[0]];
+  if (parts.length >= 3) return [parts[0], parts[1], parts[2]];
+  return def;
+}
+
+function parseColor(s) {
+  if (!s || s.trim() === '') return [0.8, 0.8, 0.8, 1.0];
+  const parts = s.split(',').map(v => parseFloat(v.trim()));
+  if (parts.length === 3) return [parts[0], parts[1], parts[2], 1.0];
+  if (parts.length >= 4) return [parts[0], parts[1], parts[2], parts[3]];
+  return [0.8, 0.8, 0.8, 1.0];
+}
+
+function showBlendResult(data, ok) {
+  const el = document.getElementById('blend-result');
+  if (!el) return;
+  el.className = 'blender-result ' + (ok ? 'ok' : 'error');
+  el.textContent = JSON.stringify(data, null, 2);
+}
+
+async function callBlendTool(toolId, params) {
+  const res = await fetch('/v1/tools/execute', {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ tool_id: toolId, params }),
+  });
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    showBlendResult({ error: txt || 'Tool call failed', status: 'error' }, false);
+    return;
+  }
+  const data = await res.json();
+  showBlendResult(data.result || data, true);
+}
+
+// Create Object
+document.getElementById('blend-btn-create')?.addEventListener('click', () => {
+  const params = {
+    object_type: document.getElementById('blend-obj-type').value,
+    name: document.getElementById('blend-obj-name').value,
+    location: parseVec3(document.getElementById('blend-obj-loc').value),
+    rotation: parseVec3(document.getElementById('blend-obj-loc').value, [0, 0, 0]),
+    scale: parseVec3(document.getElementById('blend-obj-size').value, [1, 1, 1]).map(v => v),
+    size: parseFloat(document.getElementById('blend-obj-size').value || 1),
+  };
+  // Use location for all three since we only have one input
+  callBlendTool('blender_create_object', params);
+});
+
+// Set Transform
+document.getElementById('blend-btn-transform')?.addEventListener('click', () => {
+  const params = {
+    object_name: document.getElementById('blend-xf-name').value,
+    location: parseVec3(document.getElementById('blend-xf-loc').value),
+    rotation: parseVec3(document.getElementById('blend-xf-rot').value),
+    scale: parseVec3(document.getElementById('blend-xf-scale').value, [1, 1, 1]),
+  };
+  callBlendTool('blender_set_transform', params);
+});
+
+// Set Material
+document.getElementById('blend-btn-material')?.addEventListener('click', () => {
+  const params = {
+    object_name: document.getElementById('blend-mat-name').value,
+    material_name: document.getElementById('blend-mat-matname').value,
+    color: parseColor(document.getElementById('blend-mat-color').value),
+    roughness: parseFloat(document.getElementById('blend-mat-rough').value || 0.5),
+    metallic: parseFloat(document.getElementById('blend-mat-metal').value || 0),
+  };
+  callBlendTool('blender_set_material', params);
+});
+
+// Physics Simulation
+document.getElementById('blend-btn-physics')?.addEventListener('click', () => {
+  const params = {
+    object_name: document.getElementById('blend-phys-name').value,
+    physics_type: document.getElementById('blend-phys-type').value,
+    frame_start: parseInt(document.getElementById('blend-phys-fstart').value || 1),
+    frame_end: parseInt(document.getElementById('blend-phys-fend').value || 250),
+    mass: parseFloat(document.getElementById('blend-phys-mass').value || 1),
+    bounciness: parseFloat(document.getElementById('blend-phys-bounce').value || 0.5),
+    friction: parseFloat(document.getElementById('blend-phys-fric').value || 0.5),
+  };
+  callBlendTool('blender_physics_sim', params);
+});
+
+// Render Scene
+document.getElementById('blend-btn-render')?.addEventListener('click', () => {
+  const params = {
+    output_path: document.getElementById('blend-render-path').value,
+    resolution_x: parseInt(document.getElementById('blend-render-resx').value || 1920),
+    resolution_y: parseInt(document.getElementById('blend-render-resy').value || 1080),
+    samples: parseInt(document.getElementById('blend-render-samples').value || 128),
+    engine: document.getElementById('blend-render-engine').value,
+  };
+  callBlendTool('blender_render_scene', params);
+});
+
+// Inspect .blend
+document.getElementById('blend-btn-inspect')?.addEventListener('click', () => {
+  const params = {
+    blend_path: document.getElementById('blend-inspect-path').value,
+  };
+  callBlendTool('blender_inspect_blend', params);
+});
 </script>
 </body>
 </html>

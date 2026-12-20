@@ -156,7 +156,10 @@ class TestWebSocketEventBus:
         assert len(received) == 1
         assert received[0].payload == {"ok": True}
 
-    def test_unknown_topic_rejected_in_client_protocol(self):
+    def test_unknown_topic_rejected_in_client_protocol(self, monkeypatch):
+        monkeypatch.delenv("NEXUS_BRIDGE_TOKEN", raising=False)
+        monkeypatch.delenv("NEXUS_BRIDGE_ALLOWLIST", raising=False)
+
         async def run():
             bus = WebSocketEventBus()
             await bus.serve("127.0.0.1", 0)
@@ -173,7 +176,10 @@ class TestWebSocketEventBus:
         assert reply["type"] == "error"
         assert "unknown topic" in reply["error"]
 
-    def test_ping_pong(self):
+    def test_ping_pong(self, monkeypatch):
+        monkeypatch.delenv("NEXUS_BRIDGE_TOKEN", raising=False)
+        monkeypatch.delenv("NEXUS_BRIDGE_ALLOWLIST", raising=False)
+
         async def run():
             bus = WebSocketEventBus()
             await bus.serve("127.0.0.1", 0)
@@ -189,7 +195,10 @@ class TestWebSocketEventBus:
         reply = asyncio.run(run())
         assert reply["type"] == "pong"
 
-    def test_client_event_fans_out_to_other_clients(self):
+    def test_client_event_fans_out_to_other_clients(self, monkeypatch):
+        monkeypatch.delenv("NEXUS_BRIDGE_TOKEN", raising=False)
+        monkeypatch.delenv("NEXUS_BRIDGE_ALLOWLIST", raising=False)
+
         async def run():
             bus = WebSocketEventBus()
             await bus.serve("127.0.0.1", 0)

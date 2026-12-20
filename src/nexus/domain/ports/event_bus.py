@@ -45,6 +45,12 @@ class EventTopic(Enum):
     CONSENSUS_RESOLVED = "consensus.resolved"
     HEAL_ITERATION = "heal.iteration"
     MODEL_ROUTED = "model.routed"
+    GOAL_GENERATED = "autonomy.goal_generated"
+    GOAL_EVALUATED = "autonomy.goal_evaluated"
+    GOAL_SHADOWED = "autonomy.goal_shadowed"
+    GOAL_SHADOW_EVALUATED = "autonomy.goal_shadow_evaluated"
+    GOAL_PIVOTED = "autonomy.goal_pivoted"
+    AUTONOMOUS_CYCLE_COMPLETED = "autonomy.cycle_completed"
 
 
 class EventPriority(Enum):

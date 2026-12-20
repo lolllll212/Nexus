@@ -6,13 +6,13 @@ dark floating console that is the control surface for four backend routes.
 
 - **Page:** `/workspace` (alias `/workspace.html`)
 - **API:** `/api/workspace/*` — `backend/routers/workspace.py`
-- **Tests:** `tests/unit/test_workspace_cockpit.py` (42 cases, no LLM required)
+- **Tests:** `tests/unit/test_workspace_cockpit.py` (no LLM required)
 
 ![NEXUS OS workspace dashboard](assets/workspace-dashboard.png)
 
 ```
 Screen 1  dashboard   hero + companion bubble, Fast Start / Collaborate / Planning,
-                      today's runway, recent threads, searchable Platform Spaces
+                      today's runway, recent threads, agent checklist, Platform Spaces
 Screen 2  cockpit     graphite pill: textarea + Deep Research · Make an Image ·
                       Search · Create music, dual-layer cyan/violet aura,
                       streaming result surface
@@ -45,11 +45,18 @@ robot when WebGL is unavailable.
 | Collaborate with Team | multi-colour grid tile, agent faces, animated mesh bus |
 | Planning | blue calendar tile, live week strip (real dates), agenda |
 | Lower row | Today's runway (resume a thread) + recent threads |
+| Agent checklist | read-only mirror of the agent's durable todo list (`todo_write`/`todo_read`): every step with its status, a done/total count, a progress bar, and the next step |
 | Platform Spaces | searchable ten-space catalog with priority filter, evidence paths, runtime notes, and refresh |
 
 Everything numeric comes from `GET /api/workspace/bootstrap`: identity, engine state,
 usage meters, knowledge-index size, feature cards, route catalog, Spaces summary,
-activity and history. The week strip is computed client-side from the real date.
+activity, history and the agent checklist. The checklist lives in the same durable
+todo file the agent tools write (`NEXUS_TODO_FILE`, default `data/todos.json`
+under the workspace root) and is exposed as `todos: {todos, summary, progress}`;
+a missing or malformed file degrades to an empty checklist instead of breaking
+the dashboard. When todos exist, the Planning card's metric/trend/progress
+reflect the checklist (`completed/total todos done`, remaining count) rather
+than the static priorities copy. The week strip is computed client-side from the real date.
 `GET /api/workspace/spaces?q=&priority=` returns the **same**
 `nexus.domain.value_objects.upgrade_spaces` catalog used by the React app, core API,
 and static dashboard; the legacy controller renders it with text nodes rather than
@@ -131,7 +138,7 @@ The buildless pages share the same safety and interaction rules:
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/workspace/bootstrap` | Screen 1 payload (identity, usage, features, routes, Spaces summary, history) |
+| GET | `/api/workspace/bootstrap` | Screen 1 payload (identity, usage, features, routes, Spaces summary, agent todos, history) |
 | GET | `/api/workspace/spaces?q=&priority=` | shared ten-space catalog with server-side search/filter |
 | POST | `/api/workspace/runs` | open a run → `{run, stream, plan}` (201) |
 | GET | `/api/workspace/runs` | recent runs, newest first |

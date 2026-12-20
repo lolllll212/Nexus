@@ -1,0 +1,30 @@
+{
+  "total": 500,
+  "categories": {
+    "system_design": 100,
+    "coding": 203,
+    "reasoning": 75,
+    "edge_case": 12,
+    "debugging": 50,
+    "adversarial": 10,
+    "mathematics": 50
+  },
+  "difficulties": {
+    "hard": 301,
+    "medium": 177,
+    "edge_case": 12,
+    "adversarial": 10
+  },
+  "has_reasoning": 500,
+  "has_answer": 500,
+  "avg_reasoning_length": 253.396,
+  "unique_categories": [
+    "mathematics",
+    "reasoning",
+    "debugging",
+    "adversarial",
+    "coding",
+    "system_design",
+    "edge_case"
+  ]
+}

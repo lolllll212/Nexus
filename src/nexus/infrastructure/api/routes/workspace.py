@@ -23,12 +23,15 @@ import random
 import struct
 import time
 import wave
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from nexus.domain.ports.workspace_repository import WorkspaceRepository
 from nexus.domain.value_objects.identity import Identity
+from nexus.infrastructure.adapters.execution.extended_tools import get_workspace_root
 from nexus.infrastructure.api.dependencies import get_container, require_identity
 from nexus.infrastructure.di.container import Container
 
@@ -406,17 +409,19 @@ def _render_art_svg(prompt: str, style: str, size: int) -> tuple[str, list[str],
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" '
         f'viewBox="0 0 {size} {size}">'
     )
-    parts.append(f'<defs>'
-                 f'<radialGradient id="bg" cx="30%" cy="25%" r="95%">'
-                 f'<stop offset="0%" stop-color="#141B2E"/><stop offset="100%" stop-color="#0B0F19"/>'
-                 f'</radialGradient>'
-                 f'<filter id="soft" x="-40%" y="-40%" width="180%" height="180%">'
-                 f'<feGaussianBlur stdDeviation="{size * 0.045}"/>'
-                 f'</filter>'
-                 f'<filter id="glow" x="-40%" y="-40%" width="180%" height="180%">'
-                 f'<feGaussianBlur stdDeviation="{size * 0.008}"/>'
-                 f'</filter>'
-                 f'</defs>')
+    parts.append(
+        f"<defs>"
+        f'<radialGradient id="bg" cx="30%" cy="25%" r="95%">'
+        f'<stop offset="0%" stop-color="#141B2E"/><stop offset="100%" stop-color="#0B0F19"/>'
+        f"</radialGradient>"
+        f'<filter id="soft" x="-40%" y="-40%" width="180%" height="180%">'
+        f'<feGaussianBlur stdDeviation="{size * 0.045}"/>'
+        f"</filter>"
+        f'<filter id="glow" x="-40%" y="-40%" width="180%" height="180%">'
+        f'<feGaussianBlur stdDeviation="{size * 0.008}"/>'
+        f"</filter>"
+        f"</defs>"
+    )
     parts.append(f'<rect width="{size}" height="{size}" fill="url(#bg)"/>')
 
     # Layer 1 — flowing aurora ribbons (blurred translucent ellipses)
@@ -440,8 +445,12 @@ def _render_art_svg(prompt: str, style: str, size: int) -> tuple[str, list[str],
         # technical grid + concentric construction circles
         step = size // 14
         for g in range(step, size, step):
-            parts.append(f'<line x1="{g}" y1="0" x2="{g}" y2="{size}" stroke="{c1}" stroke-opacity="0.07" stroke-width="1"/>')
-            parts.append(f'<line x1="0" y1="{g}" x2="{size}" y2="{g}" stroke="{c1}" stroke-opacity="0.07" stroke-width="1"/>')
+            parts.append(
+                f'<line x1="{g}" y1="0" x2="{g}" y2="{size}" stroke="{c1}" stroke-opacity="0.07" stroke-width="1"/>'
+            )
+            parts.append(
+                f'<line x1="0" y1="{g}" x2="{size}" y2="{g}" stroke="{c1}" stroke-opacity="0.07" stroke-width="1"/>'
+            )
         for r in range(2, 9):
             parts.append(
                 f'<circle cx="{cx}" cy="{cy}" r="{size * r / 18:.1f}" fill="none" '
@@ -451,7 +460,9 @@ def _render_art_svg(prompt: str, style: str, size: int) -> tuple[str, list[str],
             ang = math.radians(spoke * 30)
             x2 = cx + math.cos(ang) * size * 0.44
             y2 = cy + math.sin(ang) * size * 0.44
-            parts.append(f'<line x1="{cx}" y1="{cy}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="{c3}" stroke-opacity="0.14"/>')
+            parts.append(
+                f'<line x1="{cx}" y1="{cy}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="{c3}" stroke-opacity="0.14"/>'
+            )
     elif style == "horizon":
         # layered mountain / wave silhouettes
         for layer in range(4):
@@ -468,7 +479,9 @@ def _render_art_svg(prompt: str, style: str, size: int) -> tuple[str, list[str],
             path.append(f"L{size},{size} L0,{size} Z")
             color = palette[min(layer, len(palette) - 1)]
             parts.append(f'<path d="{" ".join(path)}" fill="{color}" opacity="{0.55 - layer * 0.1:.2f}"/>')
-        parts.append(f'<circle cx="{size * rng.uniform(0.2, 0.8):.1f}" cy="{size * 0.3:.1f}" r="{size * 0.07:.1f}" fill="{c4}" opacity="0.9" filter="url(#glow)"/>')
+        parts.append(
+            f'<circle cx="{size * rng.uniform(0.2, 0.8):.1f}" cy="{size * 0.3:.1f}" r="{size * 0.07:.1f}" fill="{c4}" opacity="0.9" filter="url(#glow)"/>'
+        )
     else:
         # aurora — glowing orbital rings + floating nodes
         for ring in range(rng.randint(3, 5)):
@@ -542,7 +555,15 @@ _SCALE_KEYWORDS: list[tuple[tuple[str, ...], str]] = [
     (("dreamy", "floating", "ethereal", "wonder", "magic", "cosmic"), "lydian"),
 ]
 
-_ROOT_NOTES: dict[str, float] = {"C": 261.63, "D": 293.66, "E": 329.63, "F": 349.23, "G": 392.00, "A": 440.00, "B": 493.88}
+_ROOT_NOTES: dict[str, float] = {
+    "C": 261.63,
+    "D": 293.66,
+    "E": 329.63,
+    "F": 349.23,
+    "G": 392.00,
+    "A": 440.00,
+    "B": 493.88,
+}
 
 
 def _pick_scale(prompt: str, rng: random.Random) -> tuple[str, str]:
@@ -570,7 +591,9 @@ def _render_music_wav(prompt: str, tempo: int, duration: float) -> tuple[bytes, 
     bar = beat * 4
     notes_rendered = 0
 
-    def add_tone(freq: float, start_s: float, dur_s: float, gain: float, attack: float, wave_kind: str = "sine") -> None:
+    def add_tone(
+        freq: float, start_s: float, dur_s: float, gain: float, attack: float, wave_kind: str = "sine"
+    ) -> None:
         nonlocal notes_rendered
         start = int(start_s * _SAMPLE_RATE)
         end = min(int((start_s + dur_s) * _SAMPLE_RATE), total_samples)
@@ -645,7 +668,13 @@ def _render_music_wav(prompt: str, tempo: int, duration: float) -> tuple[bytes, 
 
         # Shimmer — occasional high bell
         if rng.random() < 0.5 and bar_remaining > beat:
-            add_tone(_note_freq(root_hz, rng.choice(scale) + 24), t_cursor + beat * rng.uniform(0.5, 3), 0.9, 0.05, 0.01)
+            add_tone(
+                _note_freq(root_hz, rng.choice(scale) + 24),
+                t_cursor + beat * rng.uniform(0.5, 3),
+                0.9,
+                0.05,
+                0.01,
+            )
 
         t_cursor += bar
         bar_index += 1
@@ -696,4 +725,177 @@ async def generate_workspace_music(req: WorkspaceMusicRequest) -> WorkspaceMusic
         notes_rendered=meta["notes_rendered"],
         audio_data_uri="data:audio/wav;base64," + audio_b64,
         render_ms=round((time.perf_counter() - started) * 1000, 1),
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Current workspace persistence (multi-turn coding continuity)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class WorkspaceSetRequest(BaseModel):
+    """Request to set the current workspace."""
+
+    path: str = Field(..., description="Absolute path to the workspace")
+    name: str | None = Field(None, description="Human-readable name")
+
+
+class WorkspaceResponse(BaseModel):
+    """Current workspace response."""
+
+    tenant_id: str
+    path: str
+    name: str
+    updated_at: float
+    metadata: dict = Field(default_factory=dict)
+
+
+class WorkspaceCandidateResponse(BaseModel):
+    """Discovered workspace candidate."""
+
+    path: str
+    name: str
+    is_git_repo: bool = False
+    has_pyproject: bool = False
+    last_modified: float = 0.0
+
+
+@router.get("/current", response_model=WorkspaceResponse | None)
+async def get_current_workspace(
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+) -> WorkspaceResponse | None:
+    """Get the current workspace for the authenticated tenant."""
+    workspace_repo: WorkspaceRepository = getattr(container, "workspace_repo", None)
+    if workspace_repo is None:
+        return None
+    ws = await workspace_repo.get(identity.tenant_id)
+    if ws is None:
+        return None
+    return WorkspaceResponse(
+        tenant_id=ws.tenant_id,
+        path=ws.path,
+        name=ws.name,
+        updated_at=ws.updated_at,
+        metadata=ws.metadata,
+    )
+
+
+@router.post("/current", response_model=WorkspaceResponse)
+async def set_current_workspace(
+    req: WorkspaceSetRequest,
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+) -> WorkspaceResponse:
+    """Set the current workspace for the authenticated tenant."""
+    workspace_repo: WorkspaceRepository = getattr(container, "workspace_repo", None)
+    if workspace_repo is None:
+        raise HTTPException(status_code=503, detail="Workspace repository not configured")
+
+    import time
+
+    from nexus.domain.entities.workspace import CurrentWorkspace
+
+    path = Path(req.path).resolve()
+    if not path.exists():
+        raise HTTPException(status_code=400, detail=f"Path does not exist: {req.path}")
+
+    name = req.name or path.name
+    ws = CurrentWorkspace(
+        tenant_id=identity.tenant_id,
+        path=str(path),
+        name=name,
+        updated_at=time.time(),
+    )
+    await workspace_repo.set(ws)
+    return WorkspaceResponse(
+        tenant_id=ws.tenant_id,
+        path=ws.path,
+        name=ws.name,
+        updated_at=ws.updated_at,
+        metadata=ws.metadata,
+    )
+
+
+@router.delete("/current")
+async def clear_current_workspace(
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+) -> dict:
+    """Clear the current workspace for the authenticated tenant."""
+    workspace_repo: WorkspaceRepository = getattr(container, "workspace_repo", None)
+    if workspace_repo is None:
+        raise HTTPException(status_code=503, detail="Workspace repository not configured")
+
+    await workspace_repo.clear(identity.tenant_id)
+    return {"ok": True, "message": "Current workspace cleared"}
+
+
+@router.get("/candidates", response_model=list[WorkspaceCandidateResponse])
+async def list_workspace_candidates(
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+    root: str | None = None,
+) -> list[WorkspaceCandidateResponse]:
+    """Discover candidate workspaces under a root path."""
+    workspace_repo: WorkspaceRepository = getattr(container, "workspace_repo", None)
+    if workspace_repo is None:
+        raise HTTPException(status_code=503, detail="Workspace repository not configured")
+
+    search_root = root or str(get_workspace_root())
+
+    candidates = await workspace_repo.list_candidates(identity.tenant_id, search_root)
+    return [
+        WorkspaceCandidateResponse(
+            path=c.path,
+            name=c.name,
+            is_git_repo=c.is_git_repo,
+            has_pyproject=c.has_pyproject,
+            last_modified=c.last_modified,
+        )
+        for c in candidates
+    ]
+
+
+@router.post("/auto-detect", response_model=WorkspaceResponse)
+async def auto_detect_workspace(
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+) -> WorkspaceResponse:
+    """Auto-detect and set the most likely workspace (git repo with pyproject.toml)."""
+    workspace_repo: WorkspaceRepository = getattr(container, "workspace_repo", None)
+    if workspace_repo is None:
+        raise HTTPException(status_code=503, detail="Workspace repository not configured")
+
+    import time
+
+    from nexus.domain.entities.workspace import CurrentWorkspace
+
+    candidates = await workspace_repo.list_candidates(identity.tenant_id, str(get_workspace_root()))
+
+    # Prefer git repos with pyproject.toml
+    best = None
+    for c in candidates:
+        if c.is_git_repo and c.has_pyproject:
+            best = c
+            break
+    if best is None and candidates:
+        best = candidates[0]
+
+    if best is None:
+        raise HTTPException(status_code=404, detail="No workspace candidates found")
+
+    ws = CurrentWorkspace(
+        tenant_id=identity.tenant_id,
+        path=best.path,
+        name=best.name,
+        updated_at=time.time(),
+    )
+    await workspace_repo.set(ws)
+    return WorkspaceResponse(
+        tenant_id=ws.tenant_id,
+        path=ws.path,
+        name=ws.name,
+        updated_at=ws.updated_at,
+        metadata=ws.metadata,
     )

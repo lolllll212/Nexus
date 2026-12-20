@@ -497,12 +497,37 @@ app = FastAPI(
     redoc_url=None,
 )
 
+_cors_raw = os.getenv(
+    "NEXUS_CORS_ORIGINS",
+    "http://localhost:3000,http://127.0.0.1:3000,http://localhost:8000,http://127.0.0.1:8000,http://localhost:8001,http://127.0.0.1:8001",
+)
+_cors_origins = [o.strip() for o in _cors_raw.split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def _backend_auth_guard(request: Request, call_next):
+    """Fail-closed bearer auth for mutating routes when token or prod mode is set."""
+    import hmac
+
+    token = os.getenv("NEXUS_BACKEND_TOKEN", "").strip()
+    is_prod = os.getenv("NEXUS_ENV", "").strip().lower() in {"prod", "production"}
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and (token or is_prod):
+        if not token:
+            return JSONResponse({"detail": "backend auth token not configured"}, status_code=401)
+        auth = request.headers.get("authorization", "")
+        if not auth.lower().startswith("bearer "):
+            return JSONResponse({"detail": "unauthorized"}, status_code=401)
+        provided = auth.split(" ", 1)[1].strip()
+        if not hmac.compare_digest(provided, token):
+            return JSONResponse({"detail": "unauthorized"}, status_code=401)
+    return await call_next(request)
 
 
 # ── routes ───────────────────────────────────────────────────────────────────

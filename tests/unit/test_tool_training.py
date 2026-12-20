@@ -17,9 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.fixture(scope="module")
 def be():
-    spec = importlib.util.spec_from_file_location(
-        "nexus_cosmos_backend", REPO_ROOT / "backend" / "main.py"
-    )
+    spec = importlib.util.spec_from_file_location("nexus_cosmos_backend", REPO_ROOT / "backend" / "main.py")
     mod = importlib.util.module_from_spec(spec)
     sys.modules["nexus_cosmos_backend"] = mod
     spec.loader.exec_module(mod)
@@ -131,6 +129,4 @@ class TestCorpusBreadth:
         assert body["ok"] is True and body["trained"] == 1
         assert seen_tools == ["git"], "the live tool must be called"
         assert any("LIVE TOOL OUTPUT" in p for p in prompts), "answer must be grounded"
-        assert any("grounded in the live tool output" in p for p in prompts), (
-            "judge must check grounding"
-        )
+        assert any("grounded in the live tool output" in p for p in prompts), "judge must check grounding"

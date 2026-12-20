@@ -71,11 +71,30 @@ def _validate_code(code: str) -> None:
     if not has_solve:
         raise ToolGenerationError("Generated code must contain a top-level function `def solve(...)`")
 
-    dangerous_names = {"subprocess", "socket", "ctypes", "eval", "exec", "compile", "__import__"}
+    dangerous_names = {
+        "subprocess",
+        "socket",
+        "ctypes",
+        "eval",
+        "exec",
+        "compile",
+        "__import__",
+        "os",
+        "importlib",
+        "builtins",
+        "__builtins__",
+        "getattr",
+        "setattr",
+        "delattr",
+        "globals",
+        "locals",
+        "vars",
+    }
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name in dangerous_names:
+                root_name = alias.name.split(".")[0]
+                if alias.name in dangerous_names or root_name in dangerous_names:
                     raise ToolGenerationError(f"Dangerous import detected: {alias.name}")
         if isinstance(node, ast.ImportFrom):
             if node.module and node.module.split(".")[0] in dangerous_names:
@@ -145,20 +164,31 @@ class GenerateToolUseCase:
 
         # --- 2. Test against examples in the sandbox ---
         passed = 0
-        for inp, expected in zip(request.input_examples, request.expected_outputs):
-            result = await self._sandbox.run(code, inputs=inp, timeout=30)
-            if result.get("error") is None:
-                if expected:
+        if request.input_examples and request.expected_outputs:
+            for inp, expected in zip(request.input_examples, request.expected_outputs):
+                result = await self._sandbox.run(code, inputs=inp, timeout=30)
+                if result.get("error") is None:
                     actual = result.get("result")
-                    if actual is not None and actual != expected and str(actual) != str(expected):
+                    if actual != expected and str(actual) != str(expected):
                         break
-                passed += 1
-            else:
-                break
-
-        if passed == 0 and request.input_examples:
-            tool.status = ToolStatus.FAILED
-            raise ToolGenerationError(f"Tool '{request.name}' failed all tests")
+                    passed += 1
+                else:
+                    break
+            if passed < min(len(request.input_examples), len(request.expected_outputs)):
+                tool.status = ToolStatus.FAILED
+                raise ToolGenerationError(
+                    f"Tool '{request.name}' failed example verification ({passed} passed)"
+                )
+        elif request.input_examples:
+            for inp in request.input_examples:
+                result = await self._sandbox.run(code, inputs=inp, timeout=30)
+                if result.get("error") is None:
+                    passed += 1
+                else:
+                    break
+            if passed == 0:
+                tool.status = ToolStatus.FAILED
+                raise ToolGenerationError(f"Tool '{request.name}' failed all tests")
 
         # --- 3. Deploy (optional) ---
         endpoint = None

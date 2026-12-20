@@ -49,6 +49,18 @@ def client() -> Iterator[TestClient]:
         yield test_client
 
 
+def _documented_statuses(app: object, path: str, method: str) -> set[int]:
+    """Statuses this operation actually publishes.
+
+    `route.responses` only holds what a handler declared by hand, but FastAPI
+    adds its own `422 Validation Error` (and `200` for a bare route) to the
+    generated schema. Reading the schema instead of the decorator keeps the
+    assertion about the published contract, not about who wrote the decorator.
+    """
+    operation = getattr(app, "openapi")().get("paths", {}).get(path, {}).get(method.lower(), {})
+    return {int(code) for code in operation.get("responses", {}) if str(code).isdigit()}
+
+
 def test_registered_api_routes_enforce_auth_or_document_public_status(client: TestClient) -> None:
     app = client.app
     operations = list(_route_operations(app))
@@ -66,8 +78,8 @@ def test_registered_api_routes_enforce_auth_or_document_public_status(client: Te
             )
             continue
 
-        declared_statuses = {int(code) for code in route.responses if str(code).isdigit()}
-        declared_statuses.add(route.status_code or 200)
+        declared_statuses = _documented_statuses(app, route.path, method)
+        assert declared_statuses, f"{method} {route.path} is public but absent from the OpenAPI schema"
         assert response.status_code in declared_statuses, (
             f"Public route {method} {route.path} returned undocumented status "
             f"{response.status_code}; documented statuses: {sorted(declared_statuses)}"

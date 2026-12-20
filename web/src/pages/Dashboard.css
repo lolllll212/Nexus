@@ -1,0 +1,302 @@
+/* ============================================================================
+   Dashboard
+   ========================================================================== */
+
+.dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+/* ── Stat cards ──────────────────────────────────────────────────────────── */
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 0.9rem;
+}
+
+.stat-card {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 1rem 1.1rem;
+  background: var(--nx-surface);
+  border: 1px solid var(--nx-line);
+  border-radius: var(--nx-r-md);
+  box-shadow: var(--nx-shadow-xs);
+  transition:
+    box-shadow var(--nx-dur) var(--nx-ease),
+    transform var(--nx-dur) var(--nx-ease);
+}
+
+.stat-card:hover {
+  box-shadow: var(--nx-shadow-sm);
+  transform: translateY(-1px);
+}
+
+.stat-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--nx-r-sm);
+  background: var(--nx-surface-sunken);
+  color: var(--nx-ink-soft);
+}
+
+.stat-card--clay .stat-icon {
+  background: var(--nx-accent-wash);
+  color: var(--nx-accent);
+}
+
+.stat-card--sage .stat-icon {
+  background: var(--nx-success-wash);
+  color: var(--nx-success);
+}
+
+.stat-card--sky .stat-icon {
+  background: var(--nx-info-wash);
+  color: var(--nx-info);
+}
+
+.stat-card--amber .stat-icon {
+  background: var(--nx-warning-wash);
+  color: var(--nx-warning);
+}
+
+.stat-content {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.15;
+}
+
+.stat-value {
+  font-size: var(--nx-text-2xl);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  color: var(--nx-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-label {
+  margin-top: 0.2rem;
+  font-size: var(--nx-text-sm);
+  color: var(--nx-ink-muted);
+}
+
+/* ── Two-column layout ───────────────────────────────────────────────────── */
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.dashboard-panel {
+  padding: 1.15rem 1.2rem 1.25rem;
+  background: var(--nx-surface);
+  border: 1px solid var(--nx-line);
+  border-radius: var(--nx-r-md);
+  box-shadow: var(--nx-shadow-xs);
+}
+
+.panel-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.9rem;
+}
+
+.panel-header h2 {
+  margin: 0;
+  font-size: var(--nx-text-md);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--nx-ink);
+}
+
+.panel-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  font-size: var(--nx-text-sm);
+  font-weight: 500;
+  color: var(--nx-accent);
+}
+
+.panel-link:hover {
+  color: var(--nx-accent-hover);
+}
+
+/* ── Recent list ─────────────────────────────────────────────────────────── */
+.recent-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.recent-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.6rem 0.55rem;
+  border-radius: var(--nx-r-sm);
+  color: inherit;
+  text-decoration: none;
+  transition: background var(--nx-dur-fast) var(--nx-ease);
+}
+
+.recent-row:hover {
+  background: var(--nx-surface-sunken);
+}
+
+.recent-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--nx-r-xs);
+  background: var(--nx-surface-sunken);
+  color: var(--nx-ink-muted);
+}
+
+.recent-row:hover .recent-icon {
+  background: var(--nx-accent-wash);
+  color: var(--nx-accent);
+}
+
+.recent-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  line-height: 1.35;
+}
+
+.recent-title {
+  font-size: var(--nx-text-base);
+  font-weight: 500;
+  color: var(--nx-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-preview {
+  font-size: var(--nx-text-sm);
+  color: var(--nx-ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.1rem;
+  flex: none;
+  font-size: 0.72rem;
+  color: var(--nx-ink-faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.recent-count {
+  font-size: 0.68rem;
+}
+
+/* ── Quick actions ───────────────────────────────────────────────────────── */
+.actions-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.6rem;
+}
+
+.action-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.75rem 0.8rem;
+  border: 1px solid var(--nx-line-soft);
+  border-radius: var(--nx-r-sm);
+  background: var(--nx-surface-sunken);
+  color: inherit;
+  text-decoration: none;
+  transition:
+    border-color var(--nx-dur-fast) var(--nx-ease),
+    background var(--nx-dur-fast) var(--nx-ease);
+}
+
+.action-card:hover {
+  background: var(--nx-surface);
+  border-color: var(--nx-line-strong);
+}
+
+.action-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--nx-r-xs);
+  background: var(--nx-surface);
+  border: 1px solid var(--nx-line);
+  color: var(--nx-accent);
+}
+
+.action-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.action-label {
+  font-size: var(--nx-text-sm);
+  font-weight: 600;
+  color: var(--nx-ink);
+}
+
+.action-description {
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--nx-ink-muted);
+}
+
+.workspace-note {
+  margin: 1rem 0 0;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--nx-line-soft);
+  font-size: 0.75rem;
+  color: var(--nx-ink-faint);
+}
+
+.workspace-note strong {
+  color: var(--nx-ink-soft);
+  font-weight: 600;
+}
+
+/* ── Responsive ──────────────────────────────────────────────────────────── */
+@media (max-width: 900px) {
+  .dashboard-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .recent-meta {
+    display: none;
+  }
+
+  .stat-value {
+    font-size: var(--nx-text-xl);
+  }
+}

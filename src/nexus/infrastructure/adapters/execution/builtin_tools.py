@@ -74,11 +74,34 @@ def core_builtin_tools() -> list[Tool]:
         Tool(
             id="web_search",
             name="web_search",
-            description="Search the web via DuckDuckGo and return structured title, URL, and snippet results.",
+            description=(
+                "Search the web via the configured SearXNG instance and DuckDuckGo "
+                "and return deduped, ranked title, URL, and snippet results. Optional "
+                "language, time_range, safe_search, and categories filters refine the search."
+            ),
             input_schema=JSONSchema(
                 properties={
                     "query": {"type": "string"},
                     "max_results": {"type": "integer", "default": 5, "minimum": 1, "maximum": 10},
+                    "language": {
+                        "type": "string",
+                        "description": "Language code such as 'en' or 'pt-BR'.",
+                    },
+                    "time_range": {
+                        "type": "string",
+                        "enum": ["day", "week", "month", "year"],
+                        "description": "Restrict results to a recent time window.",
+                    },
+                    "safe_search": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Enable safe search when the provider supports it.",
+                    },
+                    "categories": {
+                        "type": "string",
+                        "default": "general",
+                        "description": "SearXNG category filter, e.g. 'general' or 'news'.",
+                    },
                 },
                 required=["query"],
             ),
@@ -103,7 +126,10 @@ def core_builtin_tools() -> list[Tool]:
             id="run_python",
             name="run_python",
             description="Execute Python code in a sandbox and return stdout/stderr.",
-            input_schema=JSONSchema(properties={"code": {"type": "string"}}, required=["code"]),
+            input_schema=JSONSchema(
+                properties={"code": {"type": "string"}, "timeout": {"type": "integer"}},
+                required=["code"],
+            ),
             output_schema=JSONSchema(properties={"output": {"type": "string"}, "error": {"type": "string"}}),
             status=ToolStatus.READY,
         ),

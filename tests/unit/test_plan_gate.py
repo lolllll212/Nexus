@@ -320,11 +320,18 @@ class TestPlanGate:
     def test_deploy_hygiene_files_are_gateable(self, tmp_path: Path):
         """README/.dockerignore/.env.example/railway.json live at the repo root
         but are legitimately editable for production hardening - the gate must
-        treat them as plan-gateable, not 'outside editable roots'."""
+        treat them as plan-gateable, not 'outside editable roots'.
+
+        `.gitignore` belongs to the same category and for the same reason: it
+        is the only place a new runtime artifact can be kept out of the tree,
+        so refusing it left the gate unable to approve the very edit that stops
+        a feature from dirtying `git status` (the ledger's sqlite WAL sidecars).
+        """
         gateable = (
             "README.md",
             ".dockerignore",
             ".env.example",
+            ".gitignore",
             ".github/workflows/ci.yml",
             "railway.json",
             "vercel.json",

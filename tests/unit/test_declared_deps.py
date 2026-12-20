@@ -67,3 +67,7 @@ def test_dev_lock_uses_updated_runtime_lock_constraints() -> None:
         in lock
     )
     assert "-c requirements.txt" in (ROOT / "requirements-dev.in").read_text(encoding="utf-8")
+
+
+def test_pyproject_and_requirements_in_match() -> None:
+    assert _runtime_package_names() == _runtime_project_package_names()

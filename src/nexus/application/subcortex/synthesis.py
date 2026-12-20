@@ -88,7 +88,15 @@ class EntitySynthesisUseCase:
         return concepts
 
     async def _extract_entities(self, content: str) -> list[ExtractedEntity]:
-        """Ask the LLM to pull out salient entities from raw content."""
+        """Ask the LLM to pull out salient entities from raw content.
+
+        The model does not always honour the schema: it writes ``name`` or
+        ``entity`` instead of ``label``, or returns a bare string. Reading
+        ``e["label"]`` directly raised ``KeyError('label')`` inside the
+        background task, which killed the whole synthesis - so the facts the
+        user stated were never written to the graph. An unusable entry is
+        skipped instead of taking the rest down with it.
+        """
         try:
             result = await self._llm.extract_structured(
                 content,
@@ -101,12 +109,33 @@ class EntitySynthesisUseCase:
             )
         except Exception:
             return []
-        return [
-            ExtractedEntity(
-                label=e["label"], concept_type=e.get("type", "topic"), description=e.get("description", "")
+        raw_entities = result.get("entities", []) if isinstance(result, dict) else result
+        if not isinstance(raw_entities, list):
+            return []
+        entities: list[ExtractedEntity] = []
+        for raw in raw_entities:
+            if isinstance(raw, str):
+                label = raw.strip()
+                concept_type = "topic"
+                description = ""
+            elif isinstance(raw, dict):
+                label = str(
+                    raw.get("label") or raw.get("name") or raw.get("entity") or raw.get("title") or ""
+                ).strip()
+                concept_type = str(raw.get("type") or raw.get("concept_type") or "topic")
+                description = str(raw.get("description") or "")
+            else:
+                continue
+            if not label:
+                continue
+            entities.append(
+                ExtractedEntity(
+                    label=label,
+                    concept_type=concept_type,
+                    description=description,
+                )
             )
-            for e in result.get("entities", [])
-        ]
+        return entities
 
     async def _cross_reference(self, concepts: list[Concept], session_id: str | None) -> None:
         """Look for strong, non-obvious connections and inject insights."""

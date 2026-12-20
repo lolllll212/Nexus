@@ -54,6 +54,10 @@ const spacesGrid = $('#spaces-grid');
 const spacesState = $('#spaces-state');
 const spacesSummary = $('#spaces-summary');
 const spacesCount = $('#spaces-count');
+const todosList = $('#todos-list');
+const todosSummary = $('#todos-summary');
+const todosCount = $('#todos-count');
+const todosBarFill = $('#todos-bar-fill');
 const WORKSPACE_DRAFT_KEY = 'nexus-legacy-workspace-draft';
 
 const state = {
@@ -209,8 +213,19 @@ function wireAudio(card) {
     if (Number.isFinite(audio.duration)) audio.currentTime = ratio * audio.duration;
     paint();
   });
-  audio.addEventListener('play', () => { button.innerHTML = '<svg class="nx-icon"><use href="#i-pause"/></svg>'; });
-  audio.addEventListener('pause', () => { button.innerHTML = '<svg class="nx-icon"><use href="#i-play"/></svg>'; });
+  function setButtonIcon(button, iconHref) {
+    // Safe DOM manipulation instead of innerHTML to avoid XSS risk
+    button.innerHTML = ''; // Clear first
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.className = 'nx-icon';
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', iconHref);
+    svg.appendChild(use);
+    button.appendChild(svg);
+  }
+
+  audio.addEventListener('play', () => { setButtonIcon(button, '#i-pause'); });
+  audio.addEventListener('pause', () => { setButtonIcon(button, '#i-play'); });
   audio.addEventListener('timeupdate', paint);
   audio.addEventListener('loadedmetadata', paint);
   audio.addEventListener('ended', () => { audio.currentTime = 0; paint(); });
@@ -694,6 +709,64 @@ function renderWeek() {
   $('#hero-session').textContent = `${now.toLocaleDateString('en-IN', { weekday: 'long' })} · Session ${String(now.getDate()).padStart(2, '0')}`;
 }
 
+const TODO_STATUS_LABELS = {
+  pending: 'Queued',
+  in_progress: 'In progress',
+  completed: 'Done',
+  cancelled: 'Dropped',
+};
+const TODO_STATUS_GLYPHS = {
+  pending: '○',
+  in_progress: '◐',
+  completed: '✓',
+  cancelled: '–',
+};
+
+function renderTodos(data) {
+  if (!todosList) return;
+  const payload = data?.todos || {};
+  const todos = Array.isArray(payload.todos) ? payload.todos : [];
+  const summary = payload.summary || {};
+  const total = summary.total ?? todos.length;
+  const completed = summary.completed ?? 0;
+
+  if (todosCount) {
+    todosCount.textContent = total ? `${completed}/${total} done` : 'No checklist yet';
+  }
+  if (todosBarFill) {
+    const progress = Math.max(0, Math.min(1, Number(payload.progress) || 0));
+    todosBarFill.style.width = `${Math.round(progress * 100)}%`;
+  }
+  if (todosSummary) {
+    todosSummary.replaceChildren(
+      ...(total
+        ? [
+            makeTextElement('span', '', `${completed} done`),
+            makeTextElement('span', '', `${summary.in_progress ?? 0} in progress`),
+            makeTextElement('span', '', `${summary.pending ?? 0} queued`),
+            makeTextElement('span', '', summary.next ? `Next: ${summary.next}` : 'Nothing queued'),
+          ]
+        : [makeTextElement('span', '', 'Agent todo_write feeds this panel')]),
+    );
+  }
+
+  if (!todos.length) {
+    todosList.innerHTML =
+      '<li class="nx-todos__empty">No agent checklist yet — ask for a multi-step job and it will show up here.</li>';
+    return;
+  }
+  todosList.innerHTML = todos
+    .map((todo) => {
+      const status = TODO_STATUS_LABELS[todo.status] ? todo.status : 'pending';
+      return `<li class="nx-todo--${status}">
+        <span class="nx-todo__box" aria-hidden="true">${TODO_STATUS_GLYPHS[status]}</span>
+        <strong>${escapeHtml(todo.content || '')}</strong>
+        <span class="nx-todo__status">${TODO_STATUS_LABELS[status]}</span>
+      </li>`;
+    })
+    .join('');
+}
+
 function applyBootstrap(data) {
   state.bootstrap = data;
   if (data.user) {
@@ -756,6 +829,7 @@ function applyBootstrap(data) {
       </li>`;
     }).join('');
   }
+  renderTodos(data);
 }
 
 function shortLabel(route) {

@@ -101,6 +101,13 @@ The container builds **two** `LLMProvider`s:
 Background work falls back to the primary model when unset, so a cheap local
 model can serve the user while a stronger one does the nightly thinking.
 
+Both slots speak to reasoning models by default (NVIDIA's
+`nvidia/nemotron-3.5-lightning-30b-a3b`), and a reasoning model can spend its
+whole token budget on the chain of thought and answer with an empty
+`content`, putting the answer in `reasoning_content`. Both adapters fall back
+to that field rather than returning an empty string, so a background call
+never quietly produces nothing.
+
 ## Separation of Concerns
 
 | Concern | Lives in |

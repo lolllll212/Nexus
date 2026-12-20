@@ -32,13 +32,13 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
   const handleAsk = () => {
     playChime();
     const dispatcher = onAskNexus || onAskJarvis || (() => {});
-    dispatcher(`Provide an architectural and semantic analysis of the Second Brain node: "${node.label}" (Group: ${node.group}, ID: ${node.id}). How does it correlate with other cognitive clusters?`);
+    dispatcher(`Provide an architectural and semantic analysis of the Second Brain node: "${node.label || node.id}" (Group: ${node.group}, ID: ${node.id}). How does it correlate with other cognitive clusters?`);
     onClose();
   };
 
   const handleResearch = () => {
     playChime();
-    onDeepResearch(node.label);
+    onDeepResearch(node.label || node.id);
     onClose();
   };
 
@@ -60,7 +60,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                 SECOND BRAIN // CONCEPT INSPECTOR
               </div>
               <h3 className="text-sm font-bold font-mono text-white truncate max-w-sm">
-                {node.label}
+                {node.label || node.id}
               </h3>
             </div>
           </div>

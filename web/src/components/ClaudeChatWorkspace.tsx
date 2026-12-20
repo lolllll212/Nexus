@@ -23,6 +23,7 @@ import {
   FilePenLine,
   FilePlus2,
   FileText,
+  Film,
   FolderGit2,
   FolderKanban,
   FolderOpen,
@@ -53,6 +54,7 @@ import {
   SquarePen,
   Telescope,
   Trash2,
+  Undo,
   Unlock,
   Volume2,
   VolumeX,
@@ -63,8 +65,10 @@ import {
 import {
   executeNexusTool,
   fetchNexusTools,
+  fetchRlMetrics,
   fetchToolApprovals,
   grantToolApprovals,
+  type RlMetrics,
 } from '../api';
 import {
   CHAT_EFFORT_OPTIONS,
@@ -73,9 +77,11 @@ import {
 } from '../data/modelCatalog';
 import { ChatModelPicker } from './ChatModelPicker';
 import { NexusAuroraBackground } from './NexusAuroraBackground';
+import { MarkdownView } from '../chat/MarkdownView';
 import {
   formatSessionUpdatedAt,
   groupChatSessions,
+  isWelcomeMessage,
   type HistorySource,
 } from '../utils/chatHistory';
 import {
@@ -101,13 +107,40 @@ type WorkspaceView = 'chat' | 'projects' | 'artifacts' | 'code' | 'customize';
 type ComposerMode = 'chat' | 'code';
 type ToolParamValue = string | boolean;
 
+interface MediaAttachment {
+  id: string;
+  file: File;
+  kind: 'image' | 'video' | 'audio' | 'doc';
+  previewUrl: string | null;
+}
+
 interface ClaudeChatWorkspaceProps {
   messages: ConversationalMessage[];
   isStreaming?: boolean;
   onClose: () => void;
-  onSendMessage: (message: string, actionType?: 'GRAPH' | 'CODE' | 'RESEARCH') => void;
+  onSendMessage: (message: string, actionType?: 'GRAPH' | 'CODE' | 'RESEARCH', files?: File[]) => void;
   onStopGeneration?: () => void;
+  /** Retract a prompt and everything after it; resolves with the prompt text. */
+  onUndoPrompt?: (messageId: string) => MaybePromise<string | null | void>;
+  /** Edit a sent prompt: drops the old turn and its answer, then resends. */
+  onEditSentPrompt?: (messageId: string, content: string) => MaybePromise<boolean | void>;
+  /** Re-ask the last prompt, discarding its answer. */
+  onRegenerate?: () => MaybePromise<boolean | void>;
   queuedCount?: number;
+
+  checkpoints?: CheckpointItem[];
+  artifacts?: ChatArtifact[];
+  animatingTool?: { toolId: string; toolName: string; target: string | null } | null;
+  undoFileOp?: () => Promise<void>;
+  editPrompt?: () => Promise<void>;
+  rlMetrics?: {
+    improvement_score: number;
+    success_rate: number;
+    stage: string;
+    total_outcomes: number;
+    weighted_success_rate: number;
+    weighted_avg_reward: number;
+  };
 
   modelCatalog: ModelCatalog;
   selectedModelId: string;
@@ -144,6 +177,27 @@ interface ArtifactItem {
   messageId: string;
 }
 
+interface CheckpointItem {
+  step: number;
+  tool_id: string;
+  tool_name: string;
+  target: string | null;
+  status: string;
+  ok: boolean;
+  summary: string;
+  ts: number;
+}
+
+interface ChatArtifact {
+  id: string;
+  kind: string;
+  title: string;
+  content: string;
+  language: string;
+  metadata?: Record<string, unknown>;
+  created_at?: number;
+}
+
 type ContentSegment =
   | { type: 'text'; text: string }
   | { type: 'code'; language: string; code: string };
@@ -176,6 +230,9 @@ const QUICK_TOOL_PRESETS: Array<{
   { id: 'web_search', label: 'Web search', detail: 'Titles, URLs, snippets', preset: { max_results: '5' } },
   { id: 'web_fetch', label: 'Fetch a page', detail: 'Readable text + links', preset: { url: 'https://example.com', max_chars: '8000' } },
   { id: 'json_query', label: 'Query JSON', detail: 'Dot/bracket paths', preset: { json_str: '{"users":[{"name":"Nexus"}]}', key_path: 'users[-1].name' } },
+  { id: 'rea', label: 'REA inspection', detail: 'Evidence on shipped artifacts', preset: { command: 'capabilities' } },
+  { id: 'blueprint_query', label: 'Recall blueprint', detail: 'Replay a proven recipe', preset: { query: '', k: '3' } },
+  { id: 'blueprint_save', label: 'Save blueprint', detail: 'Remember what worked', preset: { title: '', goal: '' } },
 ];
 
 function draftStorageKey(sessionId: string | null): string {
@@ -253,10 +310,6 @@ function greetingForNow(): string {
   return 'Good evening';
 }
 
-function isWelcomeMessage(message: ConversationalMessage): boolean {
-  return message.id.startsWith('init-') || Boolean(message.toolsUsed?.includes('system_boot'));
-}
-
 function parseContentSegments(content: string): ContentSegment[] {
   const segments: ContentSegment[] = [];
   const fencePattern = /```([^\n`]*)\n?([\s\S]*?)(?:```|$)/g;
@@ -294,73 +347,6 @@ function extractArtifacts(messages: ConversationalMessage[]): ArtifactItem[] {
     });
   });
   return artifacts;
-}
-
-function renderInline(text: string, keyPrefix: string) {
-  const tokenPattern = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\((?:https?:\/\/|mailto:)[^)\s]+\)|\*[^*]+\*)/g;
-  return text.split(tokenPattern).map((part, index) => {
-    const key = `${keyPrefix}-${index}`;
-    if (part.startsWith('**') && part.endsWith('**')) return <strong key={key}>{part.slice(2, -2)}</strong>;
-    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) return <em key={key}>{part.slice(1, -1)}</em>;
-    if (part.startsWith('`') && part.endsWith('`')) {
-      return (
-        <code key={key} className="rounded bg-[#efede6] px-1.5 py-0.5 font-mono text-[0.86em] text-[#7a3f21]">
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    const link = part.match(/^\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^)\s]+)\)$/);
-    if (link) {
-      return (
-        <a key={key} href={link[2]} target="_blank" rel="noreferrer" className="font-medium text-[#b85c38] underline underline-offset-2">
-          {link[1]}
-        </a>
-      );
-    }
-    return <React.Fragment key={key}>{part}</React.Fragment>;
-  });
-}
-
-function renderFormattedText(text: string, keyPrefix: string) {
-  return text.split('\n').map((line, lineIndex) => {
-    const key = `${keyPrefix}-${lineIndex}`;
-    const trimmed = line.trim();
-    if (!trimmed) return <div key={key} className="h-3" />;
-    const heading = trimmed.match(/^(#{1,4})\s+(.+)$/);
-    if (heading) {
-      return (
-        <div key={key} className={`mb-2 mt-5 font-semibold text-[#262624] ${heading[1].length === 1 ? 'text-2xl' : heading[1].length === 2 ? 'text-xl' : 'text-lg'}`}>
-          {renderInline(heading[2], key)}
-        </div>
-      );
-    }
-    const bullet = trimmed.match(/^[-*+]\s+(.+)$/);
-    if (bullet) {
-      return (
-        <div key={key} className="my-1 flex gap-3 pl-2">
-          <span className="mt-[11px] h-1.5 w-1.5 shrink-0 rounded-full bg-[#8a867d]" />
-          <span>{renderInline(bullet[1], key)}</span>
-        </div>
-      );
-    }
-    const numbered = trimmed.match(/^(\d+)[.)]\s+(.+)$/);
-    if (numbered) {
-      return (
-        <div key={key} className="my-1 flex gap-3 pl-2">
-          <span className="shrink-0 font-medium text-[#6f6c64]">{numbered[1]}.</span>
-          <span>{renderInline(numbered[2], key)}</span>
-        </div>
-      );
-    }
-    if (trimmed.startsWith('>')) {
-      return (
-        <blockquote key={key} className="my-3 border-l-2 border-[#d97757] pl-4 text-[#55534d]">
-          {renderInline(trimmed.replace(/^>\s?/, ''), key)}
-        </blockquote>
-      );
-    }
-    return <div key={key}>{renderInline(line, key)}</div>;
-  });
 }
 
 function cleanThinkingText(thinking: string | undefined, content: string): string {
@@ -501,7 +487,15 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
   onClose,
   onSendMessage,
   onStopGeneration,
+  onUndoPrompt,
+  onEditSentPrompt,
+  onRegenerate,
   queuedCount = 0,
+  checkpoints = [],
+  artifacts = [],
+  animatingTool = null,
+  undoFileOp,
+  editPrompt,
   modelCatalog,
   selectedModelId,
   onModelChange,
@@ -538,8 +532,53 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [expandedThinkingIds, setExpandedThinkingIds] = useState<Set<string>>(() => new Set());
+  const [workingOpen, setWorkingOpen] = useState(false);
   const [isDictating, setIsDictating] = useState(false);
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [editingDraft, setEditingDraft] = useState('');
+  const [rewindBusy, setRewindBusy] = useState(false);
+  const [attachments, setAttachments] = useState<MediaAttachment[]>([]);
+  const [attachError, setAttachError] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
+  const [rlMetrics, setRlMetrics] = useState<RlMetrics | null>(null);
+  const [rlErrors, setRlErrors] = useState<Array<{
+    state_key: string;
+    action_id: string;
+    reward: number;
+    succeeded: boolean;
+    occurred_at: string;
+    context: Record<string, any>;
+  }>>([]);
+
+  // ── Blender 3D simulation state ──
+  const [blenderOpen, setBlenderOpen] = useState(false);
+  const [blendObjType, setBlendObjType] = useState('cube');
+  const [blendObjName, setBlendObjName] = useState('MyObject');
+  const [blendObjSize, setBlendObjSize] = useState('1');
+  const [blendObjLoc, setBlendObjLoc] = useState('0,0,0');
+  const [blendXfName, setBlendXfName] = useState('');
+  const [blendXfLoc, setBlendXfLoc] = useState('0,0,0');
+  const [blendXfRot, setBlendXfRot] = useState('0,0,0');
+  const [blendXfScale, setBlendXfScale] = useState('1,1,1');
+  const [blendMatName, setBlendMatName] = useState('');
+  const [blendMatMatName, setBlendMatMatName] = useState('MyMaterial');
+  const [blendMatColor, setBlendMatColor] = useState('0.8,0.8,0.8,1');
+  const [blendMatRough, setBlendMatRough] = useState('0.5');
+  const [blendMatMetal, setBlendMatMetal] = useState('0');
+  const [blendPhysName, setBlendPhysName] = useState('');
+  const [blendPhysType, setBlendPhysType] = useState('rigid_body');
+  const [blendPhysMass, setBlendPhysMass] = useState('1');
+  const [blendPhysBounce, setBlendPhysBounce] = useState('0.5');
+  const [blendPhysFric, setBlendPhysFric] = useState('0.5');
+  const [blendPhysFStart, setBlendPhysFStart] = useState('1');
+  const [blendPhysFEnd, setBlendPhysFEnd] = useState('250');
+  const [blendRenderPath, setBlendRenderPath] = useState('/tmp/blender_render.png');
+  const [blendRenderResX, setBlendRenderResX] = useState('1920');
+  const [blendRenderResY, setBlendRenderResY] = useState('1080');
+  const [blendRenderSamples, setBlendRenderSamples] = useState('128');
+  const [blendRenderEngine, setBlendRenderEngine] = useState('EEVEE');
+  const [blendInspectPath, setBlendInspectPath] = useState('');
+  const [blendResult, setBlendResult] = useState<{ ok: boolean; data: any } | null>(null);
 
   const [tools, setTools] = useState<NexusTool[]>([]);
   const [isLoadingTools, setIsLoadingTools] = useState(false);
@@ -587,8 +626,8 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
   );
   const visibleMessages = useMemo(() => messages.filter((message) => !isWelcomeMessage(message)), [messages]);
   const hasConversation = visibleMessages.length > 0;
-  const artifacts = useMemo(() => extractArtifacts(visibleMessages), [visibleMessages]);
-  const selectedArtifact = artifacts.find((artifact) => artifact.id === selectedArtifactId) || artifacts[0] || null;
+  const messageArtifacts = useMemo(() => extractArtifacts(visibleMessages), [visibleMessages]);
+  const selectedArtifact = messageArtifacts.find((artifact) => artifact.id === selectedArtifactId) || messageArtifacts[0] || null;
   const currentSession = sessions.find((session) => session.id === currentSessionId) || null;
   const filteredSessions = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -672,6 +711,38 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
     void loadTools();
     void loadApprovals();
   }, [loadApprovals, loadTools, onRefreshHistory]);
+
+  // Poll RL improvement metrics every 10 seconds. The request goes through the
+  // chat client so it carries the API key; the previous anonymous fetch 401'd
+  // every tick. Three consecutive failures means the endpoint is not deployed
+  // here, so the poll stops instead of retrying forever.
+  useEffect(() => {
+    let cancelled = false;
+    let failures = 0;
+    let timer: ReturnType<typeof setInterval> | undefined;
+
+    const poll = async () => {
+      try {
+        const metrics = await fetchRlMetrics(48);
+        if (cancelled) return;
+        failures = 0;
+        setRlMetrics(metrics);
+      } catch {
+        failures += 1;
+        if (failures >= 3 && timer) {
+          clearInterval(timer);
+          timer = undefined;
+        }
+      }
+    };
+
+    void poll();
+    timer = setInterval(poll, 10000);
+    return () => {
+      cancelled = true;
+      if (timer) clearInterval(timer);
+    };
+  }, []);
 
   useEffect(() => {
     if (!selectedTool) return;
@@ -854,33 +925,113 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
     window.setTimeout(() => textareaRef.current?.focus(), 50);
   };
 
-  const handleSend = (event?: React.FormEvent) => {
+  const handleSend = async (event?: React.FormEvent) => {
     event?.preventDefault();
     const query = input.trim();
-    if (!query) return;
+    if (!query && !attachments.length) return;
     shouldStickToBottomRef.current = true;
     setIsNearBottom(true);
-    onSendMessage(query, composerMode === 'code' ? 'CODE' : 'GRAPH');
+    onSendMessage(query, composerMode === 'code' ? 'CODE' : 'GRAPH', attachments.map((a) => a.file));
     setInput('');
     setPlusOpen(false);
     setView('chat');
+    setAttachments([]);
+  };
+
+  // Rewinding is only safe between turns: mid-stream there is no answer to drop
+  // and the queue would resend into a transcript that is still being written.
+  const canRewind = !isStreaming && !rewindBusy && queuedCount === 0;
+
+  const handleUndoPrompt = async (messageId: string) => {
+    if (!canRewind || !onUndoPrompt) return;
+    setRewindBusy(true);
+    try {
+      const text = await onUndoPrompt(messageId);
+      if (typeof text === 'string') {
+        setComposerMode('chat');
+        setView('chat');
+        setInput(text);
+        window.setTimeout(() => textareaRef.current?.focus(), 50);
+      }
+    } finally {
+      setRewindBusy(false);
+    }
+  };
+
+  const beginEditPrompt = (message: ConversationalMessage) => {
+    if (!canRewind || !onEditSentPrompt) return;
+    setEditingMessageId(message.id);
+    setEditingDraft(message.content);
+  };
+
+  const cancelEditPrompt = () => {
+    setEditingMessageId(null);
+    setEditingDraft('');
+  };
+
+  const commitEditPrompt = async () => {
+    if (!editingMessageId || !onEditSentPrompt) return;
+    const text = editingDraft.trim();
+    if (!text) return;
+    setRewindBusy(true);
+    try {
+      const accepted = await onEditSentPrompt(editingMessageId, text);
+      if (accepted !== false) cancelEditPrompt();
+    } finally {
+      setRewindBusy(false);
+    }
+  };
+
+  const handleRegenerate = async () => {
+    if (!canRewind || !onRegenerate) return;
+    setRewindBusy(true);
+    try {
+      await onRegenerate();
+    } finally {
+      setRewindBusy(false);
+    }
   };
 
   const handleAttachFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+    const files = event.target.files;
     event.target.value = '';
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const truncated = text.length > 30000;
-      const content = truncated ? text.slice(0, 30000) : text;
-      setInput((current) => `${current ? `${current}\n\n` : ''}[Attached file: ${file.name}]\n\n\`\`\`\n${content}\n\`\`\``);
-      showNotice(truncated ? `${file.name} attached and truncated to 30,000 characters.` : `${file.name} attached to the message.`);
-      setPlusOpen(false);
-      window.setTimeout(() => textareaRef.current?.focus(), 50);
-    } catch {
-      showNotice('That file could not be read as text.');
+    if (!files || !files.length) return;
+    const filesArray = Array.from(files) as File[];
+    // Validate sizes
+    for (const f of filesArray) {
+      const sizeMB = f.size / (1024 * 1024);
+      if (sizeMB > 8) {
+        setAttachError(`${f.name} exceeds the 8 MB limit`);
+        return;
+      }
     }
+    const newAttachments: MediaAttachment[] = filesArray.map((f) => ({
+      id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      file: f,
+      kind: f.type.startsWith('image/')
+        ? 'image'
+        : f.type.startsWith('video/')
+          ? 'video'
+          : f.type.startsWith('audio/')
+            ? 'audio'
+            : 'doc',
+      previewUrl: f.type.startsWith('image/') || f.type.startsWith('video/')
+        ? URL.createObjectURL(f)
+        : null,
+    }));
+    setAttachments((prev) => [...prev, ...newAttachments]);
+    const names = filesArray.map((f) => f.name).join(', ');
+    showNotice(`${filesArray.length} file${filesArray.length > 1 ? 's' : ''} attached: ${names}`);
+    setPlusOpen(false);
+    window.setTimeout(() => textareaRef.current?.focus(), 50);
+  };
+
+  const onRemoveAttachment = (id: string) => {
+    setAttachments((prev) => {
+      const target = prev.find((a) => a.id === id);
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((a) => a.id !== id);
+    });
   };
 
   const toggleDictation = () => {
@@ -1092,6 +1243,91 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
     }
   };
 
+  // ── Blender 3D tool calls ──
+  const parseVec3 = (s: string, def: number[] = [0, 0, 0]): number[] => {
+    if (!s || s.trim() === '') return def;
+    const parts = s.split(',').map(v => parseFloat(v.trim())).filter(v => !isNaN(v));
+    if (parts.length === 1) return [parts[0], parts[0], parts[0]];
+    return parts.length >= 3 ? [parts[0], parts[1], parts[2]] : def;
+  };
+
+  const parseColor = (s: string): number[] => {
+    if (!s || s.trim() === '') return [0.8, 0.8, 0.8, 1.0];
+    const parts = s.split(',').map(v => parseFloat(v.trim())).filter(v => !isNaN(v));
+    if (parts.length === 3) return [parts[0], parts[1], parts[2], 1.0];
+    return parts.length >= 4 ? [parts[0], parts[1], parts[2], parts[3]] : [0.8, 0.8, 0.8, 1.0];
+  };
+
+  const runBlendTool = async (toolId: string, params: Record<string, any>) => {
+    try {
+      const res = await executeNexusTool(toolId, params);
+      setBlendResult({ ok: true, data: res.result });
+    } catch (error) {
+      setBlendResult({
+        ok: false,
+        data: { error: error instanceof Error ? error.message : 'Tool call failed', status: 'error' },
+      });
+    }
+  };
+
+  const runBlendCreateObject = () => {
+    runBlendTool('blender_create_object', {
+      object_type: blendObjType,
+      name: blendObjName,
+      location: parseVec3(blendObjLoc),
+      rotation: parseVec3(blendObjLoc, [0, 0, 0]),
+      scale: parseVec3(blendObjSize, [1, 1, 1]),
+      size: parseFloat(blendObjSize) || 1,
+    });
+  };
+
+  const runBlendSetTransform = () => {
+    runBlendTool('blender_set_transform', {
+      object_name: blendXfName,
+      location: parseVec3(blendXfLoc),
+      rotation: parseVec3(blendXfRot),
+      scale: parseVec3(blendXfScale, [1, 1, 1]),
+    });
+  };
+
+  const runBlendSetMaterial = () => {
+    runBlendTool('blender_set_material', {
+      object_name: blendMatName,
+      material_name: blendMatMatName,
+      color: parseColor(blendMatColor),
+      roughness: parseFloat(blendMatRough) || 0.5,
+      metallic: parseFloat(blendMatMetal) || 0,
+    });
+  };
+
+  const runBlendPhysicsSim = () => {
+    runBlendTool('blender_physics_sim', {
+      object_name: blendPhysName,
+      physics_type: blendPhysType,
+      frame_start: parseInt(blendPhysFStart) || 1,
+      frame_end: parseInt(blendPhysFEnd) || 250,
+      mass: parseFloat(blendPhysMass) || 1,
+      bounciness: parseFloat(blendPhysBounce) || 0.5,
+      friction: parseFloat(blendPhysFric) || 0.5,
+    });
+  };
+
+  const runBlendRenderScene = () => {
+    runBlendTool('blender_render_scene', {
+      output_path: blendRenderPath,
+      resolution_x: parseInt(blendRenderResX) || 1920,
+      resolution_y: parseInt(blendRenderResY) || 1080,
+      samples: parseInt(blendRenderSamples) || 128,
+      engine: blendRenderEngine,
+    });
+  };
+
+  const runBlendInspect = () => {
+    runBlendTool('blender_inspect_blend', {
+      blend_path: blendInspectPath,
+    });
+  };
+
   const stopWaitingForTool = () => {
     toolRunControllerRef.current?.abort();
   };
@@ -1236,11 +1472,83 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
 
   const renderMessage = (message: ConversationalMessage) => {
     if (message.role === 'user') {
+      const isEditing = editingMessageId === message.id;
+      if (isEditing) {
+        return (
+          <div key={message.id} className="flex justify-end">
+            <div className="w-full max-w-[82%] rounded-[24px] rounded-br-lg border border-[#d97757]/45 bg-white px-4 py-3 shadow-[0_10px_30px_rgba(73,63,45,0.10)] sm:max-w-[72%]">
+              <textarea
+                value={editingDraft}
+                onChange={(event) => setEditingDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    void commitEditPrompt();
+                  } else if (event.key === 'Escape') {
+                    cancelEditPrompt();
+                  }
+                }}
+                rows={Math.min(10, Math.max(2, editingDraft.split('\n').length))}
+                autoFocus
+                className="w-full resize-none bg-transparent text-[15px] leading-7 text-[#262624] outline-none"
+              />
+              <div className="mt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={cancelEditPrompt}
+                  className="rounded-full px-3 py-1.5 text-xs font-semibold text-[#77736a] transition-colors hover:bg-[#f1ecdf] hover:text-[#262624]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void commitEditPrompt()}
+                  disabled={rewindBusy || !editingDraft.trim()}
+                  className="rounded-full bg-[#262624] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#3b3833] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {rewindBusy ? 'Resending…' : 'Save & resend'}
+                </button>
+              </div>
+              <p className="mt-1 text-[11px] leading-5 text-[#8a857c]">
+                Resending replaces this prompt and discards the answer that followed it.
+              </p>
+            </div>
+          </div>
+        );
+      }
       return (
-        <div key={message.id} className="flex justify-end">
+        <div key={message.id} className="group flex flex-col items-end gap-1.5">
           <div className="max-w-[82%] whitespace-pre-wrap rounded-[24px] rounded-br-lg border border-white/70 bg-[linear-gradient(135deg,rgba(233,230,220,0.96),rgba(238,243,255,0.88))] px-5 py-3.5 text-[16px] leading-7 text-[#262624] shadow-[0_8px_24px_rgba(73,63,45,0.06)] sm:max-w-[72%]">
             {message.content}
           </div>
+          {(onEditSentPrompt || onUndoPrompt) && (
+            <div className="flex items-center gap-1 text-[#8a857c] opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100 max-sm:opacity-100">
+              {onEditSentPrompt && (
+                <button
+                  type="button"
+                  onClick={() => beginEditPrompt(message)}
+                  disabled={!canRewind}
+                  title="Edit this prompt and resend it"
+                  className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors hover:bg-[#efede6] hover:text-[#262624] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Edit
+                </button>
+              )}
+              {onUndoPrompt && (
+                <button
+                  type="button"
+                  onClick={() => void handleUndoPrompt(message.id)}
+                  disabled={!canRewind}
+                  title="Retract this prompt and its answer, and put the text back in the composer"
+                  className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors hover:bg-[#efede6] hover:text-[#262624] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Undo className="h-3.5 w-3.5" />
+                  Undo
+                </button>
+              )}
+            </div>
+          )}
         </div>
       );
     }
@@ -1254,19 +1562,20 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
 
     const isProcessing =
       isBusy &&
-      /^(Connecting to NEXUS|NEXUS is (processing|reasoning|verifying)|Nexus is (working|reasoning|verifying))/.test(
+      /^(Connecting to NEXUS|NEXUS is (processing|reasoning|verifying)|Nexus is (working|reasoning|verifying|finishing))/.test(
         message.content,
       );
-    const thinking = capabilities.extendedThinking ? cleanThinkingText(message.thinking, message.content) : '';
+    const thinking = cleanThinkingText(message.thinking, message.content);
     const modelName = message.model ? getModelById(modelCatalog.models, message.model)?.name || message.model.split('/').pop() : null;
     const visibleTools = (message.toolsUsed || []).filter((tool) => tool !== 'system_boot' && tool !== 'ast_sandbox_guard');
+    const isLastVisible = visibleMessages[visibleMessages.length - 1]?.id === message.id;
     const effectiveEffort = message.execution?.effective_effort
       ? getChatEffortOption(String(message.execution.effective_effort)).label
       : null;
     const qualityIssues = message.quality?.issues?.map((issue) => issue.code).filter(Boolean) || [];
 
     return (
-      <article key={message.id} className="flex gap-3 sm:gap-4">
+      <article key={message.id} className="group flex gap-3 sm:gap-4">
         <div
           title="NEXUS"
           className="nexus-gradient-orb mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-2xl text-white shadow-[0_8px_20px_rgba(124,108,240,0.22)] ring-2 ring-white/80"
@@ -1286,28 +1595,45 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
             </div>
           ) : (
             <>
-              {thinking && (
-                <div className="mb-4 overflow-hidden rounded-2xl border border-[#ded8f0] bg-[linear-gradient(135deg,rgba(255,246,238,0.9),rgba(243,240,255,0.88),rgba(235,250,246,0.82))] shadow-sm">
+              {/* Claude-style: all thinking visible in prominent expandable blocks */}
+              {thinking && thinking.split('\n\n').filter(Boolean).map((thought, idx) => (
+                <div key={`${message.id}-think-${idx}`} className="mb-3 overflow-hidden rounded-xl border border-[#e6dfd2] bg-[#fbf8f1] shadow-[0_2px_10px_rgba(61,57,47,0.05)]">
                   <button
                     type="button"
-                    onClick={() => toggleThinking(message.id)}
-                    className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm font-medium text-[#6f6c64]"
+                    onClick={() => toggleThinking(`${message.id}-${idx}`)}
+                    className={`flex w-full items-center gap-2 px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-[0.14em] text-[#9a6b45] transition-colors hover:bg-[#f4efe4] ${
+                      expandedThinkingIds.has(`${message.id}-${idx}`) ? 'border-b border-[#eee6d8]' : ''
+                    }`}
                   >
-                    <Brain className="h-4 w-4 text-[#d97757]" />
-                    Extended thinking
-                    <ChevronRight className={`ml-auto h-4 w-4 transition-transform ${expandedThinkingIds.has(message.id) ? 'rotate-90' : ''}`} />
+                    <Brain className="h-3.5 w-3.5 text-[#c07a52]" />
+                    <span>Thinking</span>
+                    <span className="ml-auto text-[11px] font-normal normal-case tracking-normal text-[#a49c8d]">step {idx + 1}</span>
+                    <ChevronRight className={`ml-1 h-3.5 w-3.5 transition-transform ${expandedThinkingIds.has(`${message.id}-${idx}`) ? 'rotate-90' : ''}`} />
                   </button>
-                  {expandedThinkingIds.has(message.id) && (
-                    <div className="whitespace-pre-wrap border-t border-[#e3ded2] px-4 py-3 text-sm leading-6 text-[#625f58]">{thinking}</div>
+                  {expandedThinkingIds.has(`${message.id}-${idx}`) && (
+                    <div className="whitespace-pre-wrap px-4 py-3 text-[13px] leading-6 text-[#5b564c]">{thought}</div>
                   )}
                 </div>
-              )}
-              {parseContentSegments(message.content).map((segment, index) =>
-                segment.type === 'code'
-                  ? renderCodeBlock(segment, `${message.id}-${index}`)
-                  : <div key={`${message.id}-${index}`}>{renderFormattedText(segment.text, `${message.id}-${index}`)}</div>,
-              )}
+              ))}
+              <MarkdownView content={message.content} messageId={message.id} onDownload={downloadArtifact} />
             </>
+          )}
+
+          {/* Turn stats belong to the message that produced them: unknown
+              stats are omitted, never rendered as a false "0 tok / 0.0s". */}
+          {(message.tokens != null || message.elapsedSeconds != null) && (
+            <div className="mt-3 flex items-center gap-2 text-[11px] text-[#8a857c]">
+              {message.tokens != null && (
+                <span className="rounded-full border border-[#e8e2d5] bg-white/70 px-2.5 py-0.5 font-mono tabular-nums">
+                  {message.tokens} tok
+                </span>
+              )}
+              {message.elapsedSeconds != null && (
+                <span className="rounded-full border border-[#e8e2d5] bg-white/70 px-2.5 py-0.5 font-mono tabular-nums">
+                  {message.elapsedSeconds.toFixed(1)}s
+                </span>
+              )}
+            </div>
           )}
 
           {(visibleTools.length > 0 ||
@@ -1323,18 +1649,35 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
               {message.status === 'error' && (
                 <span className="rounded-full bg-red-100 px-2.5 py-1 font-semibold text-red-800">Stream error</span>
               )}
-              {visibleTools.map((tool) => (
-                <button
-                  key={tool}
-                  type="button"
-                  onClick={() => openTool(tool)}
-                  title={`Open ${tool} in the Tools panel`}
-                  className="flex items-center gap-1.5 rounded-full border border-[#ddd8cc] bg-white/85 px-2.5 py-1 font-medium text-[#625f58] shadow-sm backdrop-blur transition-colors hover:border-[#d97757]/50 hover:text-[#9a4b2f]"
-                >
-                  <Wrench className="h-3 w-3" />
-                  {tool}
-                </button>
-              ))}
+              {visibleTools.map((tool) => {
+                const isRea = tool === 'rea';
+                const isBlueprint = tool.startsWith('blueprint_');
+                const ChipIcon = isRea ? Telescope : isBlueprint ? Brain : Wrench;
+                const label = isRea
+                  ? 'REA · evidence'
+                  : tool === 'blueprint_save'
+                    ? 'Blueprint saved'
+                    : tool === 'blueprint_query'
+                      ? 'Blueprint recalled'
+                      : tool;
+                const tone = isRea
+                  ? 'border-cyan-200 bg-cyan-50 text-cyan-800 hover:border-cyan-400'
+                  : isBlueprint
+                    ? 'border-violet-200 bg-violet-50 text-violet-800 hover:border-violet-400'
+                    : 'border-[#ddd8cc] bg-white/85 text-[#625f58] hover:border-[#d97757]/50 hover:text-[#9a4b2f]';
+                return (
+                  <button
+                    key={tool}
+                    type="button"
+                    onClick={() => openTool(tool)}
+                    title={`Open ${tool} in the Tools panel`}
+                    className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-medium shadow-sm backdrop-blur transition-colors ${tone}`}
+                  >
+                    <ChipIcon className="h-3 w-3" />
+                    {label}
+                  </button>
+                );
+              })}
               {modelName && <span className="rounded-full bg-[#efede6] px-2.5 py-1">{modelName}</span>}
               {effectiveEffort && (
                 <span
@@ -1372,7 +1715,7 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
           )}
 
           {!isProcessing && (
-            <div className="mt-2 flex items-center gap-1 text-[#85817a]">
+            <div className="mt-2 flex items-center gap-1 text-[#85817a] opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover:opacity-100 max-sm:opacity-100">
               <button
                 type="button"
                 onClick={() => void copyText(message.id, message.content)}
@@ -1382,6 +1725,18 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
                 {copiedId === message.id ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
                 {copiedId === message.id ? 'Copied' : 'Copy'}
               </button>
+              {onRegenerate && isLastVisible && (
+                <button
+                  type="button"
+                  onClick={() => void handleRegenerate()}
+                  disabled={!canRewind}
+                  title="Ask the same prompt again and replace this answer"
+                  className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors hover:bg-[#efede6] hover:text-[#262624] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  Retry
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => handleSpeakToggle(message)}
@@ -1539,6 +1894,30 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
           </div>
         )}
 
+      {attachments.length > 0 && (
+        <div className="mb-2 flex flex-wrap items-center gap-2 rounded-full border border-[#c9b8a5] bg-[#fdf8f2]/90 px-3 py-2 text-[10px] text-[#4a3f38] shadow-sm backdrop-blur">
+          {attachments.map((att) => (
+            <div key={att.id} className="inline-flex items-center gap-1.5 rounded-md bg-white px-2 py-1 border border-[#c9b8a5] shadow-sm">
+              {att.kind === 'image' && att.previewUrl ? (
+                <img src={att.previewUrl} alt={att.file.name} className="w-7 h-7 rounded-md object-cover border border-white" />
+              ) : att.kind === 'video' && att.previewUrl ? (
+                <video src={att.previewUrl} aria-label={att.file.name} className="w-7 h-7 rounded-md object-cover border border-white" muted preload="metadata" />
+              ) : (
+                <span className="w-7 h-7 rounded-md bg-[#262624]/20 flex items-center justify-center text-xs text-[#4a3f38]">
+                  {att.kind === 'audio' ? <Mic className="w-3 h-3" /> : att.kind === 'video' ? <Film className="w-3 h-3" /> : <FileText className="w-3 h-3" />}
+                </span>
+              )}
+              <span className="truncate max-w-[140px]">{att.file.name}</span>
+              <button type="button" onClick={() => onRemoveAttachment(att.id)} aria-label={"Remove " + att.file.name} className="w-5 h-5 rounded-full bg-[#262624]/10 text-[#625f58] hover:bg-[#d97757]/20 hover:text-[#d97757] transition-colors cursor-pointer flex items-center justify-center">
+                <X className="w-2.5 h-2.5" />
+              </button>
+            </div>
+          ))}
+          {attachError && (
+            <span className="text-[9px] text-[#d97757] font-medium">{attachError}</span>
+          )}
+        </div>
+      )}
         <div className="nexus-composer-glow rounded-[28px] border border-[#ddd8cc]/95 bg-white/[0.94] shadow-[0_14px_44px_rgba(61,57,47,0.11)] backdrop-blur-xl transition-shadow focus-within:border-[#c9b8a5] focus-within:shadow-[0_18px_52px_rgba(61,57,47,0.15)]">
           <textarea
             ref={textareaRef}
@@ -1655,7 +2034,8 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".txt,.md,.py,.js,.jsx,.ts,.tsx,.json,.csv,.html,.css,.xml,.yaml,.yml,.toml,.sql,.sh,text/*"
+        multiple
+        accept="image/*,video/*,audio/*,.txt,.md,.py,.js,.jsx,.ts,.tsx,.json,.csv,.html,.css,.xml,.yaml,.yml,.toml,.sql,.sh,text/*"
         className="hidden"
         onChange={handleAttachFile}
       />
@@ -1743,6 +2123,112 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
     </div>
   );
 
+  const renderWorkingPanel = () => {
+    if (!workingOpen) return null;
+    return (
+      <div className="mx-auto w-full max-w-[820px] mb-6">
+        {/* OpenCode CLI tool animation toast */}
+        {animatingTool && (
+          <div className="flex items-center gap-2 mb-3 rounded-xl border border-[#ddd8cc] bg-white px-3 py-2 shadow-sm animate-pulse">
+            <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold">
+              ▸
+            </div>
+            <span className="text-sm font-medium text-[#262624]">Running {animatingTool.toolName}</span>
+            {animatingTool.target && (
+              <span className="text-xs text-[#6f6c64] truncate max-w-[220px]">{animatingTool.target}</span>
+            )}
+          </div>
+        )}
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-2">
+            <PanelLeftClose className="h-4 w-4 text-[#85817a]" />
+            <span className="font-semibold text-xs uppercase tracking-[0.16em] text-[#6f6c64]">Nexus working</span>
+            <span className="rounded-full border border-[#ddd8cc] bg-white px-2 py-0.5 text-[10px] font-medium text-[#55534d]">{checkpoints.length} step{checkpoints.length === 1 ? '' : 's'}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setWorkingOpen(false)}
+            className="flex items-center gap-1 rounded-full border border-[#ddd8cc] bg-white px-2.5 py-1 text-xs font-medium text-[#6f6c64] transition-colors hover:bg-[#f3f0e8]"
+          >
+            <X className="h-3.5 w-3.5" /> Close
+          </button>
+          {undoFileOp && (
+            <button
+              type="button"
+              onClick={undoFileOp}
+              disabled={checkpoints.length === 0}
+              className="flex items-center gap-1 rounded-full border border-[#e0dbce] bg-white px-2.5 py-1 text-xs font-medium text-[#9a4b2f] transition-colors hover:bg-[#f6e4db] disabled:opacity-50 disabled:cursor-not-allowed"
+              title="Undo last file write/edit"
+            >
+              <Undo className="h-3.5 w-3.5" /> Undo
+            </button>
+          )}
+        </div>
+        {checkpoints.length === 0 ? (
+          <div className="rounded-xl border border-[#e0dbce] bg-white/60 p-6 text-center text-[#85817a] text-sm">
+            No steps recorded yet. Ask Nexus to write code, create files, or run tools.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {checkpoints.map((cp) => {
+              const artifact = artifacts.find((a) => a.metadata?.path === cp.target || a.title.toLowerCase().includes((cp.target || '').toLowerCase()));
+              return (
+                <div key={`ck-${cp.step}`} className="rounded-xl border border-[#e0dbce] bg-white shadow-sm overflow-hidden">
+                  <div className="border-b border-[#efede6] bg-[#f7f5ef]/60 px-3 py-2.5 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${cp.ok ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>{cp.step}</span>
+                      <span className="font-medium text-sm text-[#262624]">{cp.tool_id}</span>
+                      {cp.target && <span className="text-xs text-[#6f6c64] truncate max-w-[220px]">{cp.target}</span>}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <span className={`text-[10px] font-medium ${cp.ok ? 'text-emerald-600' : 'text-amber-600'}`}>{cp.status === 'done' ? 'done' : 'error'}</span>
+                      <button
+                        type="button"
+                        onClick={() => void undoFileOp?.()}
+                        disabled={checkpoints.length === 0}
+                        className="flex items-center gap-1 rounded-lg border border-[#ddd8cc] bg-white px-2 py-1 text-[10px] font-medium text-[#9a4b2f] transition-colors hover:bg-[#f6e4db] disabled:opacity-50"
+                        title="Undo this write/edit"
+                      >
+                        <Undo className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={editPrompt}
+                        className="flex items-center gap-1 rounded-lg border border-[#ddd8cc] bg-white px-2 py-1 text-[10px] font-medium text-[#7c6cf0] transition-colors hover:bg-[#f3f0ff]"
+                        title="Edit the system prompt"
+                      >
+                        <FilePenLine className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="px-3 py-2.5">
+                    <p className="text-sm leading-5 text-[#35332f]">{cp.summary}</p>
+                    {artifact && (
+                      <div className="mt-2.5 border border-[#e0dbce] rounded-lg bg-[#211f1d] overflow-hidden">
+                        <div className="border-b border-[#34322e] bg-[#2a2825] px-3 py-2 flex items-center justify-between text-xs font-mono text-[#d8d2c4]">
+                          <span>{artifact.kind}</span>
+                          <button
+                            type="button"
+                            onClick={() => void copyText(`ck-copy-${cp.step}`, artifact.content)}
+                            className="flex items-center gap-1 rounded-lg px-2 py-1 text-[#77736a] transition-colors hover:bg-white/10"
+                            title="Copy"
+                          >
+                            <Copy className="h-3 w-3" /> Copy
+                          </button>
+                        </div>
+                        <pre className="p-3 font-mono text-[11px] leading-5 text-[#f1eee7] overflow-auto max-h-[260px]">{artifact.content}</pre>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const renderChatView = () => {
     if (!hasConversation) {
       return (
@@ -1799,6 +2285,7 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
         >
           <div className="mx-auto w-full max-w-[820px] space-y-9 py-8 sm:py-10">
             {visibleMessages.map(renderMessage)}
+            {renderWorkingPanel()}
           </div>
         </div>
         <div className="relative z-[1] shrink-0 bg-[linear-gradient(to_top,rgba(247,245,239,0.94)_0%,rgba(247,245,239,0.74)_62%,transparent_100%)] px-4 pb-4 pt-3">
@@ -1812,6 +2299,15 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
               <ChevronDown className="h-3.5 w-3.5" />
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setWorkingOpen((current) => !current)}
+            className="absolute -top-12 right-20 z-10 flex items-center gap-1.5 rounded-full border border-[#ddd8cc] bg-white/95 px-3 py-2 text-xs font-semibold text-[#55534d] shadow-[0_10px_28px_rgba(61,57,47,0.14)] backdrop-blur transition-all hover:bg-[#f3f0e8] ${workingOpen ? 'bg-[#f7f5ef] text-[#262624]' : ''}"
+          >
+            <FileText className={`h-3.5 w-3.5 ${workingOpen ? 'text-emerald-600' : 'text-[#55534d]'}`} />
+            Working
+            {checkpoints.length > 0 && <span className="rounded-full bg-[#262624] px-1.5 py-0.5 text-[10px] font-bold text-white">{checkpoints.length}</span>}
+          </button>
           <div className="mx-auto w-full max-w-[820px]">
             {renderComposer()}
             <p className="mt-2 text-center text-[11px] text-[#aaa69d]">
@@ -1844,7 +2340,7 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
           <Toggle
             enabled={Boolean(value)}
             label={name}
-            onToggle={() => setParamValues((current) => ({ ...current, [name]: !Boolean(current[name]) }))}
+            onToggle={() => setParamValues((current) => ({ ...current, [name]: !current[name] }))}
           />
         </div>
       );
@@ -2539,7 +3035,7 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
             <div className="mt-5 grid grid-cols-3 gap-3 text-center">
               <div className="rounded-2xl bg-[#fbfaf7] p-3"><div className="text-xl font-semibold">{tools.length || '—'}</div><div className="mt-1 text-[11px] uppercase tracking-wider text-[#aaa69d]">Tools</div></div>
               <div className="rounded-2xl bg-[#fbfaf7] p-3"><div className="text-xl font-semibold">{sessions.length}</div><div className="mt-1 text-[11px] uppercase tracking-wider text-[#aaa69d]">Chats</div></div>
-              <div className="rounded-2xl bg-[#fbfaf7] p-3"><div className="text-xl font-semibold">{artifacts.length}</div><div className="mt-1 text-[11px] uppercase tracking-wider text-[#aaa69d]">Artifacts</div></div>
+              <div className="rounded-2xl bg-[#fbfaf7] p-3"><div className="text-xl font-semibold">{messageArtifacts.length}</div><div className="mt-1 text-[11px] uppercase tracking-wider text-[#aaa69d]">Artifacts</div></div>
             </div>
             <div className="mt-5 flex flex-wrap gap-2">
               <button type="button" onClick={() => insertPrompt('Use list_directory to explore the workspace root and summarize the project structure.', 'code')} className="rounded-full bg-[#262624] px-4 py-2 text-xs font-semibold text-white">Explore files</button>
@@ -2597,7 +3093,7 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
       <div className="mx-auto w-full max-w-[1080px]">
         <h2 className="font-serif text-4xl font-normal text-[#3d392f]">Artifacts</h2>
         <p className="mt-2 text-[15px] text-[#77736a]">Code and structured outputs created in this conversation.</p>
-        {artifacts.length === 0 ? (
+        {messageArtifacts.length === 0 ? (
           <div className="mt-8 rounded-[28px] border border-dashed border-[#d8d3c7] bg-white/60 px-6 py-16 text-center">
             <Blocks className="mx-auto h-10 w-10 text-[#c9c2b2]" />
             <h3 className="mt-4 font-medium text-[#262624]">No artifacts yet</h3>
@@ -2607,7 +3103,7 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
         ) : (
           <div className="mt-6 grid gap-4 lg:grid-cols-[300px_minmax(0,1fr)]">
             <div className="space-y-2">
-              {artifacts.map((artifact) => (
+              {messageArtifacts.map((artifact) => (
                 <button
                   key={artifact.id}
                   type="button"
@@ -2846,12 +3342,15 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
               <span className="nexus-gradient-orb flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-white shadow-[0_8px_20px_rgba(124,108,240,0.22)] transition-transform group-hover:scale-105">
                 <Sparkles className="h-4 w-4" />
               </span>
-              <span className="min-w-0">
-                <span className="flex items-center gap-1 font-serif text-[24px] leading-none text-[#262624]">
+              {/* No `min-w-0` here: the column must take its own width, or the
+                  nowrap tagline is clipped by the shrink-to-fit brand button. */}
+              <span>
+                <span className="flex items-baseline gap-1 font-serif text-[22px] leading-none tracking-[-0.01em] text-[#262624]">
                   Nexus
-                  <ChevronDown className="mt-0.5 h-3.5 w-3.5 text-[#85817a]" />
                 </span>
-                <span className="nexus-gradient-text mt-1 block text-[9px] font-bold uppercase tracking-[0.18em]">Solve · Build · Create</span>
+                <span className="nexus-gradient-text mt-[3px] block whitespace-nowrap text-[8px] font-bold uppercase leading-none tracking-[0.12em]">
+                  Solve · Build · Create
+                </span>
               </span>
             </button>
             <span className="ml-auto flex items-center gap-1.5 rounded-full bg-white/70 px-2 py-1 text-[10px] font-medium text-[#85817a]">
@@ -3070,6 +3569,16 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
               <LayoutGrid className="h-4 w-4" />
               <span className="hidden sm:inline">NEXUS OS</span>
             </button>
+            {rlMetrics && (
+              <div className="hidden items-center gap-1.5 rounded-full border border-[#ead9ce] bg-[#fff8f3]/95 px-3 py-2 text-[11px] font-medium text-[#7a4a34] shadow-sm backdrop-blur sm:flex 2xl:flex">
+                <Asterisk className="h-3 w-3 shrink-0 text-[#d97757]" />
+                <span>RL: {Math.round(rlMetrics.improvement_score)}%</span>
+                <span className="rounded-full px-1.5 py-0.5 text-[10px] font-bold text-[#fff8f3]" style={{ backgroundColor: rlMetrics.stage === 'advanced' ? '#22c55e' : rlMetrics.stage === 'advancing' ? '#3b82f6' : rlMetrics.stage === 'learning' ? '#f59e0b' : '#ef4444' }}>
+                  {rlMetrics.stage}
+                </span>
+                <span>{rlMetrics.total_outcomes} outcomes</span>
+              </div>
+            )}
           </div>
         </header>
 
@@ -3086,6 +3595,245 @@ export const ClaudeChatWorkspace: React.FC<ClaudeChatWorkspaceProps> = ({
         {view === 'artifacts' && renderArtifactsView()}
         {view === 'code' && renderCodeView()}
         {view === 'customize' && renderCustomizeView()}
+
+        {/* Blender 3D simulation panel */}
+        {blenderOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-start pb-4 pl-4"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setBlenderOpen(false);
+            }}
+          >
+            <div
+              className="w-[420px] max-w-[94vw] bg-white rounded-t-2xl border border-[#e0dbce] shadow-[0_-12px_40px_rgba(38,38,36,0.12)] backdrop-blur-md overflow-hidden animate-in slide-in-from-bottom-2 duration-300"
+            >
+              <div className="flex items-center justify-between px-4 py-3 border-b border-[#e0dbce] bg-[#fbfaf7]">
+                <div className="flex items-center gap-2">
+                  <Blocks className="h-4 w-4 text-[#d97757]" />
+                  <span className="font-semibold text-sm text-[#262624]">Blender 3D</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBlenderOpen(false)}
+                  className="rounded-lg p-1.5 text-[#77736a] hover:bg-[#e5e1d6] hover:text-[#262624]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="p-4 overflow-y-auto max-h-[60vh]">
+                {/* Create Object */}
+                <div className="mb-4">
+                  <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#85817a] mb-3">Create Object</h3>
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={blendObjType}
+                      onChange={(e) => setBlendObjType(e.target.value)}
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    >
+                      <option value="cube">Cube</option>
+                      <option value="sphere">Sphere</option>
+                      <option value="cylinder">Cylinder</option>
+                      <option value="cone">Cone</option>
+                      <option value="torus">Torus</option>
+                      <option value="monkey">Monkey</option>
+                      <option value="plane">Plane</option>
+                    </select>
+                    <input
+                      value={blendObjName}
+                      onChange={(e) => setBlendObjName(e.target.value)}
+                      placeholder="Name"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      value={blendObjSize}
+                      onChange={(e) => setBlendObjSize(e.target.value)}
+                      placeholder="Size (1)"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                    <input
+                      value={blendObjLoc}
+                      onChange={(e) => setBlendObjLoc(e.target.value)}
+                      placeholder="Loc X,Y,Z"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={runBlendCreateObject}
+                    className="w-full rounded-lg bg-[#d97757] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#b45309]"
+                  >
+                    Create Object
+                  </button>
+                </div>
+
+                {/* Set Transform */}
+                <div className="mb-4">
+                  <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#85817a] mb-3">Set Transform</h3>
+                  <input
+                    value={blendXfName}
+                    onChange={(e) => setBlendXfName(e.target.value)}
+                    placeholder="Object name"
+                    className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none mb-2"
+                  />
+                  <div className="grid grid-cols-3 gap-2">
+                    <input
+                      value={blendXfLoc}
+                      onChange={(e) => setBlendXfLoc(e.target.value)}
+                      placeholder="Loc"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                    <input
+                      value={blendXfRot}
+                      onChange={(e) => setBlendXfRot(e.target.value)}
+                      placeholder="Rot"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                    <input
+                      value={blendXfScale}
+                      onChange={(e) => setBlendXfScale(e.target.value)}
+                      placeholder="Scale"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={runBlendSetTransform}
+                    className="w-full rounded-lg bg-[#d97757] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#b45309]"
+                  >
+                    Set Transform
+                  </button>
+                </div>
+
+                {/* Set Material */}
+                <div className="mb-4">
+                  <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#85817a] mb-3">Set Material</h3>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      value={blendMatName}
+                      onChange={(e) => setBlendMatName(e.target.value)}
+                      placeholder="Object"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                    <input
+                      value={blendMatMatName}
+                      onChange={(e) => setBlendMatMatName(e.target.value)}
+                      placeholder="Material"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      value={blendMatColor}
+                      onChange={(e) => setBlendMatColor(e.target.value)}
+                      placeholder="Color R,G,B,A"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                    <input
+                      value={blendMatRough}
+                      onChange={(e) => setBlendMatRough(e.target.value)}
+                      placeholder="Roughness"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                    <input
+                      value={blendMatMetal}
+                      onChange={(e) => setBlendMatMetal(e.target.value)}
+                      placeholder="Metallic"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={runBlendSetMaterial}
+                    className="w-full rounded-lg bg-[#d97757] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#b45309]"
+                  >
+                    Set Material
+                  </button>
+                </div>
+
+                {/* Physics */}
+                <div className="mb-4">
+                  <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#85817a] mb-3">Physics Sim</h3>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      value={blendPhysName}
+                      onChange={(e) => setBlendPhysName(e.target.value)}
+                      placeholder="Object"
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    />
+                    <select
+                      value={blendPhysType}
+                      onChange={(e) => setBlendPhysType(e.target.value)}
+                      className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none"
+                    >
+                      <option value="rigid_body">Rigid Body</option>
+                      <option value="soft_body">Soft Body</option>
+                      <option value="cloth">Cloth</option>
+                      <option value="collision">Collision</option>
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={runBlendPhysicsSim}
+                    className="w-full rounded-lg bg-[#d97757] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#b45309]"
+                  >
+                    Add Physics
+                  </button>
+                </div>
+
+                {/* Render */}
+                <div className="mb-4">
+                  <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#85817a] mb-3">Render Scene</h3>
+                  <input
+                    value={blendRenderPath}
+                    onChange={(e) => setBlendRenderPath(e.target.value)}
+                    placeholder="Output path"
+                    className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none mb-2"
+                  />
+                  <button
+                    type="button"
+                    onClick={runBlendRenderScene}
+                    className="w-full rounded-lg bg-[#d97757] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#b45309]"
+                  >
+                    Render Scene
+                  </button>
+                </div>
+
+                {/* Inspect */}
+                <div className="mb-4">
+                  <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#85817a] mb-3">Inspect .blend</h3>
+                  <input
+                    value={blendInspectPath}
+                    onChange={(e) => setBlendInspectPath(e.target.value)}
+                    placeholder="File path"
+                    className="w-full rounded-lg border border-[#e0dbce] bg-white px-2 py-1.5 text-xs text-[#262624] focus:border-[#d97757] focus:outline-none mb-2"
+                  />
+                  <button
+                    type="button"
+                    onClick={runBlendInspect}
+                    className="w-full rounded-lg bg-[#d97757] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#b45309]"
+                  >
+                    Inspect File
+                  </button>
+                </div>
+
+                {/* Result */}
+                {blendResult && (
+                  <div className="mt-4 rounded-lg border p-3 text-xs">
+                    <div className="flex items-center gap-2 mb-2">
+                      <span className={`w-2 h-2 rounded-full ${blendResult.ok ? 'bg-emerald-600' : 'bg-red-600'}`} />
+                      <span className="font-medium">{blendResult.ok ? 'Success' : 'Error'}</span>
+                    </div>
+                    <pre className="overflow-x-auto bg-[#262624] rounded-lg p-2 text-[10px] text-[#cbd5e1] overflow-hidden">
+                      {JSON.stringify(blendResult.data, null, 2)}
+                    </pre>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </main>
     </div>
   );

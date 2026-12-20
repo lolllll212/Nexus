@@ -101,7 +101,7 @@ export const ClaudeCodingStudio: React.FC<ClaudeCodingStudioProps> = ({
   // Input & state
   const [inputPrompt, setInputPrompt] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [selectedModel, setSelectedModel] = useState('meta/llama-3.3-70b-instruct');
+  const [selectedModel, setSelectedModel] = useState('nvidia/nemotron-3.5-lightning-30b-a3b');
   const [enableWebSearch, setEnableWebSearch] = useState(true);
   const [enableCodeExec, setEnableCodeExec] = useState(true);
   const [enableGithub, setEnableGithub] = useState(true);
@@ -371,9 +371,9 @@ export const ClaudeCodingStudio: React.FC<ClaudeCodingStudioProps> = ({
               }}
               className="px-3 py-1.5 text-xs font-mono bg-zinc-900 border border-zinc-700 rounded-lg text-zinc-200 focus:outline-none focus:border-cyan-500 cursor-pointer"
             >
-              <option value="meta/llama-3.3-70b-instruct">Llama 3.3 70B (Primary)</option>
-              <option value="nvidia/nemotron-4-340b-instruct">Nemotron 70B (Heavy Reasoning)</option>
-              <option value="meta/llama-3.1-8b-instruct">Llama 3.1 8B (Fast Reflex)</option>
+              <option value="nvidia/nemotron-3.5-lightning-30b-a3b">Nemotron Lightning 30B (Primary)</option>
+              <option value="qwen/qwen4-35b-a3b">Qwen4 35B A3B (Fast MoE)</option>
+              <option value="nvidia/nemotron-3-ultra-550b-a55b">Nemotron Ultra 550B (Heavy Reasoning)</option>
             </select>
           </div>
         </div>

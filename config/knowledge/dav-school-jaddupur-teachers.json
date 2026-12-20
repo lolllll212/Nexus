@@ -1,0 +1,174 @@
+{
+  "version": 1,
+  "sets": [
+    {
+      "id": "dav-school-jaddupur-teachers",
+      "title": "DAV School Jaddupur (Bhabua) - teaching staff",
+      "tenant_id": "default",
+      "source": "https://davbhabua.org/wp-content/uploads/2026/05/PRT-TEACHERS_DETAILS.pdf",
+      "facts": [
+        {
+          "id": "pramod-chaubey",
+          "subject": "Pramod Chaubey",
+          "role": "PC",
+          "aliases": ["Pramod Chaubey", "PC sir", "Pramod Chaubey sir"],
+          "statement": "Pramod Chaubey is the PC at DAV School Jaddupur (Bhabua). He is an exceptional English teacher; his unique style of learning is liked by many students, learned across Instagram, Facebook and YouTube. His examples and gestures are mentioned as extraordinary by students.",
+          "concepts": [
+            "dav school jaddupur bhabua",
+            "pramod chaubey",
+            "english teacher",
+            "teaching staff"
+          ]
+        },
+        {
+          "id": "asha-pandey",
+          "subject": "Asha Pandey",
+          "role": "Vice-Principal",
+          "aliases": ["Asha Pandey", "Vice-Principal Asha Pandey", "Asha Pandey ma'am"],
+          "statement": "Asha Pandey is the Vice-Principal at DAV School Jaddupur (Bhabua). She is very good at maths, has done engineering, and is capable of doing more than that; she teaches maths very well.",
+          "concepts": [
+            "dav school jaddupur bhabua",
+            "asha pandey",
+            "vice principal",
+            "maths teacher",
+            "teaching staff"
+          ]
+        },
+        {
+          "id": "arvind-prajapati",
+          "subject": "Arvind Prajapati",
+          "role": "Physics teacher",
+          "aliases": ["Arvind Prajapati", "Arvind Prajapati sir"],
+          "statement": "Arvind Prajapati is a very open-minded physics teacher at DAV School Jaddupur (Bhabua). He is from Ayodhya and joined DAV in 2025. He teaches physics like butter.",
+          "concepts": [
+            "dav school jaddupur bhabua",
+            "arvind prajapati",
+            "physics teacher",
+            "teaching staff"
+          ]
+        },
+        {
+          "id": "sumit-seth",
+          "subject": "Sumit Seth",
+          "role": "Biology teacher",
+          "aliases": ["Sumit Seth", "Sumit Seth sir"],
+          "statement": "Sumit Seth is the biology teacher at DAV School Jaddupur (Bhabua).",
+          "concepts": [
+            "dav school jaddupur bhabua",
+            "sumit seth",
+            "biology teacher",
+            "teaching staff"
+          ]
+        },
+        {
+          "id": "soarabh-aggrawal",
+          "subject": "Soarabh Aggarwal",
+          "role": "Chemistry teacher",
+          "aliases": [
+            "Soarabh Aggarwal",
+            "Soarabh Agggrawal",
+            "Saurabh Aggarwal",
+            "Saurabh Agrawal"
+          ],
+          "statement": "Soarabh Aggarwal is a chemistry teacher at DAV School Jaddupur (Bhabua).",
+          "concepts": [
+            "dav school jaddupur bhabua",
+            "soarabh aggrawal",
+            "saurabh aggarwal",
+            "chemistry teacher",
+            "teaching staff"
+          ]
+        },
+        {
+          "id": "manoj-singh",
+          "subject": "Manoj Singh",
+          "role": "Maths teacher",
+          "aliases": ["Manoj Singh", "Manoj Singh sir"],
+          "statement": "Manoj Singh is a maths teacher at DAV School Jaddupur (Bhabua). He is exceptional at breaking topics down, and his hand gestures are told by the students of DAV Bhabua.",
+          "concepts": [
+            "dav school jaddupur bhabua",
+            "manoj singh",
+            "maths teacher",
+            "teaching staff"
+          ]
+        },
+        {
+          "id": "pramod-pandey",
+          "subject": "Pramod Pandey",
+          "role": "Hindi teacher",
+          "aliases": ["Pramod Pandey", "Pramod Pandey sir"],
+          "statement": "Pramod Pandey is the Hindi teacher at DAV School Jaddupur (Bhabua). He is favoured by the older students of the school, including the students who have passed.",
+          "concepts": [
+            "dav school jaddupur bhabua",
+            "pramod pandey",
+            "hindi teacher",
+            "teaching staff"
+          ]
+        },
+        {
+          "id": "alok-upadhyay",
+          "subject": "Alok Upadhyay",
+          "role": "Maths teacher",
+          "aliases": ["Alok Upadhyay", "Alok Upadhya", "Alok Upadhyay sir"],
+          "statement": "Alok Upadhyay is a very good maths teacher at DAV School Jaddupur (Bhabua). He joined DAV in 2026 and breaks down hard topics into very simple ones.",
+          "concepts": [
+            "dav school jaddupur bhabua",
+            "alok upadhyay",
+            "alok upadhya",
+            "maths teacher",
+            "teaching staff"
+          ]
+        },
+        {
+          "id": "rajan-singh",
+          "subject": "Rajan Singh",
+          "role": "Computer teacher",
+          "aliases": ["Rajan Singh", "Rajan Singh sir"],
+          "statement": "Rajan Singh is the computer teacher at DAV School Jaddupur (Bhabua). He is more capable than a teacher, and he supported NEXUS's owner in building it and solving errors.",
+          "concepts": [
+            "dav school jaddupur bhabua",
+            "rajan singh",
+            "computer teacher",
+            "teaching staff"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dav-school-jaddupur-leadership",
+      "title": "DAV School Jaddupur (Bhabua) - leadership",
+      "tenant_id": "default",
+      "source": "https://davbhabua.org/",
+      "facts": [
+        {
+          "id": "principal-rajesh-kumar-singh",
+          "subject": "Rajesh Kumar Singh",
+          "role": "Principal (Head of Institution)",
+          "aliases": ["Rajesh Kumar Singh", "principal", "head of institution"],
+          "statement": "Rajesh Kumar Singh is the Principal (Head of Institution) of DAV School Jaddupur Saitha (Bhabua), Kaimur, Bihar, according to the school's official website davbhabua.org.",
+          "concepts": [
+            "dav school jaddupur bhabua",
+            "rajesh kumar singh",
+            "principal",
+            "head of institution",
+            "school leadership"
+          ]
+        },
+        {
+          "id": "chairman-dinesh-kumar-singh",
+          "subject": "Dinesh Kumar Singh",
+          "role": "Chairman / Director",
+          "aliases": ["Dinesh Kumar Singh", "chairman", "director"],
+          "statement": "Dinesh Kumar Singh is the Chairman and Director of DAV School Jaddupur Saitha (Bhabua), Kaimur, Bihar, according to the school's official website davbhabua.org. The school is managed by the Maa Mundeshwari Educational Trust and guided by the Bihar Rajya Arya Pratinidhi Sabha.",
+          "concepts": [
+            "dav school jaddupur bhabua",
+            "dinesh kumar singh",
+            "chairman",
+            "director",
+            "school leadership"
+          ]
+        }
+      ]
+    }
+  ]
+}

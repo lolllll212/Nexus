@@ -181,6 +181,58 @@ async def test_min_pass_rate_passes_the_run_above_threshold():
     assert runner.to_json(min_pass_rate=0.8)["gate"] is True
 
 
+async def test_an_auto_synthesized_reply_is_degraded_not_an_answer():
+    """The ReAct fallback reports what ran - it must not grade as an answer.
+
+    The fallback text contains the word "report", and the golden case below
+    grades the substring "port" - so the template satisfied the keyword on
+    its own and the case passed without the model ever answering.
+    """
+    case = EvalCase(
+        task="What is the difference between a port and an adapter?",
+        expected_keywords=["port"],
+        max_iterations=2,
+        category="grounding",
+    )
+    runner = _runner()
+    result = await runner.run_case(
+        case,
+        llm=ScriptedLLM(
+            [
+                "I auto-synthesized these results before stopping. "
+                "The tools that ran returned results - treat this as a progress report."
+            ]
+        ),
+    )
+
+    assert result.passed is False
+    assert result.quality_status == "degraded_reply"
+
+
+async def test_a_simulated_reply_is_degraded_not_an_answer():
+    """The offline simulation's generic plan is a template, not an answer."""
+    case = EvalCase(
+        task="What is the difference between a port and an adapter?",
+        expected_keywords=["port"],
+        max_iterations=2,
+        category="grounding",
+    )
+    runner = _runner()
+    result = await runner.run_case(
+        case,
+        llm=ScriptedLLM(
+            [
+                "## Practical solution plan\n"
+                "For your request (offline Nemotron 3.5 Lightning 30B (fast) simulation), "
+                "use this order."
+            ]
+        ),
+    )
+
+    assert result.passed is False
+    assert result.quality_status == "degraded_reply"
+
+
 async def test_min_pass_rate_reads_from_the_environment(monkeypatch):
     """NEXUS_EVAL_MIN_PASS_RATE is the documented knob; the CLI must honour it."""
     monkeypatch.setenv("NEXUS_EVAL_MIN_PASS_RATE", "0.9")

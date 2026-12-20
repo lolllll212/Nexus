@@ -1,0 +1,43 @@
+async function ask(text) {
+  text = (text || '').trim();
+  if (!text || busy) return;
+  busy = true; sendBtn.disabled = true; stopBtn.hidden = false;
+  activeController = new AbortController();
+  intro.classList.add('gone');
+  document.querySelectorAll('.qp').forEach(q => q.style.display = 'none');
+  addMsg('user', text);
+  input.value = ''; input.style.height = 'auto'; saveDraft();
+  finalBase = '';
+  lat.textContent = 'cortex thinking...';
+  const t0 = performance.now();
+  const trow = typing();
+  document.querySelector('.bar').classList.add('processing');
+  try {
+    const r = await fetch('/chat', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: text }),
+      signal: activeController.signal
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    d.reasoningMs = ((performance.now() - t0) / 1000).toFixed(1) + 's';
+    trow.remove();
+    const answer = d.answer || d.response || 'The cortex returned no content.';
+    addMsg('bot', answer, d);
+    speak(answer);
+    lat.textContent = 'answered in ' + ((performance.now() - t0) / 1000).toFixed(1) + 's';
+  } catch (err) {
+    trow.remove();
+    if (err.name === 'AbortError') {
+      addMsg('bot', 'Generation stopped. The browser request was cancelled; a non-streaming backend task may still finish server-side.');
+      lat.textContent = 'generation stopped';
+    } else {
+      addMsg('bot', 'Link to the cortex failed (' + err.message + '). Is the backend running? Try: python backend/main.py');
+      lat.textContent = 'link error';
+    }
+  } finally {
+    busy = false; activeController = null;
+    sendBtn.disabled = false; stopBtn.hidden = true; input.focus();
+    document.querySelector('.bar').classList.remove('processing');
+  }
+}

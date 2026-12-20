@@ -12,7 +12,8 @@ import {
   ShieldCheck,
   AlertTriangle,
   Radio,
-  Cpu
+  Cpu,
+  Terminal,
 } from 'lucide-react';
 import { AgentStatus, TaskDifficulty } from '../types';
 
@@ -22,6 +23,7 @@ interface CyberneticOrbProps {
   onToggleVoice: () => void;
   onOpenMultimodalBridge: () => void;
   onOpenCodeCompiler: () => void;
+  onOpenReaWorkbench: () => void;
   onOpenCanvasBuilder: () => void;
   onOpenVideoStudio: () => void;
   onOpenGraphMode: () => void;
@@ -35,6 +37,7 @@ export const CyberneticOrb: React.FC<CyberneticOrbProps> = ({
   onToggleVoice,
   onOpenMultimodalBridge,
   onOpenCodeCompiler,
+  onOpenReaWorkbench,
   onOpenCanvasBuilder,
   onOpenVideoStudio,
   onOpenGraphMode,
@@ -412,6 +415,14 @@ export const CyberneticOrb: React.FC<CyberneticOrbProps> = ({
         >
           <Code2 className="w-3.5 h-3.5 text-emerald-400" />
           <span>⚡ CODE COMPILER</span>
+        </button>
+
+        <button
+          onClick={onOpenReaWorkbench}
+          className="px-3 py-1.5 rounded-xl bg-[#0a0f1d]/85 hover:bg-[#00f0ff]/15 border border-[#00f0ff]/35 hover:border-[#00f0ff]/70 text-cyan-300 hover:text-white text-[10.5px] font-mono font-bold tracking-wider flex items-center gap-2 transition-all shadow-sm hover:scale-102 cursor-pointer"
+        >
+          <Terminal className="w-3.5 h-3.5 text-cyan-400" />
+          <span>🔬 REA WORKBENCH</span>
         </button>
 
         <button

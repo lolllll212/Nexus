@@ -39,3 +39,5 @@ class SwarmResult:
     final_response: str
     worker_responses: dict[str, str]  # agent_id -> output
     session_id: str
+    blackboard_digest: str = ""
+    ticket_digests: dict[str, str] = field(default_factory=dict)

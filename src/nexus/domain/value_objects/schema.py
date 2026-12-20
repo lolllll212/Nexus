@@ -15,6 +15,22 @@ class JSONSchema:
     required: list[str] = field(default_factory=list)
     description: str = ""
 
+    def to_response_format(self, name: str = "response") -> dict[str, Any]:
+        """Build an OpenAI-compatible strict JSON-schema response_format."""
+        return {
+            "type": "json_schema",
+            "json_schema": {
+                "name": name,
+                "schema": {
+                    "type": self.type,
+                    "properties": self.properties,
+                    "required": self.required,
+                    "additionalProperties": False,
+                },
+                "strict": True,
+            },
+        }
+
     def validate(self, data: dict[str, Any]) -> list[str]:
         """Validate data against the schema. Returns list of errors (empty = valid)."""
         errors: list[str] = []

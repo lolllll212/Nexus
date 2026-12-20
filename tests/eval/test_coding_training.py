@@ -218,10 +218,10 @@ EASY_SOLUTION = "def sort(values):\n    return sorted(values)\n" * 2  # 6 lines,
 
 def test_should_learn_requires_a_substantial_solution_and_a_coding_tool(store):
     learner = AutoLearner(store)
-    assert learner.should_learn("task", "too short", ["run_python"]) is False
-    assert learner.should_learn("task", LONG_SOLUTION, []) is False
-    assert learner.should_learn("task", LONG_SOLUTION, ["get_weather"]) is False
-    assert learner.should_learn("task", LONG_SOLUTION, ["run_python"]) is True
+    assert learner.should_learn("task", "too short", ["run_python"], verdict="PROVED") is False
+    assert learner.should_learn("task", LONG_SOLUTION, [], verdict="PROVED") is False
+    assert learner.should_learn("task", LONG_SOLUTION, ["get_weather"], verdict="PROVED") is False
+    assert learner.should_learn("task", LONG_SOLUTION, ["run_python"], verdict="PROVED") is True
 
 
 def test_should_learn_declines_when_a_strong_duplicate_already_exists(store):
@@ -230,7 +230,19 @@ def test_should_learn_declines_when_a_strong_duplicate_already_exists(store):
     for _ in range(6):
         existing.record_use(succeeded=True, rating=1.0)
 
-    assert learner.should_learn("sort a python list", LONG_SOLUTION, ["run_python"]) is False
+    assert (
+        learner.should_learn("sort a python list", LONG_SOLUTION, ["run_python"], verdict="PROVED") is False
+    )
+
+
+def test_should_learn_declines_without_a_host_proof(store):
+    """The trust boundary: only a PROVED session may become an example."""
+    learner = AutoLearner(store)
+    assert learner.should_learn("task", LONG_SOLUTION, ["run_python"], verdict="PROVED") is True
+    assert learner.should_learn("task", LONG_SOLUTION, ["run_python"], verdict="REFUTED") is False
+    assert learner.should_learn("task", LONG_SOLUTION, ["run_python"], verdict="UNKNOWN") is False
+    # An absent verdict is UNKNOWN - unverified is not verified.
+    assert learner.should_learn("task", LONG_SOLUTION, ["run_python"]) is False
 
 
 def test_learn_stores_a_tagged_example(store):
@@ -239,6 +251,7 @@ def test_learn_stores_a_tagged_example(store):
         task="write a python function to sort a list",
         solution=LONG_SOLUTION,
         tools_used=["run_python"],
+        verdict="PROVED",
     )
 
     assert learned is not None
@@ -252,7 +265,23 @@ def test_learn_stores_a_tagged_example(store):
 
 def test_learn_returns_none_when_the_session_is_not_worth_learning_from(store):
     learner = AutoLearner(store)
-    assert learner.learn(task="t", solution="short", tools_used=["run_python"]) is None
+    assert learner.learn(task="t", solution="short", tools_used=["run_python"], verdict="PROVED") is None
+    assert store.list_all() == []
+
+
+def test_learn_returns_none_for_a_session_that_was_not_proved(store):
+    """A refuted or unproved session never becomes a training example."""
+    learner = AutoLearner(store)
+    for verdict in ("REFUTED", "UNKNOWN"):
+        assert (
+            learner.learn(
+                task="sort a list",
+                solution=LONG_SOLUTION,
+                tools_used=["run_python"],
+                verdict=verdict,
+            )
+            is None
+        )
     assert store.list_all() == []
 
 
@@ -288,12 +317,18 @@ def test_learn_from_feedback_reports_an_unknown_id(store):
 
 def test_difficulty_is_inferred_from_solution_length(store):
     learner = AutoLearner(store)
-    easy = learner.learn(task="sort list", solution=EASY_SOLUTION, tools_used=["grep"])
+    easy = learner.learn(task="sort list", solution=EASY_SOLUTION, tools_used=["grep"], verdict="PROVED")
     medium = learner.learn(
-        task="sort list", solution="\n".join(f"line {i}" for i in range(20)), tools_used=["grep"]
+        task="sort list",
+        solution="\n".join(f"line {i}" for i in range(20)),
+        tools_used=["grep"],
+        verdict="PROVED",
     )
     hard = learner.learn(
-        task="sort list", solution="\n".join(f"line {i}" for i in range(50)), tools_used=["grep"]
+        task="sort list",
+        solution="\n".join(f"line {i}" for i in range(50)),
+        tools_used=["grep"],
+        verdict="PROVED",
     )
     assert easy is not None and easy.difficulty == "easy"
     assert medium is not None and medium.difficulty == "medium"

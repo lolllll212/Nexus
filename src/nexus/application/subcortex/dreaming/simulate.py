@@ -9,6 +9,7 @@ waiting in their working memory.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from nexus.domain.entities.memory import Memory, MemoryType
@@ -16,6 +17,7 @@ from nexus.domain.ports.execution import ToolExecutor
 from nexus.domain.ports.llm_provider import LLMProvider
 from nexus.domain.ports.memory_repository import MemoryRepository, ShortTermMemory
 from nexus.domain.ports.sandbox import Sandbox
+from nexus.domain.value_objects.clock import utc_now
 from nexus.domain.value_objects.schema import JSONSchema
 
 
@@ -27,6 +29,15 @@ class SimulatedSolution:
     notes: str = ""
     scaffold: dict[str, str] = field(default_factory=dict)  # deployable microservice files
 
+    def to_dict(self) -> dict:
+        return {
+            "problem": self.problem,
+            "hypothesis": self.hypothesis,
+            "verified": self.verified,
+            "notes": self.notes,
+            "scaffold_files": sorted(self.scaffold.keys()),
+        }
+
 
 @dataclass
 class SimulationResult:
@@ -34,6 +45,20 @@ class SimulationResult:
     solutions_tested: int = 0
     solutions_verified: list[SimulatedSolution] = field(default_factory=list)
     deployments_ready: int = 0
+    failed_extractions: int = 0
+    errors: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {
+            "problems_identified": self.problems_identified,
+            "problems": self.problems_identified,
+            "solutions_tested": self.solutions_tested,
+            "solutions_verified": [solution.to_dict() for solution in self.solutions_verified],
+            "verified_solutions": len(self.solutions_verified),
+            "deployments_ready": self.deployments_ready,
+            "failed_extractions": self.failed_extractions,
+            "errors": list(self.errors),
+        }
 
 
 _PROBLEM_SCHEMA = JSONSchema(
@@ -93,12 +118,14 @@ def test_health():
 
 
 def test_execute():
-    resp = client.post("/execute", json={{"""data""": {sample_input}}})
+    resp = client.post("/execute", json={{"data": {sample_input}}})
     assert resp.status_code == 200
     body = resp.json()
     assert body["ok"] is True
     assert body["result"] is not None
 '''
+
+_PROBLEM_LINE_RE = re.compile(r"\b(?:todo|fixme|bug|error|broken|failing|failed|timeout|issue)\b", re.I)
 
 
 class SimulationUseCase:
@@ -123,7 +150,10 @@ class SimulationUseCase:
     ) -> SimulationResult:
         result = SimulationResult(problems_identified=len(unresolved_memories))
 
-        problems = await self._extract_problems(unresolved_memories)
+        problems, extract_error = await self._extract_problems(unresolved_memories)
+        if extract_error:
+            result.failed_extractions += 1
+            result.errors.append(extract_error[:240])
         for problem in problems[:max_sandboxes]:
             solution = await self._simulate_solution(problem)
             result.solutions_tested += 1
@@ -151,30 +181,48 @@ class SimulationUseCase:
                         for s in result.solutions_verified
                     ],
                     "deployables": {s.problem: s.scaffold for s in result.solutions_verified if s.scaffold},
-                    "generated_at": __import__("datetime")
-                    .datetime.now(__import__("datetime").timezone.utc)
-                    .isoformat(),
+                    "generated_at": utc_now().isoformat(),
                 },
                 ttl_seconds=86400,
             )
 
         return result
 
-    async def _extract_problems(self, memories: list[Memory]) -> list[str]:
+    async def _extract_problems(self, memories: list[Memory]) -> tuple[list[str], str | None]:
         if not memories:
-            return []
+            return [], None
+        error_msg: str | None = None
         try:
             structured = await self._llm.extract_structured(
-                "\n---\n".join(m.content for m in memories),
+                "\n---\n".join(m.content[:1000] for m in memories[:15]),
                 schema=_PROBLEM_SCHEMA,
                 instructions=(
                     "Identify concrete, unresolved problems the user is facing. "
                     "Focus on actionable technical/work problems that could be solved with code."
                 ),
             )
-            return [p["problem"] for p in structured.get("problems", [])]
-        except Exception:
-            return []
+            extracted = [
+                str(p["problem"]).strip()
+                for p in (structured.get("problems", []) if isinstance(structured, dict) else [])
+                if isinstance(p, dict) and p.get("problem")
+            ]
+            if extracted:
+                return extracted, None
+        except Exception as exc:
+            error_msg = f"problem extraction failed: {type(exc).__name__}: {exc}"
+
+        # Heuristic fallback surfaces explicit bug/error/todo lines instead of dropping silently.
+        fallback: list[str] = []
+        seen: set[str] = set()
+        for mem in memories:
+            for line in (mem.content or "").splitlines():
+                clean = line.strip()
+                if len(clean) >= 15 and _PROBLEM_LINE_RE.search(clean) and clean.lower() not in seen:
+                    seen.add(clean.lower())
+                    fallback.append(clean[:200])
+                    if len(fallback) >= 5:
+                        return fallback, error_msg
+        return fallback, error_msg
 
     async def _simulate_solution(self, problem: str) -> SimulatedSolution:
         """Generate a candidate microservice scaffold and verify it in the sandbox."""

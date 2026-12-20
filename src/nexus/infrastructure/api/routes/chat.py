@@ -23,33 +23,35 @@ Model changer + Claude-style capabilities:
     `thinking` trace (streamed as `thought` events on the SSE endpoint).
   - `deep_research`: multi-source, evidence-citing research behaviour.
   - `artifacts`: deliverables (code/documents) rendered as artifacts.
+
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import contextlib
 import json
+import logging
+import re
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from nexus.domain.value_objects.coding_excellence import (
-    CODING_FOCUSES,
-    LANGUAGE_PLAYBOOKS,
-    normalize_coding_focus,
-)
 from nexus.domain.value_objects.execution_quality import (
     ExecutionProfile,
     build_execution_profile,
-    normalize_effort,
 )
 from nexus.domain.value_objects.identity import Identity
+from nexus.domain.value_objects.schema import JSONSchema
 from nexus.infrastructure.adapters.execution.extended_tools import set_execution_context
 from nexus.infrastructure.adapters.llm.nvidia_nim_provider import (
-    SUPPORTED_NIM_MODELS,
+    RETIRED_NIM_MODELS,
     NvidiaNimProvider,
+    get_cached_nim_model_ids,
+    select_nim_model_for_profile,
 )
 from nexus.infrastructure.api.dependencies import (
     get_container,
@@ -58,6 +60,12 @@ from nexus.infrastructure.api.dependencies import (
     require_rate_limit,
 )
 from nexus.infrastructure.di.container import Container
+
+#: Vision routing for image turns. Verified against the live NIM key: this
+#: model answers an image prompt in ~2.6 s, while the Llama 3.2 90B vision
+#: model needs ~46 s and overruns the provider's 120 s timeout once the ReAct
+#: loop adds context.
+VISION_NIM_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 
 router = APIRouter(
     prefix="/v1/chat",
@@ -69,13 +77,21 @@ router = APIRouter(
     ],
 )
 
+logger = logging.getLogger("nexus.chat.api")
+
+# Interval between SSE heartbeat comments while the ReAct task is alive but
+# silent (a Deep/Max-effort completion can take minutes). Comments keep the
+# connection open without producing a client-visible event.
+SSE_HEARTBEAT_SECONDS = 15.0
+
+# Clarification-question rendezvous lives behind container.clarification_store
+# (a ClarificationStore port) so application code never imports HTTP routes.
+
 
 def _set_tool_execution_context(identity: Identity) -> None:
     """Bind tool approval checks to the authenticated caller, never the prompt."""
     role = getattr(identity.role, "value", identity.role)
-    set_execution_context(
-        {"tenant_id": identity.tenant_id, "actor": identity.user_id, "role": str(role)}
-    )
+    set_execution_context({"tenant_id": identity.tenant_id, "actor": identity.user_id, "role": str(role)})
 
 
 class ChatRequest(BaseModel):
@@ -103,14 +119,34 @@ class ChatRequest(BaseModel):
         "ui",
         "py",
         "rs",
-        "rb",
+        "cpp",
     ] = "auto"
-    # ── Model changer + capabilities ──────────────────────────────────────
-    model: str | None = None  # "auto" or a NVIDIA NIM model id (GET /api/models)
+    model: str | None = None  # "auto" (default) or specific model id
     effort: Literal["auto", "fast", "balanced", "deep", "max"] = "auto"
     extended_thinking: bool = False
+    thinking_effort: Literal["auto", "low", "medium", "high", "max"] = "auto"
     deep_research: bool = False
     artifacts: bool = True
+    # Structured output: single-shot JSON reply (no tools, no ReAct markers).
+    response_format: Literal["text", "json_object", "json_schema"] = "text"
+    json_schema: dict[str, Any] | None = None
+    # Tool choice control: "auto" (default), "required", "none", or "any".
+    tool_choice: Literal["auto", "required", "none", "any"] = "auto"
+
+
+class QuestionResponseRequest(BaseModel):
+    """User's response to a clarification question from Nexus."""
+
+    session_id: str = Field(..., min_length=1)
+    response_id: str = Field(..., min_length=1)
+    answer: str = Field(..., min_length=0)
+
+
+class EditPromptRequest(BaseModel):
+    """Edit the system prompt for a session (edit-prompt feature)."""
+
+    session_id: str = Field(..., min_length=1)
+    system_prompt: str = Field(..., min_length=0)
 
 
 class ChatResponse(BaseModel):
@@ -130,131 +166,454 @@ class ChatResponse(BaseModel):
     execution: dict[str, Any] | None = None  # adaptive effort/evidence profile
     quality: dict[str, Any] | None = None  # deterministic final-answer quality verdict
     coding: dict[str, Any] | None = None  # frontend/polyglot specialist profile
+    artifacts: list[dict[str, Any]] = Field(default_factory=list)  # interactive deliverables
+    usage: list[dict[str, Any]] = Field(default_factory=list)  # real provider token counts
+    structured_output: dict[str, Any] | None = None  # set when response_format != text
 
 
 def _parse_data_uri(data_uri: str) -> tuple[str, bytes]:
     """Split `data:<mime>;base64,<payload>` into (mime, bytes)."""
     head, _, payload = data_uri.partition(",")
     mime = head.removeprefix("data:").split(";")[0] or "audio/mpeg"
-    return mime, base64.b64decode(payload, validate=True)
+    try:
+        return mime, base64.b64decode(payload, validate=True)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid base64 audio data") from exc
 
 
-def _to_data_uri(payload: bytes, mime: str) -> str:
-    return f"data:{mime};base64,{base64.b64encode(payload).decode('ascii')}"
+@router.post("", response_model=ChatResponse)
+async def chat(
+    req: ChatRequest,
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+) -> ChatResponse:
+    message = await _prepare_message(req, container)
+    request_effort = _request_effort(container, req)
+    request_mode = _request_mode(req)
+    llm_override, model_label, model_source, provider_status = _resolve_request_llm(
+        container,
+        req.model,
+        message=message,
+        effort=request_effort,
+        mode=request_mode,
+        extended_thinking=req.extended_thinking,
+        deep_research=req.deep_research,
+        has_images=bool(req.image_urls),
+    )
 
+    system_prompt = _coding_prompt(message) if request_mode != "general" else None
+    system_prompt = _capability_system_prompt(system_prompt, req, effort=request_effort)
 
-# ── Model changer ───────────────────────────────────────────────────────── #
+    if req.response_format != "text":
+        if req.stream:
+            raise HTTPException(
+                status_code=400,
+                detail="Structured output is a single JSON document; use stream=false",
+            )
+        if req.response_format == "json_schema":
+            if not isinstance(req.json_schema, dict) or not req.json_schema:
+                raise HTTPException(
+                    status_code=422,
+                    detail="json_schema is required when response_format='json_schema'",
+                )
+            schema = JSONSchema(
+                type=str(req.json_schema.get("type", "object")),
+                properties=dict(req.json_schema.get("properties", {}) or {}),
+                required=list(req.json_schema.get("required", []) or []),
+                description=str(req.json_schema.get("description", "")),
+            )
+            strict = True
+        else:
+            schema = JSONSchema(type="object", properties={}, required=[])
+            strict = False
 
-_NIM_MODEL_IDS = {m["id"] for m in SUPPORTED_NIM_MODELS}
+        _set_tool_execution_context(identity)
+        try:
+            structured_result = await container.process_message.execute_structured(
+                user_id=identity.user_id,
+                message=message,
+                schema=schema,
+                session_id=req.session_id,
+                tenant_id=identity.tenant_id,
+                system_prompt=system_prompt,
+                llm=llm_override,
+                strict=strict,
+            )
+        finally:
+            set_execution_context(None)
 
+        structured_audio = None
+        if req.voice:
+            audio_bytes = await container.text_to_speech.synthesize(structured_result.response, req.voice)
+            structured_audio = _to_data_uri(audio_bytes, "audio/mpeg")
 
-def _nim_provider_status(provider) -> str:
-    return "live" if bool(getattr(provider, "has_api_key", False)) else "simulation"
+        return ChatResponse(
+            response=structured_result.response,
+            session_id=structured_result.session_id,
+            tools_used=[],
+            memories_recalled=structured_result.memories_recalled,
+            thought_count=len(structured_result.thoughts),
+            audio=structured_audio,
+            model=model_label,
+            model_source=model_source,
+            provider_status=provider_status,
+            thinking=[],
+            response_id=getattr(structured_result, "response_id", None),
+            guardrail=getattr(structured_result, "guardrail", None),
+            context_sources=getattr(structured_result, "context_sources", []),
+            execution=getattr(structured_result, "execution", None),
+            quality=getattr(structured_result, "quality", None),
+            coding=None,
+            artifacts=[],
+            usage=getattr(structured_result, "usage", []),
+            structured_output=structured_result.structured,
+        )
 
+    _set_tool_execution_context(identity)
+    try:
+        result = await container.process_message.execute(
+            user_id=identity.user_id,
+            message=message,
+            session_id=req.session_id,
+            stream=req.stream,
+            tenant_id=identity.tenant_id,
+            image_urls=req.image_urls,
+            system_prompt=system_prompt,
+            llm=llm_override,
+            effort=request_effort,
+            mode=request_mode,
+            tool_choice=req.tool_choice,
+            thinking_effort=req.thinking_effort,
+        )
+    finally:
+        set_execution_context(None)
 
-def _execution_config(container: Container) -> dict[str, Any]:
-    config = getattr(container, "ai_execution_config", None)
-    return dict(config) if isinstance(config, dict) else {}
+    audio = None
+    if req.voice:
+        audio_bytes = await container.text_to_speech.synthesize(result.response, req.voice)
+        audio = _to_data_uri(audio_bytes, "audio/mpeg")
 
+    thinking: list[str] = []
+    if req.extended_thinking:
+        thinking = [
+            cleaned for t in result.thoughts if (cleaned := _clean_thinking(str(getattr(t, "content", t))))
+        ]
 
-def _request_effort(container: Container, req: ChatRequest) -> str:
-    """Resolve request effort, falling back to the operator's default."""
-
-    requested = normalize_effort(req.effort)
-    if requested != "auto":
-        return requested
-    return normalize_effort(str(_execution_config(container).get("default_effort", "auto")))
-
-
-def _request_coding_focus(req: ChatRequest) -> str:
-    """Resolve the canonical frontend/language focus for one chat request."""
-
-    focus = normalize_coding_focus(req.coding_focus)
-    if focus != "auto":
-        return focus
-    return normalize_coding_focus(req.mode)
-
-
-def _request_mode(req: ChatRequest) -> str:
-    """Return the effective cortex mode after applying coding focus."""
-
-    focus = _request_coding_focus(req)
-    if focus in CODING_FOCUSES and focus != "auto":
-        return focus
-    mode = str(req.mode or "general").strip().lower()
-    return mode if mode in {"general", "coding"} else "general"
-
-
-def _result_coding(result: Any) -> dict[str, Any] | None:
-    execution = getattr(result, "execution", None)
-    if isinstance(execution, dict) and isinstance(execution.get("coding"), dict):
-        return execution["coding"]
-    return None
-
-
-def _fresh_nim_provider(nim: Any, model_id: str) -> NvidiaNimProvider:
-    return NvidiaNimProvider(
-        api_key=getattr(nim, "_api_key", "") if nim is not None else "",
-        model=model_id,
-        temperature=getattr(nim, "_temperature", 0.5) if nim is not None else 0.5,
-        base_url=getattr(nim, "base_url", None) if nim is not None else None,
-        default_max_tokens=getattr(nim, "_default_max_tokens", 4096) if nim is not None else 4096,
+    return ChatResponse(
+        response=result.response,
+        session_id=result.session_id,
+        tools_used=result.tools_used,
+        memories_recalled=result.memories_recalled,
+        thought_count=len(result.thoughts),
+        audio=audio,
+        model=model_label,
+        model_source=model_source,
+        provider_status=provider_status,
+        thinking=thinking,
+        response_id=getattr(result, "response_id", None),
+        guardrail=getattr(result, "guardrail", None),
+        context_sources=getattr(result, "context_sources", []),
+        execution=getattr(result, "execution", None),
+        quality=getattr(result, "quality", None),
+        coding=_result_coding(result),
+        artifacts=getattr(result, "artifacts", []),
+        usage=getattr(result, "usage", []),
     )
 
 
-def _select_auto_nim_model(profile: ExecutionProfile, current_model: str | None) -> str | None:
-    """Choose a NIM model whose catalog strengths match the work profile."""
+@router.post("/stream")
+async def chat_stream(
+    req: ChatRequest,
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+):
+    """True SSE streaming — runs the full cognitive ReAct loop and emits events
+    per thought, tool call, and observation as they happen, then the answer.
 
-    catalog = list(SUPPORTED_NIM_MODELS)
+    Frame types: `start`, `thought`, `tool_call`, `observation`, `compaction`,
+    `answer`, `done`, `error`. The `start` and `answer` frames carry `model`,
+    `model_source` and `provider_status` from the model changer. Consume
+    with `fetch`/SSE and render each reasoning step.
+    """
+    message = await _prepare_message(req, container)
+    logger.info(
+        "chat stream request: session=%s chars=%d preview=%r",
+        req.session_id,
+        len(message),
+        message[:160],
+    )
+    request_effort = _request_effort(container, req)
+    request_mode = _request_mode(req)
+    llm_override, model_label, model_source, provider_status = _resolve_request_llm(
+        container,
+        req.model,
+        message=message,
+        effort=request_effort,
+        mode=request_mode,
+        extended_thinking=req.extended_thinking,
+        deep_research=req.deep_research,
+        has_images=bool(req.image_urls),
+    )
 
-    def string_set(entry: dict[str, Any], key: str) -> set[str]:
-        value = entry.get(key)
-        return {str(item) for item in value} if isinstance(value, list) else set()
+    system_prompt = _coding_prompt(message) if request_mode != "general" else None
+    system_prompt = _capability_system_prompt(system_prompt, req, effort=request_effort)
 
-    def find(*, capability: str | None = None, tag: str | None = None, speed: str | None = None):
-        for entry in catalog:
-            capabilities = string_set(entry, "capabilities")
-            tags = string_set(entry, "tags")
-            if "tool_use" not in capabilities:
-                continue
-            if capability and capability not in capabilities:
-                continue
-            if tag and tag not in tags:
-                continue
-            if speed and entry.get("speed") != speed:
-                continue
-            return str(entry["id"])
-        return None
+    model_meta = {
+        "model": model_label,
+        "model_source": model_source,
+        "provider_status": provider_status,
+        "effort": request_effort,
+        "mode": request_mode,
+        "coding_focus": _request_coding_focus(req),
+    }
 
-    if profile.has_images:
-        return find(capability="vision") or current_model
-    coding_profile = getattr(profile, "coding_profile", None)
-    if coding_profile is not None and getattr(coding_profile, "is_coding", False):
-        if profile.effective_effort in {"deep", "max"}:
-            return (
-                find(capability="code", tag="flagship")
-                or find(capability="code")
-                or find(tag="flagship")
-                or find(speed="deep")
-                or current_model
+    async def event_generator():
+        yield f"data: {json.dumps({'type': 'start', 'session_id': req.session_id, **model_meta})}\n\n"
+
+        task: asyncio.Task | None = None
+        try:
+            # The ReAct loop pushes events into a queue; we yield each frame as
+            # it is produced so users watch the brain think in real time.
+            queue: asyncio.Queue = asyncio.Queue()
+
+            async def sink(ev: dict) -> None:
+                await queue.put(ev)
+
+            # create_task copies the current ContextVar context, so bind the
+            # authenticated tenant/actor immediately before spawning ReAct.
+            _set_tool_execution_context(identity)
+            loop = asyncio.get_running_loop()
+            task = loop.create_task(
+                container.process_message.execute(
+                    user_id=identity.user_id,
+                    message=message,
+                    session_id=req.session_id,
+                    stream=True,
+                    tenant_id=identity.tenant_id,
+                    image_urls=req.image_urls,
+                    system_prompt=system_prompt,
+                    on_event=sink,
+                    llm=llm_override,
+                    effort=request_effort,
+                    mode=request_mode,
+                    thinking_effort=req.thinking_effort,
+                )
             )
-        if profile.effective_effort == "fast":
-            return find(capability="code", speed="fastest") or find(speed="fastest") or current_model
-        current = next((entry for entry in catalog if entry.get("id") == current_model), None)
-        if current and "code" in string_set(current, "capabilities"):
-            return str(current["id"])
-        return find(capability="code") or find(tag="default") or current_model
-    if profile.effective_effort == "max":
-        return find(tag="flagship") or find(speed="deep") or current_model
-    if profile.effective_effort == "deep":
-        return find(tag="flagship") or find(speed="deep") or current_model
-    if profile.effective_effort == "fast":
-        return find(speed="fastest") or current_model
 
-    current = next((entry for entry in catalog if entry.get("id") == current_model), None)
-    if current and "tool_use" in string_set(current, "capabilities"):
-        return str(current["id"])
-    return find(tag="default") or current_model
+            # Keep the stream open for as long as the ReAct task is alive. A
+            # Deep/Max-effort model can spend minutes inside one completion with
+            # no intermediate events; breaking on an idle tick used to end the
+            # stream before the answer arrived, so the UI reported "stream ended
+            # without an answer" even though the loop had produced one. SSE
+            # comment frames keep proxies from timing the connection out.
+            answer_sent = False
+            heartbeat_seconds = SSE_HEARTBEAT_SECONDS
+            while True:
+                try:
+                    ev = await asyncio.wait_for(queue.get(), timeout=heartbeat_seconds)
+                except (TimeoutError, asyncio.TimeoutError):
+                    if task.done() and queue.empty():
+                        break
+                    yield ": keepalive\n\n"
+                    continue
+                if ev.get("type") == "answer":
+                    ev = {**ev, **model_meta}
+                    answer_sent = True
+                try:
+                    data_str = json.dumps(ev)
+                except Exception as e:
+                    yield f"data: {json.dumps({'type': 'error', 'content': f'SSE serialization failed: {type(e).__name__}: {e}'})}\n\n"
+                    break
+                yield f"data: {data_str}\n\n"
+                if ev.get("type") == "answer":
+                    break
+
+            try:
+                result = await task
+            except Exception as e:
+                yield f"data: {json.dumps({'type': 'error', 'content': f'{type(e).__name__}: {e}'})}\n\n"
+                yield f"data: {json.dumps({'type': 'done'})}\n\n"
+                return
+
+            # The use case always returns the final text; if its answer event
+            # never reached the queue (completed between the last read and the
+            # drain), emit it now instead of closing without an answer.
+            if not answer_sent:
+                final_answer = str(getattr(result, "response", "") or "").strip()
+                if final_answer:
+                    yield f"data: {json.dumps({'type': 'answer', 'content': final_answer, 'response_id': getattr(result, 'response_id', None), **model_meta})}\n\n"
+                    answer_sent = True
+            yield (
+                "data: "
+                + json.dumps(
+                    {
+                        "type": "metadata",
+                        **model_meta,
+                        "session_id": getattr(result, "session_id", req.session_id),
+                        "response_id": getattr(result, "response_id", None),
+                        "guardrail": getattr(result, "guardrail", None),
+                        "context_sources": getattr(result, "context_sources", []),
+                        "execution": getattr(result, "execution", None),
+                        "quality": getattr(result, "quality", None),
+                        "coding": _result_coding(result),
+                        "artifacts": getattr(result, "artifacts", []),
+                        "usage": getattr(result, "usage", []),
+                    }
+                )
+                + "\n\n"
+            )
+            yield f"data: {json.dumps({'type': 'done'})}\n\n"
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            yield f"data: {json.dumps({'type': 'error', 'content': f'{type(e).__name__}: {e}'})}\n\n"
+            yield f"data: {json.dumps({'type': 'done'})}\n\n"
+        finally:
+            if task is not None and not task.done():
+                # Client disconnected before the loop finished: cancel the
+                # in-flight ReAct run rather than burning provider tokens with
+                # nobody listening.
+                task.cancel()
+                with contextlib.suppress(BaseException):
+                    await task
+            set_execution_context(None)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.get("/compaction")
+async def compaction_status(
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+) -> dict:
+    """Recent context-compaction progress for dashboards and late joiners.
+
+    The ReAct loop emits `compaction` frames on the SSE stream while it folds
+    old observations. A client that connects after that moment, or an
+    operator watching the backend, reads the same state here.
+    """
+    tracker = getattr(container.process_message, "compaction", None)
+    if tracker is None:
+        return {"active": False, "current": None, "recent": []}
+    return await tracker.snapshot()
+
+
+@router.post("/question/answer")
+async def question_answer(
+    req: QuestionResponseRequest,
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+):
+    """Record a user's answer to a clarification question and resume the ReAct loop."""
+    # Keyed by tenant:session:response so concurrent users cannot answer each
+    # other's questions.
+    key = f"{identity.tenant_id}:{req.session_id}:{req.response_id}"
+    store = getattr(container, "clarification_store", None)
+    if store is None:
+        store = getattr(container.process_message, "_clarification_store", None)
+    if store is not None:
+        await store.submit_answer(key, req.answer)
+    return {"status": "accepted"}
+
+
+class UndoRequest(BaseModel):
+    """Request to undo the most recent file-write operation for a session."""
+
+    session_id: str = Field(..., min_length=1)
+
+
+@router.post("/undo")
+async def undo_file_operation(
+    req: UndoRequest,
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+):
+    """Undo the last file write/edit for a session (restores previous content)."""
+    result = await container.process_message.undo_file_operation(req.session_id)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("error", "undo failed"))
+    return result
+
+
+@router.post("/edit-prompt")
+async def edit_system_prompt(
+    req: EditPromptRequest,
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+):
+    """Edit the system prompt for a session (edit-prompt feature).
+
+    Stores a per-session system prompt override that ``execute()`` uses instead
+    of the default prompt for subsequent messages in that session.
+    """
+    container.process_message.set_system_prompt(req.session_id, req.system_prompt)
+    return {"status": "ok", "session_id": req.session_id}
+
+
+@router.get("/rl/metrics")
+async def rl_metrics(
+    window_hours: int = 48,
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+):
+    """RL improvement metrics for the trailing window.
+
+    Returns how much Nexus has improved from cold start ("bottom") to advanced
+    policy ("advance") over the last ``window_hours`` (default 48 = 2 days).
+    Includes success rate, average reward, weighted scores, and stage.
+    """
+    metrics = await container.policy_store.improvement_metrics(window_hours=window_hours)
+    return metrics
+
+
+@router.get("/rl/outcomes")
+async def rl_outcomes(
+    window_hours: int = 48,
+    limit: int = 100,
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+):
+    """Recent RL outcome traces (state, action, reward, succeeded, timestamp)."""
+    outcomes = await container.policy_store.recent_outcomes(window_hours=window_hours, limit=limit)
+    return {"outcomes": outcomes}
+
+
+async def _prepare_message(req: ChatRequest, container: Container) -> str:
+    # Image URLs are attached as vision content blocks by the ReAct loop, so
+    # the text message only needs to carry the written prompt here.
+    message = req.message or ""
+    if req.audio:
+        mime, data = _parse_data_uri(req.audio)
+        transcription = await container.speech_to_text.transcribe(data, mime)
+        message = f"{transcription}\n{message}" if message else transcription
+    if not message and not req.image_urls:
+        raise HTTPException(status_code=422, detail="Provide a message, audio, or image")
+    return message
+
+
+def _request_effort(container: Container, req: ChatRequest) -> str:
+    config = getattr(container, "ai_execution_config", None)
+    if req.effort != "auto":
+        return req.effort
+    if config:
+        return config.get("default_effort", "auto")
+    return "auto"
+
+
+def _request_mode(req: ChatRequest) -> str:
+    if req.mode != "general":
+        return req.mode
+    if req.coding_focus != "auto":
+        return "coding"
+    return "general"
 
 
 def _resolve_request_llm(
@@ -285,9 +644,7 @@ def _resolve_request_llm(
 
     if requested in ("", "auto"):
         label = (
-            getattr(getattr(container, "llm", None), "model", None)
-            or getattr(nim, "model", None)
-            or "auto"
+            getattr(getattr(container, "llm", None), "model", None) or getattr(nim, "model", None) or "auto"
         )
         if nim is not None and getattr(container, "llm", None) is nim:
             status = _nim_provider_status(nim)
@@ -303,324 +660,137 @@ def _resolve_request_llm(
             if selected and selected != getattr(nim, "model", None):
                 provider = _fresh_nim_provider(nim, selected)
                 return provider, selected, "nexus-auto", _nim_provider_status(provider)
-            return None, label, "nexus-default", status
+            return nim, label, "nexus-auto", status
         return None, label, "nexus-default", "configured"
 
-    if requested not in _NIM_MODEL_IDS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unknown model '{requested}'. Use GET /api/models to list selectable models.",
-        )
+    # Explicit model requested — curated + live-discovered free NIM models are accepted.
+    allowed_ids = get_cached_nim_model_ids()
+    if nim is not None and requested not in RETIRED_NIM_MODELS and requested in allowed_ids:
+        provider = _fresh_nim_provider(nim, requested)
+        status = _nim_provider_status(provider)
+        return provider, requested, "nvidia-nim", status
 
-    provider = _fresh_nim_provider(nim, requested)
-    return provider, requested, "nvidia-nim", _nim_provider_status(provider)
-
-
-def _capability_system_prompt(
-    base_prompt: str | None,
-    req: ChatRequest,
-    *,
-    effort: str = "auto",
-) -> str | None:
-    """Translate Claude-style capability toggles into prompt instructions."""
-    instructions: list[str] = []
-    normalized_effort = normalize_effort(effort)
-    if normalized_effort == "fast":
-        instructions.append(
-            "EXECUTION EFFORT — FAST: Be direct and economical. Use a tool only "
-            "when it is necessary for correctness, then answer without filler."
-        )
-    elif normalized_effort == "deep":
-        instructions.append(
-            "EXECUTION EFFORT — DEEP: Work like a senior operator: decompose the "
-            "job, gather evidence, consider edge cases, verify the result, and "
-            "make every completion claim auditable."
-        )
-    elif normalized_effort == "max":
-        instructions.append(
-            "EXECUTION EFFORT — MAX: Use the strongest available execution path. "
-            "Plan the workstreams, cross-check important claims, use tools for "
-            "evidence and actions, run verification, and do a final self-audit "
-            "against every constraint before answering."
-        )
-    elif normalized_effort == "balanced":
-        instructions.append(
-            "EXECUTION EFFORT — BALANCED: Be thorough where correctness or work "
-            "completion depends on it, and concise everywhere else."
-        )
-    coding_focus = _request_coding_focus(req)
-    if coding_focus == "frontend":
-        instructions.append(
-            "CODING FOCUS — FRONTEND/CLEAN UI: Design with tokens, clear hierarchy, "
-            "semantic landmarks, labelled controls, visible focus, responsive layout, "
-            "and complete loading/empty/error/success states. Verify frontend_quality "
-            "and the relevant typecheck/build after changes."
-        )
-    elif coding_focus in LANGUAGE_PLAYBOOKS:
-        playbook = LANGUAGE_PLAYBOOKS[coding_focus]
-        instructions.append(
-            f"CODING FOCUS — {playbook.label}: Use {playbook.standard}. "
-            + "Apply these priorities: "
-            + "; ".join(playbook.principles[:2])
-            + ". Verify with: "
-            + ", ".join(playbook.verification_checks)
-            + "."
-        )
-    if req.extended_thinking:
-        instructions.append(
-            "EXTENDED THINKING: Reason carefully step by step before answering — "
-            "decompose the problem, consider alternatives and edge cases, and "
-            "verify your conclusion. Your reasoning may be shown to the user in "
-            "a collapsible Thinking panel, separate from the final answer."
-        )
-    if req.deep_research:
-        instructions.append(
-            "DEEP RESEARCH: Treat this as a research task. Use your tools to "
-            "gather and cross-check multiple sources before answering. Structure "
-            "the answer with clear headings, cite the evidence behind each key "
-            "claim, call out disagreements between sources, and flag uncertainty."
-        )
-    if req.artifacts:
-        instructions.append(
-            "ARTIFACTS: When you produce a reusable deliverable — code, a "
-            "document, a plan, data — present it as a self-contained artifact: "
-            "code in a fenced block with its language tag, documents under a "
-            "clear title. Keep explanation outside the artifact brief."
-        )
-    else:
-        instructions.append(
-            "Answer in plain, direct prose. Avoid large code blocks or document "
-            "artifacts unless the user explicitly asks for them."
-        )
-    if not instructions and not base_prompt:
-        return None
-    parts = [p for p in [base_prompt, *instructions] if p]
-    return "\n\n".join(parts) if parts else None
+    known = ", ".join(allowed_ids)
+    raise HTTPException(
+        status_code=400,
+        detail=f"Unknown model '{requested}'. Choose 'auto' or one of: {known}",
+    )
 
 
-def _clean_thinking(text: str) -> str:
-    """Strip the answer envelope from a reasoning trace for display."""
-    upper = text.upper()
-    idx = upper.find("FINAL ANSWER:")
-    if idx != -1:
-        text = text[:idx]
-    return text.strip()
+def _nim_provider_status(nim: NvidiaNimProvider) -> str:
+    return "live" if getattr(nim, "has_api_key", False) else "simulation"
+
+
+def _fresh_nim_provider(nim: NvidiaNimProvider, model: str) -> NvidiaNimProvider:
+    clone_fn = getattr(nim, "clone_for_model", None)
+    if callable(clone_fn):
+        return clone_fn(model)
+    from nexus.infrastructure.adapters.llm.nvidia_nim_provider import NvidiaNimProvider
+
+    return NvidiaNimProvider(
+        api_key=nim._api_key,
+        model=model,
+        base_url=nim._base_url,
+        temperature=nim._temperature,
+        default_max_tokens=nim._default_max_tokens,
+    )
+
+
+def _select_auto_nim_model(profile: ExecutionProfile, current_model: str | None) -> str | None:
+    """Select the best free NIM model for the given execution profile."""
+    if profile.has_images:
+        return VISION_NIM_MODEL
+    return select_nim_model_for_profile(profile)
 
 
 def _coding_prompt(message: str) -> str:
-    from nexus.application.training.coding_prompt import CodingRAG
-    from nexus.application.training.coding_store import CodingStore
-
-    store = CodingStore("data/coding_examples.json")
-    rag = CodingRAG(store, max_examples=3)
-    return rag.build_coding_prompt(message)
-
-
-async def _prepare_message(req: ChatRequest, container: Container) -> str:
-    message = req.message
-    if req.audio:
-        try:
-            mime, audio_bytes = _parse_data_uri(req.audio)
-        except Exception:
-            raise HTTPException(status_code=400, detail="Invalid audio data URI")
-        transcription = await container.speech_to_text.transcribe(audio_bytes, mime)
-        message = f"{transcription}\n{message}" if message else transcription
-    if not message:
-        raise HTTPException(status_code=422, detail="Provide a message, audio, or image")
-    return message
-
-
-@router.post("", response_model=ChatResponse)
-async def chat(
-    req: ChatRequest,
-    identity: Identity = Depends(require_identity),
-    container: Container = Depends(get_container),
-) -> ChatResponse:
-    message = await _prepare_message(req, container)
-    request_effort = _request_effort(container, req)
-    request_mode = _request_mode(req)
-    llm_override, model_label, model_source, provider_status = _resolve_request_llm(
-        container,
-        req.model,
-        message=message,
-        effort=request_effort,
-        mode=request_mode,
-        extended_thinking=req.extended_thinking,
-        deep_research=req.deep_research,
-        has_images=bool(req.image_urls),
-    )
-
-    system_prompt = _coding_prompt(message) if request_mode != "general" else None
-    system_prompt = _capability_system_prompt(system_prompt, req, effort=request_effort)
-
-    _set_tool_execution_context(identity)
-    try:
-        result = await container.process_message.execute(
-            user_id=identity.user_id,
-            message=message,
-            session_id=req.session_id,
-            stream=req.stream,
-            tenant_id=identity.tenant_id,
-            image_urls=req.image_urls,
-            system_prompt=system_prompt,
-            llm=llm_override,
-            effort=request_effort,
-            mode=request_mode,
+    """Add coding-specific system prompt if the request is coding-related."""
+    coding_keywords = [
+        "code",
+        "function",
+        "class",
+        "debug",
+        "fix",
+        "refactor",
+        "test",
+        "implement",
+        "script",
+        "api",
+        "endpoint",
+        "database",
+        "schema",
+        "algorithm",
+        "data structure",
+        "optimize",
+        "performance",
+    ]
+    lower = message.lower()
+    if any(k in lower for k in coding_keywords):
+        return (
+            "You are an expert software engineer. Write clean, well-tested, "
+            "idiomatic code. Use type hints, docstrings, and handle errors "
+            "gracefully. Prefer standard library solutions. Explain your "
+            "reasoning briefly before writing code."
         )
-    finally:
-        set_execution_context(None)
+    return None
 
-    audio = None
-    if req.voice:
-        audio_bytes = await container.text_to_speech.synthesize(result.response, req.voice)
-        audio = _to_data_uri(audio_bytes, "audio/mpeg")
 
-    thinking: list[str] = []
+def _capability_system_prompt(system_prompt: str | None, req: ChatRequest, effort: str) -> str | None:
+    """Build a system prompt that describes the model's capabilities."""
+    parts = [system_prompt] if system_prompt else []
+    parts.append(
+        f"Your response effort is: {effort}. "
+        'Use `TOOL_CALL: {"tool_id": "...", "params": {...}}` for tools. '
+        "Reply with FINAL ANSWER: when done."
+    )
     if req.extended_thinking:
-        thinking = [
-            cleaned
-            for t in result.thoughts
-            if (cleaned := _clean_thinking(str(getattr(t, "content", t))))
-        ]
-
-    return ChatResponse(
-        response=result.response,
-        session_id=result.session_id,
-        tools_used=result.tools_used,
-        memories_recalled=result.memories_recalled,
-        thought_count=len(result.thoughts),
-        audio=audio,
-        model=model_label,
-        model_source=model_source,
-        provider_status=provider_status,
-        thinking=thinking,
-        response_id=getattr(result, "response_id", None),
-        guardrail=getattr(result, "guardrail", None),
-        context_sources=getattr(result, "context_sources", []),
-        execution=getattr(result, "execution", None),
-        quality=getattr(result, "quality", None),
-        coding=_result_coding(result),
-    )
+        parts.append(
+            "EXTENDED THINKING MODE: Show your step-by-step reasoning "
+            "before making tool calls. Think through the problem, plan "
+            "your approach, then act."
+        )
+    if req.deep_research:
+        parts.append(
+            "DEEP RESEARCH MODE: Gather multiple sources, cross-check "
+            "facts, cite evidence, and synthesize a comprehensive answer."
+        )
+    if req.artifacts:
+        parts.append(
+            "ARTIFACTS MODE: Produce interactive deliverables (code, "
+            "documents, test results) that will be rendered in the UI."
+        )
+    return "\n\n".join(parts) if parts else None
 
 
-@router.post("/stream")
-async def chat_stream(
-    req: ChatRequest,
-    identity: Identity = Depends(require_identity),
-    container: Container = Depends(get_container),
-):
-    """True SSE streaming — runs the full cognitive ReAct loop and emits events
-    per thought, tool call, and observation as they happen, then the answer.
+def _request_coding_focus(req: ChatRequest) -> str:
+    if req.coding_focus != "auto":
+        return req.coding_focus
+    if req.mode == "coding":
+        return "auto"
+    return "auto"
 
-    Frame types: `start`, `thought`, `tool_call`, `observation`, `answer`,
-    `done`, `error`. The `start` and `answer` frames carry `model`,
-    `model_source` and `provider_status` from the model changer. Consume
-    with `fetch`/SSE and render each reasoning step.
-    """
-    message = await _prepare_message(req, container)
-    request_effort = _request_effort(container, req)
-    request_mode = _request_mode(req)
-    # Resolve before streaming so an unknown model is a clean HTTP 400,
-    # not an error frame halfway through the response.
-    llm_override, model_label, model_source, provider_status = _resolve_request_llm(
-        container,
-        req.model,
-        message=message,
-        effort=request_effort,
-        mode=request_mode,
-        extended_thinking=req.extended_thinking,
-        deep_research=req.deep_research,
-        has_images=bool(req.image_urls),
-    )
 
-    system_prompt = _coding_prompt(message) if request_mode != "general" else None
-    system_prompt = _capability_system_prompt(system_prompt, req, effort=request_effort)
+def _clean_thinking(text: str) -> str:
+    """Remove THINKING/FINAL ANSWER scaffolding from a thought for display."""
+    cleaned = re.sub(r"^\s*THINKING:\s*", "", text, flags=re.IGNORECASE)
+    cleaned = re.split(r"\bFINAL\s+ANSWER\s*:", cleaned, maxsplit=1, flags=re.IGNORECASE)[0]
+    return cleaned.strip()
 
-    model_meta = {
-        "model": model_label,
-        "model_source": model_source,
-        "provider_status": provider_status,
-        "effort": request_effort,
-        "mode": request_mode,
-        "coding_focus": _request_coding_focus(req),
+
+def _result_coding(result) -> dict[str, Any] | None:
+    """Extract coding-specific metadata from a MessageResult."""
+    if not getattr(result, "coding", None):
+        return None
+    return {
+        "is_coding": True,
+        "focus": result.coding.get("focus", "auto"),
+        "languages": result.coding.get("languages", []),
+        "language_labels": result.coding.get("language_labels", []),
+        "frameworks": result.coding.get("frameworks", []),
+        "frontend_kind": result.coding.get("frontend_kind"),
+        "is_frontend": result.coding.get("is_frontend", False),
     }
 
-    async def event_generator():
-        yield f"data: {json.dumps({'type': 'start', 'session_id': req.session_id, **model_meta})}\n\n"
 
-        try:
-            # The ReAct loop pushes events into a queue; we yield each frame as
-            # it is produced so users watch the brain think in real time.
-            import asyncio
-
-            queue: asyncio.Queue = asyncio.Queue()
-
-            async def sink(ev: dict) -> None:
-                await queue.put(ev)
-
-            # create_task copies the current ContextVar context, so bind the
-            # authenticated tenant/actor immediately before spawning ReAct.
-            _set_tool_execution_context(identity)
-            loop = asyncio.get_running_loop()
-            task = loop.create_task(
-                container.process_message.execute(
-                    user_id=identity.user_id,
-                    message=message,
-                    session_id=req.session_id,
-                    stream=True,
-                    tenant_id=identity.tenant_id,
-                    image_urls=req.image_urls,
-                    system_prompt=system_prompt,
-                    on_event=sink,
-                    llm=llm_override,
-                    effort=request_effort,
-                    mode=request_mode,
-                )
-            )
-
-            while True:
-                try:
-                    ev = await asyncio.wait_for(queue.get(), timeout=30.0)
-                except TimeoutError:
-                    break
-                if ev.get("type") == "answer":
-                    ev = {**ev, **model_meta}
-                yield f"data: {json.dumps(ev)}\n\n"
-                if ev.get("type") == "answer":
-                    break
-
-            result = await task
-            yield (
-                "data: "
-                + json.dumps(
-                    {
-                        "type": "metadata",
-                        "session_id": getattr(result, "session_id", req.session_id),
-                        "response_id": getattr(result, "response_id", None),
-                        "guardrail": getattr(result, "guardrail", None),
-                        "context_sources": getattr(result, "context_sources", []),
-                        "execution": getattr(result, "execution", None),
-                        "quality": getattr(result, "quality", None),
-                        "coding": _result_coding(result),
-                    }
-                )
-                + "\n\n"
-            )
-            yield f"data: {json.dumps({'type': 'done'})}\n\n"
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:
-            yield f"data: {json.dumps({'type': 'error', 'content': str(e)})}\n\n"
-            yield f"data: {json.dumps({'type': 'done'})}\n\n"
-        finally:
-            set_execution_context(None)
-
-    return StreamingResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
-    )
+def _to_data_uri(data: bytes, mime: str) -> str:
+    return f"data:{mime};base64,{base64.b64encode(data).decode()}"

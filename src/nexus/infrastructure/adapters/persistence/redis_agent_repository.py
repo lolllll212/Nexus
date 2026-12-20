@@ -8,6 +8,7 @@ from typing import Any
 
 from nexus.domain.entities.agent import Agent, AgentStatus
 from nexus.domain.ports.swarm import AgentRepository
+from nexus.domain.value_objects.capability import CapabilityScope
 
 
 def _agent_from_dict(data: dict[str, Any]) -> Agent:
@@ -19,6 +20,7 @@ def _agent_from_dict(data: dict[str, Any]) -> Agent:
         system_prompt=data["system_prompt"],
         role=data["role"],
         tools=data["tools"],
+        capability=CapabilityScope.from_dict(data.get("capability")),
         status=AgentStatus(data["status"]),
         created_at=datetime.fromisoformat(data["created_at"]),
         updated_at=datetime.fromisoformat(data["updated_at"]),
@@ -54,6 +56,7 @@ class RedisAgentRepository(AgentRepository):
             "system_prompt": agent.system_prompt,
             "role": agent.role,
             "tools": agent.tools,
+            "capability": agent.capability.to_dict() if agent.capability is not None else None,
             "status": agent.status.value,
             "created_at": agent.created_at.isoformat(),
             "updated_at": agent.updated_at.isoformat(),

@@ -565,9 +565,7 @@ def analyze_coding_request(
     elif requested_focus in LANGUAGE_PLAYBOOKS:
         if requested_focus not in languages:
             languages.append(requested_focus)
-        languages = list(
-            tuple(sorted(languages, key=lambda item: SUPPORTED_CODING_LANGUAGES.index(item)))
-        )
+        languages = list(tuple(sorted(languages, key=lambda item: SUPPORTED_CODING_LANGUAGES.index(item))))
         reasons.append(f"user_selected_{requested_focus}_focus")
         if requested_focus == "html5":
             frontend_kind = frontend_kind or "generic_frontend"
@@ -630,9 +628,7 @@ def analyze_coding_request(
 
     quality_checks = ["language_match", "language_safety", "placeholder_free"]
     if frontend_kind:
-        quality_checks.extend(
-            ["frontend_semantics", "frontend_accessibility", "frontend_responsive_design"]
-        )
+        quality_checks.extend(["frontend_semantics", "frontend_accessibility", "frontend_responsive_design"])
     if "xml" in languages:
         quality_checks.append("xml_well_formed")
     if languages:
@@ -773,7 +769,7 @@ def _html_findings(content: str, *, react: bool = False) -> list[CodingFinding]:
                 "frontend_image_alt",
                 "major",
                 "At least one image has no alt attribute.",
-                "Give informative images useful alt text and decorative images alt=\"\".",
+                'Give informative images useful alt text and decorative images alt="".',
             )
         )
 
@@ -823,8 +819,8 @@ def _html_findings(content: str, *, react: bool = False) -> list[CodingFinding]:
             CodingFinding(
                 "frontend_blank_link_rel",
                 "minor",
-                "A target=_blank link does not include rel=\"noopener\".",
-                "Add rel=\"noopener\" (and noreferrer when appropriate) to new-tab links.",
+                'A target=_blank link does not include rel="noopener".',
+                'Add rel="noopener" (and noreferrer when appropriate) to new-tab links.',
             )
         )
     return findings
@@ -1011,7 +1007,9 @@ def assess_coding_answer(
     saw_xml = False
     for block in blocks:
         findings.extend(_language_findings(block))
-        if block.language == "xml" or (profile.languages == ("xml",) and block.content.lstrip().startswith("<")):
+        if block.language == "xml" or (
+            profile.languages == ("xml",) and block.content.lstrip().startswith("<")
+        ):
             saw_xml = True
             findings.extend(_xml_findings(block))
         if block.language == "html5":
@@ -1045,7 +1043,9 @@ def assess_coding_answer(
                 )
 
     codes = {finding.code for finding in findings}
-    if not any(code.startswith(("unsafe_", "weak_")) or code in {"cpp_raw_owning_allocation"} for code in codes):
+    if not any(
+        code.startswith(("unsafe_", "weak_")) or code in {"cpp_raw_owning_allocation"} for code in codes
+    ):
         add_check("code_language_safety")
     if saw_frontend_code and not any(code.startswith("frontend_") for code in codes):
         add_check("frontend_semantics_accessibility")
@@ -1067,8 +1067,7 @@ def coding_capability_catalog() -> dict[str, Any]:
     return {
         "focuses": list(CODING_FOCUSES),
         "languages": [
-            LANGUAGE_PLAYBOOKS[language_id].as_dict()
-            for language_id in SUPPORTED_CODING_LANGUAGES
+            LANGUAGE_PLAYBOOKS[language_id].as_dict() for language_id in SUPPORTED_CODING_LANGUAGES
         ],
         "frontend_kinds": [
             "generic_frontend",

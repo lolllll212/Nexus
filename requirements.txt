@@ -42,6 +42,8 @@ click-plugins==1.1.1.2
     # via celery
 click-repl==0.4.0
     # via celery
+conflux-state==0.9.3
+    # via -r requirements.in
 fastapi==0.115.12
     # via -r requirements.in
 frozenlist==1.8.0
@@ -92,7 +94,9 @@ multidict==6.9.1
 neo4j==6.3.1
     # via -r requirements.in
 numpy==2.4.6
-    # via qdrant-client
+    # via
+    #   -r requirements.in
+    #   qdrant-client
 openai==3.16.2
     # via -r requirements.in
 packaging==26.3
@@ -168,7 +172,7 @@ urllib3==2.8.0
     # via qdrant-client
 uvicorn==0.53.0
     # via -r requirements.in
-uvloop==0.22.1
+uvloop==0.23.0
     # via uvicorn
 vine==5.1.0
     # via
@@ -183,3 +187,5 @@ websockets==17.1
     # via uvicorn
 yarl==1.25.1
     # via aiohttp
+z3-solver==5.5.0.0
+    # via -r requirements.in

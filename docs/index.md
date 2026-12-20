@@ -29,6 +29,8 @@ Then:
 
 - `POST /v1/chat` - talk to the conscious engine
 - `POST /v1/chat/stream` - watch it think, event by event (SSE)
+- `POST /v1/chat/completions` - the same brain, OpenAI-compatible, for any
+  OpenAI client (see [NEXUS as an API](api.md))
 - `GET /api/ai/capabilities` - inspect guardrail, context, execution-quality, and feedback features
 - `POST /api/ai/feedback` - rate a response by its returned `response_id`
 - `GET /dashboard` - the live brain dashboard
@@ -62,10 +64,22 @@ nexus train <add|search|...> # coding-training data CLI
 - [Backup & DR](backup-dr.md) - snapshots, retention, and restore runbook
 - [Upgrade Spaces](upgrade-spaces.md) - the 10-space autonomous-operation plan,
   status, and how to enable each landed space
-- [MCP Server](mcp.md) - standard JSON-RPC 2.0 over stdio; 18 tools + 5
+- [NEXUS as an API](api.md) - the OpenAI-compatible surface: point any
+  OpenAI client at `/v1/chat/completions` and get the conscious loop
+- [MCP Server](mcp.md) - standard JSON-RPC 2.0 over stdio; 28 tools + 5
   resources for any MCP client
 - [REA (Reverse Engineer Anything)](rea.md) - vendored reverse-engineering MCP
   server under `vendor/rea/`, built and registered alongside `nexus`
+- [Fast Tool Execution](fast-tool-execution.md) - warm-worker Rust execution
+  daemon (`nexus-fast-exec`) and optional C helper
+- [NexusScript DSL & VM](nexus-script.md) - deterministic capability-metered
+  bytecode VM, `.nxb` binary format, and replay traces
+- [Cognitive WAL](cognitive-wal.md) - proof-carrying append-only memory log with
+  Merkle inclusion proofs and time-travel replay
+- [Swarm Mesh Protocol](swarm-mesh.md) - LWW CRDT blackboard and signed,
+  attenuated capability delegation tickets
+- [Hybrid Vector + Graph Kernel](hybrid-kernel.md) - Rust CSR k-hop graph and
+  cosine top-k kernel with pure-Python fallback
 - [RL Training](training.md) - how to train the framework: hard-question
   corpus, tool-grounded rounds, judge, reward store, and day-by-day stats
 - [Voice Architecture](voice.md) - how NEXUS listens and speaks: Web Speech
@@ -76,6 +90,8 @@ nexus train <add|search|...> # coding-training data CLI
   confinement, and container hardening
 - [Deployment](deploy.md) - Railway (backend) and Vercel (frontend) runbook,
   env vars, and rollback
+- [Self-Hosted Search (SearXNG)](SEARXNG_SETUP.md) - run the private
+  metasearch backend that `web_search` prefers, and wire `SEARXNG_URL`
 - [Architecture Map](architecture-map.md) - every port and the adapter the DI
   container binds to it, plus every ops env var
 - [Agent Onboarding](agent-onboarding.md) - read this before your first change

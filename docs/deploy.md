@@ -53,6 +53,73 @@ With `NEXUS_INFRA_BACKEND=external`, attach managed Redis, Qdrant, and Neo4j
 [Architecture Map](architecture-map.md)) or run the bundled services from
 `docker-compose.prod.yml` on a VM instead.
 
+## Single container (Docker Compose)
+
+For a demo, a small VM, or a host without Redis/Qdrant/Neo4j, the `nexus-single`
+compose profile runs one process with in-memory adapters and a named volume:
+
+```bash
+docker compose --profile single up --build nexus-single
+```
+
+- `NEXUS_INFRA_BACKEND=memory` keeps memories, concepts, events and sessions in
+  process; `nexus_data:/app/data` keeps the brain, todos and artifacts across
+  restarts. Without the volume a restart forgets everything.
+- `NEXUS_SANDBOX_BACKEND=subprocess` runs tools in the container instead of
+  talking to a Docker socket the unprivileged image user cannot open.
+- Set `NEXUS_API_KEYS` (fail-closed) and the provider key
+  (`NVIDIA_API_KEY` / `OPENAI_API_KEY`) in `.env` before starting.
+- One worker is deliberate: in-memory state is per process, so `--workers > 1`
+  would split the brain. The image sets `WEB_CONCURRENCY=1` and the CMD passes
+  `--workers 1`.
+
+For durable multi-container state use `docker-compose.prod.yml` with
+`NEXUS_INFRA_BACKEND=external` instead.
+
+## Render (Docker)
+
+Render builds the same Dockerfile. Create a **Web Service** from the repo:
+
+- **Environment**: Docker; **Health check path**: `/healthz`.
+- **Disk**: mount at `/app/data` (1 GB is plenty for the todo list, artifacts
+  and the file-backed memory store). Without it every deploy starts empty.
+- **Start command**: leave blank - the image honors `$PORT`. If you override
+  it, keep `--workers 1`.
+
+Set these variables:
+
+| Variable | Value |
+|---|---|
+| `NEXUS_INFRA_BACKEND` | `memory` |
+| `NEXUS_SANDBOX_BACKEND` | `subprocess` |
+| `NEXUS_API_KEYS` | JSON map, e.g. `{"<random-key>": {"user_id": "ops", "tenant_id": "default", "role": "admin"}}` |
+| `NVIDIA_API_KEY` | your NIM key |
+| `NEXUS_LLM_PROVIDER` | `nvidia` |
+| `NEXUS_LLM_BASE_URL` | `https://integrate.api.nvidia.com/v1` |
+| `NEXUS_LLM_MODEL` / `NEXUS_NIM_MODEL` | e.g. `nvidia/nemotron-3.5-lightning-30b-a3b` |
+| `NEXUS_TODO_FILE` | `/app/data/todos.json` |
+| `NEXUS_KNOWLEDGE_SEED_DIR` | `/app/config/knowledge` (the image copies `config/`) |
+| `NEXUS_JSON_LOGS` | `true` |
+
+Run `nexus doctor` locally with the same variables before the first deploy; it
+catches a missing key, an unwritable data directory and unreachable infra.
+
+## Preflight: nexus doctor
+
+`nexus doctor` checks the configuration the server will actually see (it loads
+the checkout's `.env`), the writable state directory, the provider key, the
+embedding endpoint, the selected infrastructure, the knowledge seed and the
+tool registry:
+
+```bash
+nexus doctor
+nexus doctor --json      # machine-readable, same exit code
+```
+
+Exit code `0` means no blocking problem; `1` means at least one `[fail]`.
+`[warn]` lines are operational advice (auth fail-closed, an unreachable Redis
+that `NEXUS_INFRA_BACKEND=memory` makes irrelevant) and do not fail the check.
+
 ## Vercel (frontend, split origin)
 
 `vercel.json` builds the Vite app in `web/` and serves the compiled assets:
@@ -95,6 +162,7 @@ backend:
 
 ```bash
 python scripts/preflight.py                 # local readiness
+nexus doctor                                # config, state and infra preflight
 curl -f https://YOUR-APP.up.railway.app/healthz   # Railway liveness
 curl -f https://YOUR-APP.up.railway.app/readyz    # dependency readiness
 ```

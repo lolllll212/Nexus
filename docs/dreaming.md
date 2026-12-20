@@ -81,8 +81,18 @@ DreamSessionResult
 ```
 
 `recall_delta` is `None` when there were no probes to measure against, so a
-`None` is a skipped measurement, not a regression. The API surfaces recent runs
-at `GET /v1/system/dreams`.
+`None` is a skipped measurement, not a regression. `DreamSessionResult.to_dict()`
+serializes the full phase report (compression, pruning, simulation,
+consolidation, recall probes, summary), which is what `POST /v1/system/dream`
+returns and what `DREAM_COMPLETED` publishes.
+
+Each run is persisted to the durable `AutonomyRunStore` (atomic JSON under
+`NEXUS_AUTONOMY_HISTORY_PATH`, default `data/autonomy_history.json`; empty,
+`memory`, `:memory:` or `none` keeps it process-local) and the activity feed.
+`GET /v1/system/dreams` prefers the durable history and merges legacy
+activity-feed entries as a fallback, and `GET /api/dashboard/autonomy` exposes
+the schedule, last run, history, and recall delta to the **Dream & Self-Heal**
+workspace view alongside the tool self-heal policy and health snapshot.
 
 ## Running the Dream Cycle Without Infrastructure
 

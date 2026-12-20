@@ -1,0 +1,12 @@
+  C:\Users\ashut\AppData\Local\Programs\Python\Python311\Lib\site-packages\qdrant_client\qdrant_remote.py:295: UserWarning: Failed to obtain server version. Unable to check client-server compatibility. Set check_compatibility=False to skip version check.
+FAILED tests/unit/test_coding_power_tools.py::test_batch_and_folder_mutations_are_approval_gated_and_atomic
+FAILED tests/unit/test_coding_power_tools.py::test_polyglot_project_checks_and_scan
+FAILED tests/unit/test_coding_power_tools.py::test_frontend_and_polyglot_repository_templates_are_clean
+FAILED tests/unit/test_multi_agent_upgrade.py::TestWebSocketEventBus::test_unknown_topic_rejected_in_client_protocol
+FAILED tests/unit/test_multi_agent_upgrade.py::TestWebSocketEventBus::test_ping_pong
+FAILED tests/unit/test_multi_agent_upgrade.py::TestWebSocketEventBus::test_client_event_fans_out_to_other_clients
+FAILED tests/unit/test_offline_llm.py::test_build_llm_threads_base_url - Attr...
+FAILED tests/unit/test_route_authentication.py::test_every_sensitive_route_returns_401_without_key
+FAILED tests/unit/test_token_budget.py::test_summarize_context_preserves_system_and_recent
+FAILED tests/unit/test_token_budget.py::test_summarize_context_falls_back_when_llm_fails
+10 failed, 775 passed, 1 skipped, 14 warnings in 134.37s (0:02:14)

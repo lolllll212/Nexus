@@ -1,0 +1,14 @@
+__pycache__/
+.venv/
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+build/
+target/
+vendor/
+.bundle/
+*.gem
+.DS_Store
+*.log

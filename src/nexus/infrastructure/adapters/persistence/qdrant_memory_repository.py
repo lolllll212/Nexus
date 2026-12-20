@@ -106,8 +106,8 @@ class QdrantMemoryRepository(MemoryRepository):
         )
         return [self._from_payload(h.payload, point_id=h.id) for h in hits]
 
-    async def get_by_id(self, memory_id: str) -> Memory | None:
-        points = await self._client.retrieve(collection_name=self.COLLECTION, ids=[memory_id])
+    async def get_by_id(self, memory_id: str, tenant_id: str = "default") -> Memory | None:
+        points = await self._client.retrieve(collection_name=self._collection(tenant_id), ids=[memory_id])
         if not points:
             return None
         return self._from_payload(points[0].payload, point_id=points[0].id)
@@ -130,10 +130,10 @@ class QdrantMemoryRepository(MemoryRepository):
                 models.FieldCondition(key="access_count", range=models.Range(lt=min_accesses)),
             ]
         )
-        points = await self._client.scroll(
-            collection_name=self._collection(tenant_id), limit=limit, filter_=filter_, with_payload=True
+        records, _ = await self._client.scroll(
+            collection_name=self._collection(tenant_id), limit=limit, scroll_filter=filter_, with_payload=True
         )
-        return [self._from_payload(p.payload, point_id=p.id) for p, _ in points]
+        return [self._from_payload(p.payload, point_id=p.id) for p in records]
 
     async def find_by_emotional_weight(
         self, min_intensity: float, limit: int = 100, tenant_id: str = "default"
@@ -145,10 +145,10 @@ class QdrantMemoryRepository(MemoryRepository):
                 models.FieldCondition(key="emotional_intensity", range=models.Range(gte=min_intensity)),
             ]
         )
-        points = await self._client.scroll(
-            collection_name=self._collection(tenant_id), limit=limit, filter_=filter_, with_payload=True
+        records, _ = await self._client.scroll(
+            collection_name=self._collection(tenant_id), limit=limit, scroll_filter=filter_, with_payload=True
         )
-        return [self._from_payload(p.payload, point_id=p.id) for p, _ in points]
+        return [self._from_payload(p.payload, point_id=p.id) for p in records]
 
     async def delete(self, memory_id: str, tenant_id: str = "default") -> None:
         await self._client.delete(collection_name=self._collection(tenant_id), points_selector=[memory_id])

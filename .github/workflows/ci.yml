@@ -1,4 +1,4 @@
-﻿name: CI
+name: CI
 
 on:
   push:
@@ -50,6 +50,8 @@ jobs:
         working-directory: web
       - run: npm run lint
         working-directory: web
+      - run: npx vitest run
+        working-directory: web
 
   architecture:
     runs-on: ubuntu-latest
@@ -83,4 +85,31 @@ jobs:
         run: |
           pip install bandit
           bandit -q -ll -r src/nexus
+
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Rust warm-worker daemon
+        run: cargo check --manifest-path scripts/native/nexus_fast_exec/Cargo.toml --offline
+      - name: Test and build Rust native TF-IDF core
+        run: |
+          cargo test --manifest-path scripts/native/nexus_native_core/Cargo.toml --offline
+          cargo build --manifest-path scripts/native/nexus_native_core/Cargo.toml --release --offline
+
+  sbom:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Generate CycloneDX SBOM from runtime lock
+        run: |
+          pip install cyclonedx-bom
+          cyclonedx-py requirements requirements.txt --output-format JSON --output-file sbom-python.cdx.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexus-python-sbom
+          path: sbom-python.cdx.json
 

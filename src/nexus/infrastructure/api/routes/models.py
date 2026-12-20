@@ -19,7 +19,12 @@ from typing import Any
 from fastapi import APIRouter, Depends
 
 from nexus.domain.value_objects.coding_excellence import coding_capability_catalog
-from nexus.infrastructure.adapters.llm.nvidia_nim_provider import SUPPORTED_NIM_MODELS
+from nexus.infrastructure.adapters.llm.nvidia_nim_provider import (
+    NIM_FALLBACK_CHAINS,
+    SUPPORTED_NIM_MODELS,
+    fetch_live_nim_models,
+    get_cached_nim_models,
+)
 from nexus.infrastructure.api.dependencies import get_container, require_identity
 from nexus.infrastructure.di.container import Container
 
@@ -55,26 +60,40 @@ AUTO_MODEL = {
 
 
 @router.get("")
-async def list_models(container: Container = Depends(get_container)) -> dict[str, Any]:
-    """List selectable chat models with capabilities + provider status."""
+async def list_models(
+    refresh: bool = False,
+    container: Container = Depends(get_container),
+) -> dict[str, Any]:
+    """List selectable chat models (curated + live free NIM discovery) with capabilities."""
     provider = getattr(container, "nim_provider", None)
     active_model = getattr(provider, "model", None) if provider is not None else None
     has_key = bool(getattr(provider, "has_api_key", False)) if provider is not None else False
     execution_config = getattr(container, "ai_execution_config", None)
     execution_config = dict(execution_config) if isinstance(execution_config, dict) else {}
-    adaptive_routing = bool(
-        provider is not None and getattr(container, "llm", None) is provider
-    )
+    adaptive_routing = bool(provider is not None and getattr(container, "llm", None) is provider)
 
+    if provider is not None and (has_key or refresh):
+        nim_entries, catalog_source = await fetch_live_nim_models(
+            base_url=getattr(provider, "base_url", "https://integrate.api.nvidia.com/v1"),
+            api_key=getattr(provider, "_api_key", ""),
+            force_refresh=refresh,
+        )
+    else:
+        nim_entries, catalog_source = get_cached_nim_models(), "curated"
+
+    curated_ids = {m["id"] for m in SUPPORTED_NIM_MODELS}
     models: list[dict[str, Any]] = [dict(AUTO_MODEL, is_active=False, source="nexus-default")]
     default_model = active_model
-    for entry in SUPPORTED_NIM_MODELS:
+    for entry in nim_entries:
         model: dict[str, Any] = dict(entry)
         model.setdefault("capabilities", ["tool_use", "streaming"])
         model.setdefault("context_window", None)
         model.setdefault("speed", "balanced")
         model.setdefault("best_for", "")
-        model["source"] = "nvidia-nim"
+        model.setdefault("free", True)
+        model["source"] = model.get("source") or "nvidia-nim"
+        if model["id"] in curated_ids:
+            model["source"] = "nvidia-nim"
         model["is_active"] = model["id"] == active_model
         if "default" in (model.get("tags") or []) and default_model is None:
             default_model = model["id"]
@@ -86,18 +105,21 @@ async def list_models(container: Container = Depends(get_container)) -> dict[str
         "default_model": default_model or "auto",
         "provider_status": "live" if has_key else "simulation",
         "has_api_key": has_key,
+        "catalog_source": catalog_source,
+        "live_count": sum(1 for m in nim_entries if m["id"] not in curated_ids),
+        "routing_tiers": {k: list(v) for k, v in NIM_FALLBACK_CHAINS.items()},
         "capability_labels": CAPABILITY_LABELS,
         "coding": coding_capability_catalog(),
         "execution": {
             "efforts": ["auto", "fast", "balanced", "deep", "max"],
             "default_effort": execution_config.get("default_effort", "auto"),
             "adaptive_model_routing": adaptive_routing,
-            "quality_gate_enabled": bool(
-                execution_config.get("quality_gate_enabled", True)
-            ),
-            "native_tool_calling_enabled": bool(
-                execution_config.get("native_tool_calling_enabled", True)
-            ),
+            "quality_gate_enabled": bool(execution_config.get("quality_gate_enabled", True)),
+            "native_tool_calling_enabled": bool(execution_config.get("native_tool_calling_enabled", True)),
             "quality_max_repairs": int(execution_config.get("quality_max_repairs", 3)),
+            "max_tools_per_turn": int(execution_config.get("max_tools_per_turn", 48)),
+            "max_matched_tools": int(execution_config.get("max_matched_tools", 16)),
+            "max_tool_calls_per_turn": int(execution_config.get("max_tool_calls_per_turn", 600)),
+            "max_react_iterations": int(execution_config.get("max_react_iterations", 200)),
         },
     }

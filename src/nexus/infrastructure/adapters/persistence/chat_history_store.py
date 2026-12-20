@@ -17,6 +17,7 @@ Design notes:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -25,6 +26,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from nexus.domain.ports.conversation_store import ConversationStore
 
 logger = logging.getLogger("nexus.chat_history")
 
@@ -68,7 +71,46 @@ def _normalize_message(raw: dict[str, Any]) -> dict[str, Any]:
     return msg
 
 
-class ChatHistoryStore:
+def _collapse_duplicate_turns(session_id: str, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop the earlier copy of a turn that two writers stored twice.
+
+    The chat stream persists each exchange through the session manager (ids
+    ``"{session_id}:u:N:..."`` / ``":a:N:..."``) and the web client appends the
+    same exchange through ``/api/history`` (ids minted in the browser). Both
+    land in this store, so every prompt and answer was stored twice: the
+    history drawer showed each turn twice, the message cap only held half its
+    turns, and rewinding by position cut the wrong place.
+
+    Only an adjacent pair whose ids carry the generated prefix is dropped, and
+    only when the following pair has identical roles and content. A genuinely
+    repeated exchange is typed by the operator, so both copies carry client ids
+    and are left alone.
+    """
+    user_prefix = f"{session_id}:u:"
+    assistant_prefix = f"{session_id}:a:"
+    kept: list[dict[str, Any]] = []
+    index = 0
+    while index < len(messages):
+        can_collapse = (
+            index + 3 < len(messages)
+            and str(messages[index].get("id") or "").startswith(user_prefix)
+            and str(messages[index + 1].get("id") or "").startswith(assistant_prefix)
+            and messages[index].get("role") == "user"
+            and messages[index + 1].get("role") == "assistant"
+            and messages[index + 2].get("role") == "user"
+            and messages[index + 3].get("role") == "assistant"
+            and messages[index].get("content") == messages[index + 2].get("content")
+            and messages[index + 1].get("content") == messages[index + 3].get("content")
+        )
+        if can_collapse:
+            index += 2  # keep the browser copy, drop the generated one
+            continue
+        kept.append(messages[index])
+        index += 1
+    return kept
+
+
+class ChatHistoryStore(ConversationStore):
     """Thread-safe session store with optional JSON-file persistence."""
 
     def __init__(self, path: str | Path | None = None) -> None:
@@ -100,8 +142,15 @@ class ChatHistoryStore:
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self._path.with_suffix(self._path.suffix + ".tmp")
+            # Compact separators: the transcript is one document rewritten on
+            # every append, so the bytes spent on indentation are paid again
+            # each turn (a 1.3 MB file was ~30% pure whitespace).
             tmp.write_text(
-                json.dumps({"sessions": self._sessions}, indent=2, ensure_ascii=False),
+                json.dumps(
+                    {"sessions": self._sessions},
+                    separators=(",", ":"),
+                    ensure_ascii=False,
+                ),
                 encoding="utf-8",
             )
             os.replace(tmp, self._path)
@@ -116,7 +165,7 @@ class ChatHistoryStore:
 
     @staticmethod
     def _summary(session: dict[str, Any]) -> dict[str, Any]:
-        messages = session.get("messages") or []
+        messages = _collapse_duplicate_turns(str(session.get("id") or ""), session.get("messages") or [])
         preview = ""
         for msg in reversed(messages):
             if str(msg.get("content") or "").strip():
@@ -204,13 +253,15 @@ class ChatHistoryStore:
             owned.sort(key=lambda s: s.get("updated_at", ""), reverse=True)
             return [self._summary(s) for s in owned[: max(1, min(limit, 200))]]
 
-    def get_session(
-        self, session_id: str, user_id: str, tenant_id: str = "default"
-    ) -> dict[str, Any] | None:
+    def get_session(self, session_id: str, user_id: str, tenant_id: str = "default") -> dict[str, Any] | None:
         with self._lock:
             self._ensure_loaded()
             session = self._get_owned_locked(session_id, user_id, tenant_id)
-            return dict(session) if session else None
+            if session is None:
+                return None
+            view = dict(session)
+            view["messages"] = _collapse_duplicate_turns(session_id, session["messages"])
+            return view
 
     def append_messages(
         self,
@@ -248,6 +299,7 @@ class ChatHistoryStore:
                 if msg["id"] not in seen:  # idempotent re-sync from the UI
                     session["messages"].append(msg)
                     seen.add(msg["id"])
+            session["messages"] = _collapse_duplicate_turns(session_id, session["messages"])
             session["messages"] = session["messages"][-MAX_MESSAGES_PER_SESSION:]
             if model:
                 session["model"] = model
@@ -255,6 +307,44 @@ class ChatHistoryStore:
                 session["title"] = title[:TITLE_MAX_CHARS]
             elif session.get("title") in (None, "", "New conversation"):
                 session["title"] = _derive_title(session["messages"])[:TITLE_MAX_CHARS]
+            session["updated_at"] = _now_iso()
+            self._flush_locked()
+            return dict(session)
+
+    def truncate_from(
+        self,
+        session_id: str,
+        user_id: str,
+        tenant_id: str = "default",
+        message_id: str | None = None,
+        keep: int | None = None,
+    ) -> dict[str, Any] | None:
+        """Drop one message and every turn after it (the rewind behind "edit prompt").
+
+        Anchored either by ``message_id`` (inclusive: the edited turn itself goes
+        too, because the UI resends it) or by ``keep``, the number of leading
+        messages to preserve. Returns the updated session, or ``None`` when the
+        caller does not own the session or the anchor is unknown.
+        """
+        with self._lock:
+            self._ensure_loaded()
+            session = self._get_owned_locked(session_id, user_id, tenant_id)
+            if session is None:
+                return None
+            messages = _collapse_duplicate_turns(session_id, session["messages"])
+            if keep is not None:
+                cut = max(0, min(int(keep), len(messages)))
+            elif message_id is not None:
+                found = next(
+                    (i for i, msg in enumerate(messages) if msg.get("id") == message_id),
+                    None,
+                )
+                if found is None:
+                    return None
+                cut = found
+            else:
+                return None
+            session["messages"] = messages[:cut]
             session["updated_at"] = _now_iso()
             self._flush_locked()
             return dict(session)
@@ -291,3 +381,91 @@ class ChatHistoryStore:
             if doomed:
                 self._flush_locked()
             return len(doomed)
+
+    # ------------------------------------------------------------------
+    # ConversationStore port - the cortex's durable transcript home
+    # ------------------------------------------------------------------
+
+    def append_turns(
+        self,
+        session_id: str,
+        user_id: str,
+        tenant_id: str,
+        turns: list[dict[str, Any]],
+        *,
+        model: str | None = None,
+        title: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Port implementation; ``turns`` are the same rows ``append_messages`` takes."""
+        return self.append_messages(
+            session_id,
+            user_id,
+            tenant_id,
+            messages=turns,
+            model=model,
+            title=title,
+        )
+
+    async def append_messages_async(
+        self,
+        session_id: str,
+        user_id: str,
+        tenant_id: str,
+        *,
+        messages: list[dict[str, Any]],
+        model: str | None = None,
+        title: str | None = None,
+    ) -> dict[str, Any] | None:
+        """``append_messages`` without blocking the event loop.
+
+        Every append rewrites the whole history document, so doing it inline in
+        an ``async def`` stalls every other request for the duration of the
+        write. The store's own lock still serializes concurrent turns.
+        """
+        return await asyncio.to_thread(
+            self.append_messages,
+            session_id,
+            user_id,
+            tenant_id,
+            messages=messages,
+            model=model,
+            title=title,
+        )
+
+    async def append_turns_async(
+        self,
+        session_id: str,
+        user_id: str,
+        tenant_id: str,
+        turns: list[dict[str, Any]],
+        *,
+        model: str | None = None,
+        title: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Async variant of ``append_turns`` (see ``append_messages_async``)."""
+        return await self.append_messages_async(
+            session_id,
+            user_id,
+            tenant_id,
+            messages=turns,
+            model=model,
+            title=title,
+        )
+
+    def load_turns(
+        self,
+        session_id: str,
+        user_id: str,
+        tenant_id: str,
+        *,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Port implementation; oldest-first, optionally the last ``limit`` rows."""
+        session = self.get_session(session_id, user_id, tenant_id)
+        if session is None:
+            return []
+        rows = list(session.get("messages") or [])
+        return rows[-limit:] if limit and limit > 0 else rows
+
+    def session_exists(self, session_id: str, user_id: str, tenant_id: str) -> bool:
+        return self.get_session(session_id, user_id, tenant_id) is not None

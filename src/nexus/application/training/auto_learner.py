@@ -3,11 +3,25 @@ Auto-learner — extracts training examples from successful coding sessions.
 
 When NEXUS successfully completes a coding task, this module captures
 the task + solution as a new training example for future reference.
+
+The learner sits behind the trust boundary: a training example is a claim
+that the solution is good, so the learner only ingests sessions the host
+actually **proved**. A session whose verdict is ``REFUTED`` (the host
+disproved it) or ``UNKNOWN`` (the host could not prove it) is not learnable,
+and an absent verdict counts as ``UNKNOWN`` - unverified is not verified.
 """
 
 from __future__ import annotations
 
 from nexus.application.training.coding_store import CodingExample, CodingStore
+
+#: Verdicts the host's verification path can produce.
+PROVED = "PROVED"
+REFUTED = "REFUTED"
+UNKNOWN = "UNKNOWN"
+
+#: Only a proof may become a training example.
+LEARNABLE_VERDICTS = frozenset({PROVED})
 
 
 class AutoLearner:
@@ -18,8 +32,10 @@ class AutoLearner:
         self._min_solution_length = 50
         self._min_quality_score = 0.6
 
-    def should_learn(self, task: str, solution: str, tools_used: list) -> bool:
+    def should_learn(self, task: str, solution: str, tools_used: list, verdict: str = UNKNOWN) -> bool:
         """Decide if this session is worth learning from."""
+        if not self.is_learnable_verdict(verdict):
+            return False
         if len(solution) < self._min_solution_length:
             return False
         # Must have used at least one coding tool
@@ -32,6 +48,11 @@ class AutoLearner:
             return False  # Already have a good example for this
         return True
 
+    @staticmethod
+    def is_learnable_verdict(verdict: str) -> bool:
+        """Only a host proof may become a training example."""
+        return str(verdict or "").strip().upper() in LEARNABLE_VERDICTS
+
     def learn(
         self,
         task: str,
@@ -43,9 +64,10 @@ class AutoLearner:
         tools_used: list | None = None,
         succeeded: bool = True,
         rating: float = 0.0,
+        verdict: str = UNKNOWN,
     ) -> CodingExample | None:
         """Capture a successful coding session as a training example."""
-        if not self.should_learn(task, solution, tools_used or []):
+        if not self.should_learn(task, solution, tools_used or [], verdict=verdict):
             return None
 
         # Extract tags from the task

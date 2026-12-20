@@ -10,8 +10,6 @@ export const CodeCompilerModal: React.FC<CodeCompilerModalProps> = ({
   isOpen,
   onClose,
 }) => {
-  if (!isOpen) return null;
-
   const [code, setCode] = useState<string>(`# NEXUS Autonomous Multimodal Transcoding Script
 import json
 
@@ -66,6 +64,9 @@ print("Transcoded Output:", json.dumps(res, indent=2))
   function jsonBody(obj: any) {
     return JSON.stringify(obj);
   }
+
+  // Guard after the hooks — see the note in CanvasBuilderModal.
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xl animate-fade-in select-none">

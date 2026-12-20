@@ -385,6 +385,24 @@
         </div>
       </section>
 
+      <!-- Agent todos: the live checklist the agent writes with todo_write. -->
+      <section class="nx-panel nx-todos nx-reveal" id="todos" style="--d:420ms" aria-labelledby="todos-title">
+        <header class="nx-panel__head">
+          <div>
+            <h3 id="todos-title">Agent checklist</h3>
+            <p>Where the long turn is — every step the agent wrote down, and what is done.</p>
+          </div>
+          <span class="nx-pill nx-pill--ghost" id="todos-count">No checklist yet</span>
+        </header>
+        <div class="nx-todos__bar" aria-hidden="true"><span id="todos-bar-fill"></span></div>
+        <div class="nx-todos__summary" id="todos-summary" aria-live="polite">
+          <span>Checklist loading</span>
+        </div>
+        <ul class="nx-todos__list" id="todos-list">
+          <li class="nx-todos__empty">No agent checklist yet — ask for a multi-step job and it will show up here.</li>
+        </ul>
+      </section>
+
       <!-- Platform Spaces: the same ten-space catalog served to the React app. -->
       <section class="nx-panel nx-spaces nx-reveal" id="spaces" style="--d:440ms" aria-labelledby="spaces-title">
         <header class="nx-panel__head">

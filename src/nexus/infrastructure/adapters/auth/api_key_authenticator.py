@@ -28,7 +28,7 @@ class ApiKeyAuthenticator(Authenticator):
         self._keys = keys or {}
         self._empty = len(self._keys) == 0
 
-    async def authenticate(self, credential: str) -> Identity:
+    async def authenticate(self, credential: str) -> "Identity":
         if not credential:
             raise UnauthorizedError("Missing credentials")
         if self._empty:
@@ -48,3 +48,23 @@ class ApiKeyAuthenticator(Authenticator):
             role=role,
             display_name=matched_record.get("display_name", ""),
         )
+
+    async def authenticate_with_key(self, api_key: str) -> tuple[str, str] | None:
+        """Authenticate API key, return (user_id, tenant_id) or None."""
+        try:
+            identity = await self.authenticate(api_key)
+            return (identity.user_id, identity.tenant_id)
+        except Exception:
+            return None
+
+    async def validate_token(self, token: str) -> dict | None:
+        """Validate JWT token and return payload. Not implemented for API key auth."""
+        return None
+
+    async def create_api_key(self, user_id: str, tenant_id: str, scopes: list[str]) -> str:
+        """Create a new API key. Not implemented for static key table."""
+        raise NotImplementedError("API key creation not supported for static key table")
+
+    async def revoke_api_key(self, api_key: str) -> bool:
+        """Revoke an API key. Not implemented for static key table."""
+        return False

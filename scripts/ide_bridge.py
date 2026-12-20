@@ -46,8 +46,9 @@ from agent_comm import main_root  # noqa: E402
 
 from nexus.domain.ports.event_bus import Event, EventTopic  # noqa: E402
 from nexus.infrastructure.adapters.eventbus.websocket_event_bus import WebSocketEventBus  # noqa: E402
+from nexus.infrastructure.adapters.swarm.planning import PLAN_EDITABLE_ROOTS  # noqa: E402
 
-EDITABLE_ROOTS = ("src", "tests", "scripts", "docs", "plugins", "config")
+EDITABLE_ROOTS = PLAN_EDITABLE_ROOTS
 _COMMAND_RATE_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
 
 
@@ -109,10 +110,13 @@ def handle_cmd(op: str, params: dict) -> dict:
         path = params.get("path", "")
         if not path:
             return {"ok": False, "error": "path required"}
-        r = _run_cmd(["code", "-r", str(main_root() / path)])
-        if not r["ok"] and "cannot find" in r["stderr"].lower():
-            r = _run_cmd(["cmd", "/c", "start", "", str(main_root() / path)])
-        return r
+        root_resolved = main_root().resolve()
+        target = (root_resolved / path).resolve()
+        try:
+            target.relative_to(root_resolved)
+        except ValueError:
+            return {"ok": False, "error": "path escapes repository"}
+        return _run_cmd(["code", "-r", str(target)])
     if op_name == "run":
         args = params.get("args", [])
         if not args or not isinstance(args, list):
@@ -134,15 +138,32 @@ def handle_cmd(op: str, params: dict) -> dict:
         # Plan-first gate: no headless edit to a file no in_progress plan covers.
         from nexus.infrastructure.adapters.swarm.planning import PlanningBoard
 
-        covered, plan, gate_reason = PlanningBoard(main_root() / "planning_state.json").is_covered(path)
-        if not covered:
-            return {"ok": False, "error": f"plan gate: {gate_reason}", "gate": "plan-first"}
+        board = PlanningBoard(main_root() / "planning_state.json")
+        diag = board.gate_diagnostic(path)
+        if not diag["allowed"]:
+            return {
+                "ok": False,
+                "error": f"plan gate: {diag['reason']}",
+                "error_kind": "plan_gate",
+                "gate": "plan-first",
+                "status": diag["status"],
+                "suggested_fix": diag["suggested_fix"],
+                "suggested_command": diag["suggested_command"],
+                "draft_plans": diag["draft_plans"],
+                "active_plans": diag["active_plans"],
+            }
+        plan = board.get(diag["plan_id"]) if diag["plan_id"] else None
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(str(content), encoding="utf-8")
         except OSError as e:
             return {"ok": False, "error": str(e)}
-        return {"ok": True, "path": str(target), "bytes": len(str(content)), "plan": plan.id}
+        return {
+            "ok": True,
+            "path": str(target),
+            "bytes": len(str(content)),
+            "plan": plan.id if plan else None,
+        }
     return {"ok": False, "error": f"unknown op {op_name!r}"}
 
 
@@ -186,16 +207,25 @@ def get_swarm_snapshot() -> dict[str, Any]:
         for a in ("ceo", "astra", "tron", "xenom")
     }
 
+    ledger_file = main_root() / "token_budget_ledger.json"
+    if ledger_file.exists():
+        try:
+            ledger = json.loads(ledger_file.read_text(encoding="utf-8"))
+            today_key = datetime.now(UTC).strftime("%Y-%m-%d")
+            day_usage = ledger.get(today_key, {})
+            if isinstance(day_usage, dict):
+                for agent, used in day_usage.items():
+                    if agent in budgets and isinstance(used, (int, float)):
+                        budgets[agent]["used"] = int(used)
+        except Exception:
+            pass
+
     heals: list[dict[str, Any]] = []
     if memory_file.exists():
         try:
             mdata = json.loads(memory_file.read_text(encoding="utf-8"))
             chunks = mdata.get("chunks", {})
             for cid, chunk in chunks.items():
-                agent = chunk.get("agent")
-                if agent in budgets:
-                    text_len = len(chunk.get("text", ""))
-                    budgets[agent]["used"] += max(25, text_len // 4)
                 tags = chunk.get("tags", [])
                 kind = chunk.get("kind", "")
                 if "heal" in tags or "ci" in tags or kind == "patch":
