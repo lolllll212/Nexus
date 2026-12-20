@@ -316,8 +316,8 @@ class BayesianInference:
         def model(data):
             # Prior
             params = {}
-            for name, dist in prior.items():
-                params[name] = numpyro.sample(name, dist)
+            for name, prior_dist in prior.items():
+                params[name] = numpyro.sample(name, prior_dist)
 
             # Likelihood
             numpyro.sample("obs", dist.Normal(params["mu"], params["sigma"]), obs=data)
