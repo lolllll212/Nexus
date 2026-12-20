@@ -13,6 +13,7 @@ acknowledgement. It must stay pure domain code: no I/O, no infrastructure.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -74,6 +75,18 @@ _RESEARCH_RE = re.compile(
 _WRITING_RE = re.compile(
     r"\b(write|draft|rewrite|email|letter|resume|cv|cover letter|essay|message|"
     r"application|proposal|caption|script for|speech)\b",
+    re.IGNORECASE,
+)
+# A paper is not an essay: it has a thesis, a section structure, and a
+# reference list. The wording is deliberately explicit - the bare word "paper"
+# also means a sheet of paper, so matching it alone would grade a request to
+# "write the paper tray label" as an academic manuscript. The citation styles
+# need their context too: "APA" is a common word in other languages.
+_PAPER_RE = re.compile(
+    r"\b(research paper|white ?paper|thesis|dissertation|literature review|"
+    r"journal article|manuscript|arxiv|bibliography|"
+    r"apa (?:style|format|citation|7(?:th)?)|ieee (?:style|format)|"
+    r"mla (?:style|format)|chicago style)\b",
     re.IGNORECASE,
 )
 _LEARNING_RE = re.compile(
@@ -395,8 +408,10 @@ def _analyze_primary_solution_request(message: str) -> SolutionBrief:
     needs_current = bool(_CURRENT_RE.search(cleaned))
     life_domain = _life_domain(cleaned)
 
-    if urgent or sensitive == "safety" and any(
-        token in lower for token in ("chest pain", "bleeding", "gas leak", "fire", "poison")
+    if (
+        urgent
+        or sensitive == "safety"
+        and any(token in lower for token in ("chest pain", "bleeding", "gas leak", "fire", "poison"))
     ):
         return SolutionBrief(
             intent="urgent_safety",
@@ -635,8 +650,14 @@ def _extract_referenced_paths(message: str) -> tuple[str, ...]:
     return _dedupe(normalized, limit=8)
 
 
+# Marks a constraint that was carried over from an earlier turn. The quality
+# gate strips it before checking the constraint's words: the marker is not
+# something the user asked for, and the answer has no reason to repeat it.
+CONSTRAINT_INHERITANCE_SUFFIX = " (earlier context)"
+
+
 def _constraint_suffix(inherited: bool) -> str:
-    return " (earlier context)" if inherited else ""
+    return CONSTRAINT_INHERITANCE_SUFFIX if inherited else ""
 
 
 def _extract_constraints_for_text(text: str, *, inherited: bool = False) -> tuple[str, ...]:
@@ -857,6 +878,7 @@ _WORKSTREAM_ORDER: tuple[str, ...] = (
     "code_change",
     "file_change",
     "verification",
+    "paper_deliverable",
     "writing_deliverable",
     "learning",
     "practical_planning",
@@ -900,11 +922,17 @@ def _detect_workstreams(
         )
         and (
             bool(paths)
-            or re.search(r"\b(code|codebase|repo|repository|project|files?|directory|folder|workspace)\b", cleaned, re.I)
+            or re.search(
+                r"\b(code|codebase|repo|repository|project|files?|directory|folder|workspace)\b",
+                cleaned,
+                re.I,
+            )
         )
     ) or re.search(r"\bwhat files?\b", cleaned, re.I):
         found.add("workspace_inspection")
-    if re.search(r"\b(git (?:status|branch|log|diff|history)|current branch|recent commits?)\b", cleaned, re.I):
+    if re.search(
+        r"\b(git (?:status|branch|log|diff|history)|current branch|recent commits?)\b", cleaned, re.I
+    ):
         found.add("git_inspection")
     if has_data_path or re.search(
         r"\b(analy[sz]e|summarize|compare|clean|query|aggregate|chart|graph)\b.{0,48}"
@@ -929,8 +957,7 @@ def _detect_workstreams(
     ):
         found.add("code_change")
     if re.search(r"\b(create|write|edit|update|delete|remove|move|rename|make)\b", cleaned, re.I) and (
-        has_file_path
-        or re.search(r"\b(file|folder|directory|readme|docs?|documentation)\b", cleaned, re.I)
+        has_file_path or re.search(r"\b(file|folder|directory|readme|docs?|documentation)\b", cleaned, re.I)
     ):
         found.add("file_change")
     if re.search(
@@ -942,13 +969,29 @@ def _detect_workstreams(
     if (
         _WRITING_RE.search(cleaned)
         or base.intent == "writing"
-        or re.search(r"\b(summarize|summary|write[-\s]?up|prepare (?:a )?report|document the results?)\b", cleaned, re.I)
+        or re.search(
+            r"\b(summarize|summary|write[-\s]?up|prepare (?:a )?report|document the results?)\b",
+            cleaned,
+            re.I,
+        )
     ):
+        found.add("writing_deliverable")
+    if _PAPER_RE.search(cleaned) or re.search(
+        r"\b(?:write|draft|compose|produce)\b[^.!?]{0,48}\bpaper\b"
+        r"(?=\s+(?:on|about|regarding|concerning)\b|\s*[.!?]?\s*$)",
+        cleaned,
+        re.I,
+    ):
+        # A paper is a writing deliverable with extra acceptance criteria
+        # (structure and cited references), so both workstreams apply.
+        found.add("paper_deliverable")
         found.add("writing_deliverable")
     if _LEARNING_RE.search(cleaned) or base.intent == "learning":
         found.add("learning")
-    if base.intent.startswith("real_world_") or _life_domain(cleaned) or re.search(
-        r"\b(plan|roadmap|checklist|schedule|routine|strategy|itinerary)\b", cleaned, re.I
+    if (
+        base.intent.startswith("real_world_")
+        or _life_domain(cleaned)
+        or re.search(r"\b(plan|roadmap|checklist|schedule|routine|strategy|itinerary)\b", cleaned, re.I)
     ):
         found.add("practical_planning")
 
@@ -1016,6 +1059,13 @@ def _suggested_tools_for_request(
             add("git_diff")
         add("git_info")
     if "current_research" in workstream_set:
+        # One call returns a deduped, dated evidence pack; the individual web
+        # tools remain for a follow-up that needs a specific page.
+        add("deep_research")
+        add("web_search")
+        add("web_fetch")
+    if "paper_deliverable" in workstream_set:
+        add("deep_research")
         add("web_search")
         add("web_fetch")
     if "data_analysis" in workstream_set:
@@ -1075,7 +1125,11 @@ def _suggested_tools_for_request(
 
     for tool in base.suggested_tools:
         add(tool)
-    return tuple(tools[:14])
+    # The cap trims the tail, and the tail is the last workstream's tools -
+    # a compound request ("research X, fix Y, run the tests") lost its
+    # pytest_runner because the research tools took the room. Sixteen keeps
+    # the list bounded and keeps every workstream represented.
+    return tuple(tools[:16])
 
 
 def _detect_deliverables(message: str, workstreams: Sequence[str]) -> tuple[str, ...]:
@@ -1109,6 +1163,7 @@ def _detect_deliverables(message: str, workstreams: Sequence[str]) -> tuple[str,
         "code_change": "working code change",
         "file_change": "updated file(s)",
         "data_analysis": "analysis with traceable key numbers",
+        "paper_deliverable": "academic paper with sections and references",
         "writing_deliverable": "ready-to-use draft",
         "learning": "explanation with example and practice",
         "decision_and_tradeoffs": "recommendation",
@@ -1135,6 +1190,7 @@ _PHASE_TEXT: dict[str, str] = {
     "code_change": "Implement the smallest complete code change that satisfies the requested behaviour.",
     "file_change": "Make only the requested file or directory change through the approved file tools.",
     "verification": "Run targeted verification first, broaden it when shared behaviour changed, and report the actual result.",
+    "paper_deliverable": "Plan the paper's argument, gather dated sources, then draft it section by section with in-text citations.",
     "writing_deliverable": "Produce the requested draft using only supplied facts or clearly marked placeholders.",
     "learning": "Explain from the user's level, give an example, then include a small practice/check step.",
     "practical_planning": "Turn the goal into ordered actions with first step, constraints, risks, and a fallback.",
@@ -1154,6 +1210,7 @@ _ACCEPTANCE_TEXT: dict[str, str] = {
     "code_change": "Changed files are listed and targeted tests pass, or the exact failing test/output is disclosed.",
     "file_change": "Only the intended path changed and the resulting path/operation is reported from tool evidence.",
     "verification": "The verification command/tool and its real pass/fail outcome are included.",
+    "paper_deliverable": "The paper has a title, abstract, structured sections, and a reference list whose entries are cited in the text.",
     "writing_deliverable": "The draft is ready to use, matches audience/tone/length, and invents no personal facts.",
     "learning": "The user receives an understandable example and a way to check their own understanding.",
     "practical_planning": "The plan has a concrete first action, sequence, constraints, and fallback.",
@@ -1221,7 +1278,9 @@ def _derive_readiness(
         re.I,
     )
     generic_help = len(words) <= 3 and bool(
-        re.search(r"^\s*(?:help(?: me)?|which is best|best option|fix it|improve this)\s*[.!?]*$", cleaned, re.I)
+        re.search(
+            r"^\s*(?:help(?: me)?|which is best|best option|fix it|improve this)\s*[.!?]*$", cleaned, re.I
+        )
     )
     if generic_build:
         return (
@@ -1253,13 +1312,18 @@ def _derive_readiness(
 
     if base.sensitive_domain in {"medical", "legal", "financial", "safety"}:
         return "proceed_with_caution", ()
-    if base.missing_context and base.intent in {
-        "create_repository",
-        "build_software",
-        "decision",
-        "writing",
-        "learning",
-    } or base.intent.startswith("real_world_"):
+    if (
+        base.missing_context
+        and base.intent
+        in {
+            "create_repository",
+            "build_software",
+            "decision",
+            "writing",
+            "learning",
+        }
+        or base.intent.startswith("real_world_")
+    ):
         return "proceed_with_assumptions", ()
     _ = workstreams
     return "ready", ()
@@ -1318,9 +1382,7 @@ def _enrich_solution_brief(
     )
     deliverables = _detect_deliverables(cleaned, ordered_workstreams)
     phases = tuple(_PHASE_TEXT[name] for name in ordered_workstreams if name in _PHASE_TEXT)
-    acceptance = tuple(
-        _ACCEPTANCE_TEXT[name] for name in ordered_workstreams if name in _ACCEPTANCE_TEXT
-    )
+    acceptance = tuple(_ACCEPTANCE_TEXT[name] for name in ordered_workstreams if name in _ACCEPTANCE_TEXT)
     readiness, questions = _derive_readiness(
         cleaned,
         base,
@@ -1338,9 +1400,7 @@ def _enrich_solution_brief(
     if "location" in constraint_keys or "route" in constraint_keys:
         satisfied_terms.extend(["location", "city", "starting city"])
     missing_context = tuple(
-        item
-        for item in base.missing_context
-        if not any(term in item.lower() for term in satisfied_terms)
+        item for item in base.missing_context if not any(term in item.lower() for term in satisfied_terms)
     )
 
     sections = list(base.answer_sections)
@@ -1541,18 +1601,14 @@ def _extract_calculation(message: str) -> str | None:
 
 def _directory_from_paths(paths: Sequence[str]) -> str | None:
     for path in paths:
-        if _is_safe_workspace_path(path) and not re.search(
-            rf"\.(?:{_PATH_EXTENSIONS})$", path, re.I
-        ):
+        if _is_safe_workspace_path(path) and not re.search(rf"\.(?:{_PATH_EXTENSIONS})$", path, re.I):
             return path
     return None
 
 
 def _file_from_paths(paths: Sequence[str]) -> str | None:
     for path in paths:
-        if _is_safe_workspace_path(path) and re.search(
-            rf"\.(?:{_PATH_EXTENSIONS})$", path, re.I
-        ):
+        if _is_safe_workspace_path(path) and re.search(rf"\.(?:{_PATH_EXTENSIONS})$", path, re.I):
             return path
     return None
 
@@ -1583,7 +1639,9 @@ def detect_read_only_tool_call(
             reason="explicit arithmetic request",
         )
 
-    if re.search(r"\b(what(?:'s| is) (?:the )?(?:current )?(?:date|time)|current date and time)\b", cleaned, re.I):
+    if re.search(
+        r"\b(what(?:'s| is) (?:the )?(?:current )?(?:date|time)|current date and time)\b", cleaned, re.I
+    ):
         return DeterministicToolCall(
             tool_id="current_datetime",
             reason="explicit current date/time request",
@@ -1607,8 +1665,7 @@ def detect_read_only_tool_call(
     safe_files = [
         path
         for path in paths
-        if _is_safe_workspace_path(path)
-        and re.search(rf"\.(?:{_PATH_EXTENSIONS})$", path, re.I)
+        if _is_safe_workspace_path(path) and re.search(rf"\.(?:{_PATH_EXTENSIONS})$", path, re.I)
     ]
 
     def explicit_directory(default: str = ".") -> str:
@@ -1640,7 +1697,15 @@ def detect_read_only_tool_call(
         from_match = re.search(r"\b(?:since|from)\s+`?([A-Za-z0-9._/@{}~^:-]+)`?", cleaned, re.I)
         if from_match:
             candidate = from_match.group(1).strip("`.,)")
-            if candidate.lower() not in {"last", "latest", "previous", "recent", "tag", "release", "the"} and (
+            if candidate.lower() not in {
+                "last",
+                "latest",
+                "previous",
+                "recent",
+                "tag",
+                "release",
+                "the",
+            } and (
                 any(char.isdigit() or char in "._-/" for char in candidate) or candidate.startswith("HEAD")
             ):
                 parameters += (("from_ref", candidate),)
@@ -1685,7 +1750,9 @@ def detect_read_only_tool_call(
                 ("path", explicit_directory(".")),
                 (
                     "include_tests",
-                    not bool(re.search(r"\b(exclude|ignore|skip) tests?\b|\bwithout tests?\b", cleaned, re.I)),
+                    not bool(
+                        re.search(r"\b(exclude|ignore|skip) tests?\b|\bwithout tests?\b", cleaned, re.I)
+                    ),
                 ),
             ),
             reason="explicit secret-scan request",
@@ -1761,7 +1828,9 @@ def detect_read_only_tool_call(
             reason="explicit Git diff request",
         )
 
-    if re.search(r"\b(git (?:status|branch|log|diff|history)|current branch|recent commits?)\b", cleaned, re.I):
+    if re.search(
+        r"\b(git (?:status|branch|log|diff|history)|current branch|recent commits?)\b", cleaned, re.I
+    ):
         repo_path = directory or "."
         return DeterministicToolCall(
             tool_id="git_info",
@@ -1900,7 +1969,9 @@ def detect_read_only_tool_call(
         pattern_match = quoted or defined or plain
         pattern = pattern_match.group(1) if pattern_match else None
         if pattern and not _extract_referenced_paths(pattern):
-            search_root = directory or ("src" if re.search(r"\b(code|codebase|python)\b", cleaned, re.I) else ".")
+            search_root = directory or (
+                "src" if re.search(r"\b(code|codebase|python)\b", cleaned, re.I) else "."
+            )
             if search_root.startswith("docs"):
                 include = "*.md"
             elif search_root.startswith("web"):
@@ -1967,6 +2038,172 @@ def detect_read_only_tool_call(
     return None
 
 
+def detect_write_tool_call(
+    message: str,
+    history: Sequence[str] | str | None = None,
+) -> DeterministicToolCall | None:
+    """Detect a file write request for deterministic routing.
+
+    This handles clear file creation/editing requests that should work
+    even in no-key simulation mode. It covers:
+
+    - "create a file called X.py"
+    - "write to /path/to/file"
+    - "create X.txt with content..."
+
+    Content is generated as a minimal template based on file type when
+    no explicit content is provided in the message. Write calls still
+    pass through the tool executor's approval system, so unsafe targets
+    are rejected at execution time.
+    """
+    cleaned = _clean_message(message)
+    brief = analyze_solution_request(cleaned, history=history)
+    if brief.readiness in {"clarify_first", "safety_first"} or brief.urgent:
+        return None
+
+    lower = cleaned.lower()
+
+    # Compound mutations stay with the live ReAct planner when the intent is
+    # ambiguous, but a clear single file-write request should still be
+    # attempted even in mixed workstreams (create file + verify).
+    if brief.operation_level == "mixed_workspace_and_research" and not re.search(
+        r"\b(create|make|write|save|generate)\b", lower
+    ):
+        return None
+
+    paths = brief.referenced_paths
+    file_path = _file_from_paths(paths)
+
+    # Detect write intent
+    write_verbs = re.search(r"\b(create|make|write|save|generate|build|scaffold|new)\b", lower)
+    file_nouns = re.search(r"\b(file|script|module|document|text|code|program)\b", lower)
+
+    if not (write_verbs and file_nouns):
+        return None
+
+    # If no explicit file path, try to infer from context
+    if not file_path:
+        quoted_path = re.search(
+            r"[" + '"' + r"'`]([A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,12})[" + '"' + r"'`]",
+            cleaned,
+        )
+        if quoted_path:
+            file_path = quoted_path.group(1)
+        elif paths:
+            safe_files = [
+                p
+                for p in paths
+                if _is_safe_workspace_path(p) and re.search(rf"\.(?:{_PATH_EXTENSIONS})$", p, re.I)
+            ]
+            if safe_files:
+                file_path = safe_files[0]
+
+    if not file_path or not _is_safe_workspace_path(file_path):
+        return None
+
+    content = _generate_file_content(file_path, cleaned, brief)
+
+    return DeterministicToolCall(
+        tool_id="write_files",
+        parameters=(
+            ("files", [{"path": file_path, "content": content}]),
+            ("overwrite", True),
+            ("create_parents", True),
+        ),
+        reason=f"explicit file-write request for {file_path}",
+    )
+
+
+def _generate_file_content(file_path: str, message: str, brief: SolutionBrief) -> str:
+    """Generate minimal file content based on file type and request context."""
+    ext = file_path.rsplit(".", 1)[-1].lower() if "." in file_path else ""
+    lower = message.lower()
+    goal = _goal_text(message, limit=100)
+
+    if ext == "py":
+        if "fibonacci" in lower:
+            return (
+                "def fibonacci(n: int, memo: dict | None = None) -> int:\n"
+                '    """Calculate the nth Fibonacci number with memoization."""\n'
+                "    if memo is None:\n"
+                "        memo = {}\n"
+                "    if n <= 1:\n"
+                "        return n\n"
+                "    if n in memo:\n"
+                "        return memo[n]\n"
+                "    memo[n] = fibonacci(n - 1, memo) + fibonacci(n - 2, memo)\n"
+                "    return memo[n]\n"
+                "\n"
+                'if __name__ == "__main__":\n'
+                "    print(fibonacci(10))\n"
+            )
+        return (
+            f'"""Auto-generated by NEXUS.\n'
+            f"\n"
+            f"Created from request: {goal}\n"
+            f'"""\n'
+            f"\n"
+            f"def main() -> None:\n"
+            f'    """Entry point."""\n'
+            f'    print("Hello from {file_path}")\n'
+            f"\n"
+            f'if __name__ == "__main__":\n'
+            f"    main()\n"
+        )
+    elif ext in ("js", "ts", "tsx", "jsx"):
+        return (
+            f"// Auto-generated by NEXUS\n"
+            f"// Created from request: {goal}\n"
+            f"\n"
+            f"export function main(): void {{\n"
+            f'  console.log("Hello from {file_path}");\n'
+            f"}}\n"
+        )
+    elif ext == "md":
+        return (
+            f"# {file_path}\n"
+            f"\n"
+            f"Auto-generated by NEXUS.\n"
+            f"\n"
+            f"Created from request: {goal}\n"
+            f"\n"
+            f"## Overview\n"
+            f"\n"
+            f"This file was created by NEXUS in deterministic fallback mode.\n"
+        )
+    elif ext == "json":
+        return json.dumps(
+            {
+                "name": file_path,
+                "description": goal,
+                "generated_by": "NEXUS",
+            },
+            indent=2,
+        )
+    elif ext == "html":
+        return (
+            f"<!DOCTYPE html>\n"
+            f'<html lang="en">\n'
+            f"<head>\n"
+            f'    <meta charset="UTF-8">\n'
+            f"    <title>{file_path}</title>\n"
+            f"</head>\n"
+            f"<body>\n"
+            f"    <h1>{file_path}</h1>\n"
+            f"    <p>Auto-generated by NEXUS.</p>\n"
+            f"</body>\n"
+            f"</html>\n"
+        )
+    else:
+        return (
+            f"Auto-generated by NEXUS.\n"
+            f"\n"
+            f"Created from request: {goal}\n"
+            f"\n"
+            f"This file was created in deterministic fallback mode.\n"
+        )
+
+
 def render_solution_brief(brief: SolutionBrief) -> str:
     """Render a brief as a system instruction for the live cortex."""
     tools = ", ".join(brief.suggested_tools) if brief.suggested_tools else "only if needed"
@@ -2000,9 +2237,7 @@ def render_solution_brief(brief: SolutionBrief) -> str:
 
     if brief.execution_phases:
         lines.append("- Ordered execution phases:")
-        lines.extend(
-            f"  {index}. {phase}" for index, phase in enumerate(brief.execution_phases, start=1)
-        )
+        lines.extend(f"  {index}. {phase}" for index, phase in enumerate(brief.execution_phases, start=1))
     if brief.acceptance_criteria:
         lines.append("- Done means:")
         lines.extend(f"  * {criterion}" for criterion in brief.acceptance_criteria)
@@ -2069,7 +2304,10 @@ def _specific_troubleshooting_steps(lower: str) -> tuple[str, ...] | None:
             "Call a licensed electrician rather than repeatedly resetting the breaker; repeated trips usually mean a fault, not a nuisance.",
             "Resume use only after the faulty circuit/appliance is tested and the original symptom no longer occurs.",
         )
-    if any(token in lower for token in ("pipe leak", "water leak", "tap leaking", "plumbing", "drain blocked", "blocked drain")):
+    if any(
+        token in lower
+        for token in ("pipe leak", "water leak", "tap leaking", "plumbing", "drain blocked", "blocked drain")
+    ):
         return (
             "For an active leak, close the nearest water valve (or main supply), keep electrical items away from the water, and contain it with a bucket/towels.",
             "Dry the area and identify whether water comes from a supply pipe, tap joint, appliance hose, trap, or drain; take a clear photo/video before dismantling anything.",
@@ -2093,7 +2331,9 @@ def _specific_troubleshooting_steps(lower: str) -> tuple[str, ...] | None:
             "Run a short rinse/drain test with a small balanced load and watch where the symptom returns; do not keep forcing a burning smell, sparking, or major leak.",
             "Call a technician for motor, drum, pressure-switch, control-board, or internal hose faults, and share the model/error code and stage where it fails.",
         )
-    if any(token in lower for token in ("air conditioner", " ac ", "split ac", "window ac")) or lower.startswith("ac "):
+    if any(
+        token in lower for token in ("air conditioner", " ac ", "split ac", "window ac")
+    ) or lower.startswith("ac "):
         return (
             "Confirm mode is Cool (not Fan/Dry), set temperature a few degrees below room temperature, and check remote batteries and the indoor filter.",
             "Clean a washable indoor filter as the manual allows, keep doors/windows closed, and ensure the outdoor unit is not blocked.",
@@ -2101,7 +2341,16 @@ def _specific_troubleshooting_steps(lower: str) -> tuple[str, ...] | None:
             "Do not open refrigerant lines or electrical panels. If ice forms, switch cooling off and let it thaw rather than scraping it.",
             "Book an AC technician if cooling does not return after filter/mode checks; share model, error code, airflow, icing, and outdoor-unit behaviour.",
         )
-    if any(token in lower for token in ("car won't start", "car not starting", "bike won't start", "vehicle won't start", "engine won't start")):
+    if any(
+        token in lower
+        for token in (
+            "car won't start",
+            "car not starting",
+            "bike won't start",
+            "vehicle won't start",
+            "engine won't start",
+        )
+    ):
         return (
             "Put the vehicle in Park/Neutral with the parking brake on. Note whether dashboard lights come on, you hear a click/crank, or the engine turns but does not fire.",
             "Check fuel level, obvious loose/corroded battery terminals, and whether lights dim sharply during cranking; do not keep cranking for long stretches.",
@@ -2117,7 +2366,10 @@ def _specific_troubleshooting_steps(lower: str) -> tuple[str, ...] | None:
             "Check for a provider outage/account issue through the official app/helpline; avoid factory reset until you have saved broadband/PPPoE details.",
             "If wired internet also fails after the ordered restart, contact the provider with light status, outage start time, and tests already done.",
         )
-    if any(token in lower for token in ("laptop", "computer", "phone", "mobile", "printer", "pc ", "screen", "app crash")):
+    if any(
+        token in lower
+        for token in ("laptop", "computer", "phone", "mobile", "printer", "pc ", "screen", "app crash")
+    ):
         return (
             "Capture the exact error, what you were doing, and whether it began after an update, drop, spill, new accessory, or storage filling up.",
             "Restart once, remove non-essential accessories, and test with a known-good charger/cable/account or document where relevant.",
@@ -2131,7 +2383,19 @@ def _specific_troubleshooting_steps(lower: str) -> tuple[str, ...] | None:
 def _food_business_steps(lower: str) -> tuple[str, ...]:
     india_context = any(
         token in lower
-        for token in ("india", "patna", "bihar", "delhi", "mumbai", "kolkata", "chennai", "bengaluru", "bangalore", "hyderabad", "pune")
+        for token in (
+            "india",
+            "patna",
+            "bihar",
+            "delhi",
+            "mumbai",
+            "kolkata",
+            "chennai",
+            "bengaluru",
+            "bangalore",
+            "hyderabad",
+            "pune",
+        )
     )
     license_step = (
         "Before signing a lease or buying major equipment, verify the exact current permissions from official sources: in India check FSSAI registration/licence category plus local trade, fire, water, pollution, and premises requirements for the specific address."
@@ -2198,7 +2462,15 @@ def _fallback_steps(brief: SolutionBrief, message: str = "") -> tuple[str, ...]:
     if intent == "real_world_business":
         if any(
             token in message.lower()
-            for token in ("cloud kitchen", "restaurant", "cafe", "bakery", "tiffin", "food business", "food startup")
+            for token in (
+                "cloud kitchen",
+                "restaurant",
+                "cafe",
+                "bakery",
+                "tiffin",
+                "food business",
+                "food startup",
+            )
         ):
             return _food_business_steps(message.lower())
         return (
@@ -2259,8 +2531,7 @@ def build_practical_fallback(
 
     if brief.readiness == "clarify_first" and brief.intent != "urgent_safety":
         questions = "\n".join(
-            f"{index}. {question}"
-            for index, question in enumerate(brief.clarifying_questions, start=1)
+            f"{index}. {question}" for index, question in enumerate(brief.clarifying_questions, start=1)
         )
         return (
             "## Quick clarification needed\n"

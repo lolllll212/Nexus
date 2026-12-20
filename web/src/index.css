@@ -1,17 +1,20 @@
-@import "tailwindcss";
+@import './theme/tokens.css';
+@import 'tailwindcss';
 
-:root {
-  color-scheme: dark;
-}
-
+/* Warm-paper base for the standalone chat surface. The tactical HUD helpers
+   further down (.glass-*, .glow-*, .cyan-slider) stay scoped to the components
+   that opt into them, so they are not affected by this base. */
 body {
-  font-family: 'JetBrains Mono', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace;
-  background-color: #020408;
-  background-image: 
-    radial-gradient(circle at 50% 50%, rgba(0, 240, 255, 0.03) 0%, transparent 60%),
-    radial-gradient(circle at 80% 20%, rgba(14, 165, 233, 0.04) 0%, transparent 40%),
-    linear-gradient(rgba(2, 6, 17, 0.94), rgba(2, 6, 17, 0.94));
-  overflow: hidden;
+  font-family: var(--nx-font-sans);
+  color: var(--nx-ink);
+  background-color: var(--nx-paper);
+  background-image:
+    radial-gradient(ellipse 80% 60% at 12% 0%, rgba(191, 91, 56, 0.05), transparent 62%),
+    radial-gradient(ellipse 65% 50% at 88% 4%, rgba(124, 158, 196, 0.05), transparent 58%),
+    radial-gradient(ellipse 90% 70% at 50% 104%, rgba(111, 143, 123, 0.04), transparent 66%);
+  background-attachment: fixed;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 /* Custom Cyan/Teal Sliders */
@@ -272,23 +275,26 @@ input[type="range"].cyan-slider::-moz-range-track {
   animation: ripple-wave 2.2s cubic-bezier(0, 0.2, 0.8, 1) infinite;
 }
 
-/* Custom Scrollbars */
+/* Custom Scrollbars — warm neutral, quiet */
 ::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(0, 0, 0, 0.3);
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(0, 240, 255, 0.3);
-  border-radius: 2px;
+  background: var(--nx-line-strong);
+  border-radius: var(--nx-r-full);
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 240, 255, 0.6);
+  background: var(--nx-ink-faint);
+  background-clip: content-box;
 }
 
 /* Sci-fi Scanline Effect */
@@ -334,9 +340,13 @@ input[type="range"].cyan-slider::-moz-range-track {
 /* Keyboard users get a consistent, visible focus ring across chat surfaces. */
 button:focus-visible,
 a:focus-visible,
-select:focus-visible {
-  outline: 2px solid rgba(139, 124, 246, 0.85);
+select:focus-visible,
+textarea:focus-visible,
+input:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--nx-accent);
   outline-offset: 2px;
+  border-radius: var(--nx-r-xs);
 }
 
 /* Light, subdued scrollbar for the workspace canvas */

@@ -7,6 +7,8 @@ from __future__ import annotations
 import ast
 import asyncio
 import base64
+import codecs
+import contextlib
 import contextvars
 import difflib
 import fnmatch
@@ -17,28 +19,76 @@ import math
 import os
 import platform
 import re
+import shlex
 import shutil
 import signal
+import socket
 import sys
+import tarfile
+import tempfile
 import time
 import tomllib
 import uuid
 import xml.etree.ElementTree as ET
+import zipfile
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, quote_plus, unquote, urljoin, urlparse
+from urllib.parse import parse_qs, quote_plus, unquote, urlencode, urljoin, urlparse, urlunparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import numpy as np
 
 from nexus.domain.entities.tool import Tool, ToolStatus
 from nexus.domain.value_objects.schema import JSONSchema
+from nexus.infrastructure.adapters.execution.local_web_tools import inspect_local_web
+from nexus.infrastructure.adapters.execution.patch_engine import (
+    apply_text_edit,
+    atomic_write_text,
+    closest_regions,
+    detect_newline,
+    locate_snippet,
+    read_text_exact,
+    validate_syntax,
+)
+from nexus.infrastructure.adapters.execution.rea_tools import (
+    blueprint_query,
+    blueprint_save,
+    rea_mcp_tool,
+    rea_tool,
+)
+from nexus.infrastructure.adapters.execution.searxng_instances import (
+    PRIVATE,
+    PUBLIC,
+    PUBLIC_SEARXNG_INSTANCES,
+    SearxngInstance,
+    resolve_instances,
+)
+from nexus.infrastructure.adapters.execution.todo_store import (
+    TodoStore,
+    render_todos,
+    summarize_todos,
+)
+from nexus.infrastructure.adapters.execution.web_markdown import (
+    build_dork_query,
+    extract_title,
+    html_to_markdown,
+    render_search_markdown,
+)
 from nexus.infrastructure.adapters.security.ssrf import safe_http_fetch_detailed
 
 _AUTONOMY_POLICY: Any = None
 _DEFAULT_SANDBOX: Any = None
+_TOOL_INVOKER: Any = None
+_SKILL_SERVICE: Any = None
+_TRUST_BOUNDARY: Any = None
+_COMPUTER_USE_SERVICE: Any = None
+_REPO_SEARCH_SERVICE: Any = None
+_GRAPH_INDEX_SERVICE: Any = None
+_MEMORY_SCORING_SERVICE: Any = None
 _CURRENT_EXECUTION_CONTEXT: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
     "nexus_execution_context", default=None
 )
@@ -53,6 +103,31 @@ def get_execution_context() -> dict[str, Any]:
     if ctx is not None:
         return ctx
     return {"tenant_id": "default", "actor": "system", "role": "user"}
+
+
+def get_current_workspace_path() -> Path | None:
+    """Get the current workspace path from execution context."""
+    ctx = get_execution_context()
+    wp = ctx.get("workspace_path")
+    if wp:
+        return Path(wp)
+    return None
+
+
+def resolve_workspace_path(path: str | Path | None, must_exist: bool = False) -> tuple[Path | None, str]:
+    """
+    Resolve a path with workspace context awareness.
+
+    If path is None/empty and there's a current workspace, use the workspace path.
+    Otherwise, delegate to resolve_confined_path.
+    """
+    if not path:
+        ws_path = get_current_workspace_path()
+        if ws_path:
+            return ws_path, ""
+
+    # Empty string but no workspace - let resolve_confined_path handle it
+    return resolve_confined_path(path or "", must_exist=must_exist)
 
 
 DENYLISTED_FILES = {
@@ -105,6 +180,91 @@ def get_autonomy_policy() -> Any:
 def set_default_sandbox(sandbox: Any) -> None:
     global _DEFAULT_SANDBOX
     _DEFAULT_SANDBOX = sandbox
+
+
+def set_tool_invoker(invoker: Any) -> None:
+    """Bind the process-wide tool dispatcher used by ``run_tool_script``.
+
+    The programmatic runner must reach the same registry and approval gate as
+    a normal ReAct tool call, so the container hands it ``executor.execute``
+    instead of the runner importing an executor of its own.
+    """
+    global _TOOL_INVOKER
+    _TOOL_INVOKER = invoker
+
+
+def get_tool_invoker() -> Any:
+    return _TOOL_INVOKER
+
+
+def set_skill_service(service: Any) -> None:
+    """Bind the process-wide skill catalog used by the use_skill handler."""
+    global _SKILL_SERVICE
+    _SKILL_SERVICE = service
+
+
+def set_trust_boundary(boundary: Any) -> None:
+    """Bind the process-wide trust boundary used by the trust_gate tool.
+
+    The trust gate is the host's verification path, so its verdict is what
+    pins an actor: the boundary makes REFUTED and UNKNOWN immutable.
+    """
+    global _TRUST_BOUNDARY
+    _TRUST_BOUNDARY = boundary
+
+
+def get_trust_boundary() -> Any:
+    return _TRUST_BOUNDARY
+
+
+def set_computer_use_service(service: Any) -> None:
+    """Bind the process-wide computer-use gate used by the desktop tools.
+
+    Every desktop action goes through this gate, so the approval rule and
+    the kill switch apply to *all* of them - the old ``screenshot`` /
+    ``mouse_click`` / ``keyboard_type`` tools included. A tool that could
+    drive the desktop without the gate would make the gate a suggestion.
+    """
+    global _COMPUTER_USE_SERVICE
+    _COMPUTER_USE_SERVICE = service
+
+
+def get_computer_use_service() -> Any:
+    return _COMPUTER_USE_SERVICE
+
+
+def set_repo_search_service(service: Any) -> None:
+    """Bind the repository-search service used by the ``repo_search`` tool.
+
+    The ranking lives behind a port, so the implementation can be swapped
+    for a compiled or hosted core without the agent noticing.
+    """
+    global _REPO_SEARCH_SERVICE
+    _REPO_SEARCH_SERVICE = service
+
+
+def get_repo_search_service() -> Any:
+    return _REPO_SEARCH_SERVICE
+
+
+def set_graph_index_service(service: Any) -> None:
+    """Bind the graph-index service used by the ``graph_index`` tool."""
+    global _GRAPH_INDEX_SERVICE
+    _GRAPH_INDEX_SERVICE = service
+
+
+def get_graph_index_service() -> Any:
+    return _GRAPH_INDEX_SERVICE
+
+
+def set_memory_scoring_service(service: Any) -> None:
+    """Bind the memory-scoring service used by the ``memory_score`` tool."""
+    global _MEMORY_SCORING_SERVICE
+    _MEMORY_SCORING_SERVICE = service
+
+
+def get_memory_scoring_service() -> Any:
+    return _MEMORY_SCORING_SERVICE
 
 
 def get_default_sandbox() -> Any:
@@ -437,7 +597,7 @@ def _relative_workspace_path(path: Path, root: Path | None = None) -> str:
             return path.relative_to(base).as_posix() or "."
         except ValueError:
             continue
-    return str(path)
+    return path.as_posix()
 
 
 def _is_ignored_dir(name: str, *, include_hidden: bool) -> bool:
@@ -488,12 +648,17 @@ def _iter_workspace_entries(
                 if not is_symlink and (max_depth is None or depth < max_depth):
                     directories.append(path)
                 continue
-            if not include_hidden and entry.name.startswith(".") and entry.name not in {
-                ".gitignore",
-                ".dockerignore",
-                ".editorconfig",
-                ".env.example",
-            }:
+            if (
+                not include_hidden
+                and entry.name.startswith(".")
+                and entry.name
+                not in {
+                    ".gitignore",
+                    ".dockerignore",
+                    ".editorconfig",
+                    ".env.example",
+                }
+            ):
                 continue
             if path.suffix.lower() in _IGNORED_FILE_SUFFIXES or is_denylisted_path(path):
                 continue
@@ -531,6 +696,19 @@ def _safe_mtime_iso(path: Path) -> str:
         return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC).isoformat()
     except OSError:
         return ""
+
+
+def _quote_shell_path(path: str | Path) -> str:
+    """Quote a single command-line argument for a shell command string.
+
+    On Windows (``cmd /c``) single quotes are literal characters, so wrap the
+    path in double quotes instead; on POSIX (``sh -c``) ``shlex.quote`` uses
+    single quotes, which is correct there.
+    """
+    s = str(path)
+    if os.name == "nt":
+        return f'"{s}"'
+    return shlex.quote(s)
 
 
 def _read_text_limited(
@@ -615,8 +793,15 @@ async def _terminate_process_group(proc: asyncio.subprocess.Process) -> None:
     if proc.returncode is not None:
         return
 
+    # On Windows, signal.SIGKILL doesn't exist and os.killpg is unavailable.
+    # Use proc.terminate() (SIGTERM equivalent) and proc.kill() (TerminateProcess).
+    # On POSIX, prefer killpg to reap the whole process group.
+    has_killpg = hasattr(os, "killpg")
+    has_sigkill = hasattr(signal, "SIGKILL")
+    has_sigterm = hasattr(signal, "SIGTERM")
+
     def _signal_group(sig: signal.Signals) -> bool:
-        if not hasattr(os, "killpg"):
+        if not has_killpg:
             return False
         try:
             os.killpg(proc.pid, sig)
@@ -624,22 +809,38 @@ async def _terminate_process_group(proc: asyncio.subprocess.Process) -> None:
         except (ProcessLookupError, PermissionError, OSError):
             return False
 
-    if not _signal_group(signal.SIGTERM):
+    # Try process-group SIGTERM (POSIX) or proc.terminate() (Windows)
+    if has_sigterm and not _signal_group(signal.SIGTERM):
         try:
             proc.terminate()
         except ProcessLookupError:
             return
+    elif not has_sigterm:
+        # Windows: no SIGTERM, just terminate
+        try:
+            proc.terminate()
+        except ProcessLookupError:
+            return
+
     try:
         await asyncio.wait_for(proc.wait(), timeout=1.0)
         return
     except TimeoutError:
         pass
 
-    if not _signal_group(signal.SIGKILL):
+    # Try process-group SIGKILL (POSIX) or proc.kill() (Windows)
+    if has_sigkill and not _signal_group(signal.SIGKILL):
         try:
             proc.kill()
         except ProcessLookupError:
             return
+    elif not has_sigkill:
+        # Windows: no SIGKILL, use kill() which calls TerminateProcess
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            return
+
     try:
         await asyncio.wait_for(proc.wait(), timeout=1.0)
     except TimeoutError:
@@ -686,12 +887,8 @@ async def _communicate_bounded(
         "stderr": {"buffer": bytearray(), "total_bytes": 0, "truncated": False},
     }
     readers = [
-        asyncio.create_task(
-            _read_stream_tail(proc.stdout, max_bytes=max_bytes, state=states["stdout"])
-        ),
-        asyncio.create_task(
-            _read_stream_tail(proc.stderr, max_bytes=max_bytes, state=states["stderr"])
-        ),
+        asyncio.create_task(_read_stream_tail(proc.stdout, max_bytes=max_bytes, state=states["stdout"])),
+        asyncio.create_task(_read_stream_tail(proc.stderr, max_bytes=max_bytes, state=states["stderr"])),
     ]
     timed_out = False
     try:
@@ -731,11 +928,39 @@ async def _run_confined_command(
         "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
         "LANG": "en_US.UTF-8",
         "LC_ALL": "en_US.UTF-8",
-        "HOME": str(get_workspace_root()),
-        "TMPDIR": "/tmp",
         "CI": "true",
         "PYTHONDONTWRITEBYTECODE": "1",
     }
+    if os.name == "nt":
+        # A child Python on Windows cannot initialise Winsock without
+        # SystemRoot (``_overlapped`` fails with WinError 10106), and the
+        # interpreter needs TEMP plus PATHEXT to resolve executables. Carry
+        # only these OS plumbing variables over - never the parent's secrets.
+        for key in (
+            "SystemRoot",
+            "SYSTEMROOT",
+            "windir",
+            "WINDIR",
+            "SystemDrive",
+            "COMSPEC",
+            "ComSpec",
+            "PATHEXT",
+            "TEMP",
+            "TMP",
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "NUMBER_OF_PROCESSORS",
+            "PROCESSOR_ARCHITECTURE",
+        ):
+            value = os.environ.get(key)
+            if value:
+                env[key] = value
+        env["HOME"] = env.get("USERPROFILE") or str(get_workspace_root())
+        env["TMPDIR"] = env.get("TEMP") or tempfile.gettempdir()
+    else:
+        env["HOME"] = str(get_workspace_root())
+        env["TMPDIR"] = "/tmp"
     if extra_env:
         env.update({str(key): str(value) for key, value in extra_env.items()})
     bounded_timeout = _clamp_int(timeout, 30, 1, 300)
@@ -929,6 +1154,262 @@ TOOL_DEFS: list[dict[str, Any]] = [
         },
     },
     {
+        "id": "inspect_local_web",
+        "name": "inspect_local_web",
+        "description": (
+            "See a local development server (http://127.0.0.1:5173, http://localhost:3000): "
+            "fetch the page and, when Chrome/Edge/Chromium is installed, render it headlessly "
+            "so client-side JavaScript runs. Returns HTTP status, title, headings, readable "
+            "text, links, form controls, framework hints and an optional viewport screenshot. "
+            "Loopback URLs only; use web_fetch for public sites."
+        ),
+        "input": {
+            "url": {"type": "string"},
+            "render": {"type": "boolean"},
+            "screenshot": {"type": "boolean"},
+            "include_base64": {"type": "boolean"},
+            "include_dom": {"type": "boolean"},
+            "max_chars": {"type": "integer"},
+            "timeout": {"type": "number"},
+            "virtual_time_budget_ms": {"type": "integer"},
+            "window_width": {"type": "integer"},
+            "window_height": {"type": "integer"},
+            "browser_path": {"type": "string"},
+        },
+        "required": ["url"],
+        "output": {
+            "ok": {"type": "boolean"},
+            "status": {"type": "integer"},
+            "title": {"type": "string"},
+            "headings": {"type": "array"},
+            "text": {"type": "string"},
+            "links": {"type": "array"},
+            "controls": {"type": "array"},
+            "rendered": {"type": "boolean"},
+            "screenshot": {"type": "object"},
+            "notes": {"type": "array"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "web_markdown",
+        "name": "web_markdown",
+        "description": (
+            "Search the web with Google's advanced-search operators (site:, filetype:, "
+            "intitle:, inurl:, an exact phrase, exclusions) and/or fetch a URL, and get "
+            "the page back as Markdown - headings, links, images, lists, code fences, "
+            "blockquotes and tables - instead of plain text. Use it when the user wants "
+            "a website read as Markdown, a page turned into notes, or the top hits of a "
+            "dorked search rendered in Markdown."
+        ),
+        "input": {
+            "url": {"type": "string"},
+            "query": {"type": "string"},
+            "site": {"type": "string"},
+            "filetype": {"type": "string"},
+            "intitle": {"type": "string"},
+            "inurl": {"type": "string"},
+            "exact": {"type": "string"},
+            "exclude": {"type": "string"},
+            "max_results": {"type": "integer"},
+            "fetch_pages": {"type": "integer"},
+            "max_chars": {"type": "integer"},
+            "timeout": {"type": "number"},
+        },
+        "required": [],
+        "output": {
+            "url": {"type": "string"},
+            "final_url": {"type": "string"},
+            "query": {"type": "string"},
+            "title": {"type": "string"},
+            "status": {"type": "integer"},
+            "source": {"type": "string"},
+            "results": {"type": "array"},
+            "pages": {"type": "array"},
+            "markdown": {"type": "string"},
+            "truncated": {"type": "boolean"},
+        },
+    },
+    {
+        "id": "deep_research",
+        "name": "deep_research",
+        "description": (
+            "One-call deep research: search the web, open the top sources, and return a "
+            "deduped evidence pack - a title, URL, publication date when the page states "
+            "one, and a short excerpt for each source, plus a ready-to-cite Markdown block. "
+            "Use it instead of chaining web_search with several web_fetch calls when the "
+            "task is to research a topic, answer a current-events question, or write a paper."
+        ),
+        "input": {
+            "query": {"type": "string"},
+            "max_sources": {"type": "integer"},
+            "max_chars": {"type": "integer"},
+            "timeout": {"type": "number"},
+        },
+        "required": ["query"],
+        "output": {
+            "query": {"type": "string"},
+            "as_of": {"type": "string"},
+            "sources": {"type": "array"},
+            "source_count": {"type": "integer"},
+            "undated_count": {"type": "integer"},
+            "markdown": {"type": "string"},
+            "notes": {"type": "array"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "todo_write",
+        "name": "todo_write",
+        "description": (
+            "Write the task list for this workspace. Use it at the start of any multi-step "
+            "job: send the full checklist with statuses pending/in_progress/completed/cancelled, "
+            "exactly one in_progress at a time, and rewrite it as steps finish. mode='merge' "
+            "updates items by id instead of replacing the list."
+        ),
+        "input": {
+            "todos": {"type": "array"},
+            "mode": {"type": "string"},
+            "content": {"type": "string"},
+            "status": {"type": "string"},
+        },
+        "required": [],
+        "output": {
+            "todos": {"type": "array"},
+            "summary": {"type": "object"},
+            "markdown": {"type": "string"},
+            "next": {"type": "string"},
+            "path": {"type": "string"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "todo_read",
+        "name": "todo_read",
+        "description": (
+            "Read the workspace task list back as a Markdown checklist with counts and the "
+            "next item to work on. Call it after a long detour to remember where you were."
+        ),
+        "input": {},
+        "required": [],
+        "output": {
+            "todos": {"type": "array"},
+            "summary": {"type": "object"},
+            "markdown": {"type": "string"},
+            "next": {"type": "string"},
+            "path": {"type": "string"},
+        },
+    },
+    {
+        "id": "git_log",
+        "name": "git_log",
+        "description": (
+            "Read recent commits as structured {sha, date, author, subject} rows. Filter by "
+            "path, author, since ('2 weeks ago') or a subject grep. Cheaper than run_shell git log."
+        ),
+        "input": {
+            "limit": {"type": "integer"},
+            "path": {"type": "string"},
+            "author": {"type": "string"},
+            "since": {"type": "string"},
+            "grep": {"type": "string"},
+        },
+        "required": [],
+        "output": {
+            "commits": {"type": "array"},
+            "count": {"type": "integer"},
+            "text": {"type": "string"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "hash_file",
+        "name": "hash_file",
+        "description": (
+            "Compute a file's content hash (sha256 by default; sha1, md5, sha512, blake2b) "
+            "with its size. Use it to prove a file changed or to compare two copies."
+        ),
+        "input": {
+            "path": {"type": "string"},
+            "algorithm": {"type": "string"},
+        },
+        "required": ["path"],
+        "output": {
+            "path": {"type": "string"},
+            "algorithm": {"type": "string"},
+            "hash": {"type": "string"},
+            "digest": {"type": "string"},
+            "size": {"type": "integer"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "port_check",
+        "name": "port_check",
+        "description": (
+            "Check whether TCP ports accept connections on a host (loopback by default). "
+            "Use it before starting a dev server or to find which service is already listening."
+        ),
+        "input": {
+            "ports": {"type": "array"},
+            "port": {"type": "integer"},
+            "host": {"type": "string"},
+            "timeout": {"type": "number"},
+        },
+        "required": [],
+        "output": {
+            "host": {"type": "string"},
+            "results": {"type": "array"},
+            "open_ports": {"type": "array"},
+            "any_open": {"type": "boolean"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "archive_list",
+        "name": "archive_list",
+        "description": (
+            "List the entries inside a zip or tar archive (tar.gz/tgz/tar.bz2/tar.xz) with "
+            "uncompressed sizes, without extracting anything."
+        ),
+        "input": {
+            "path": {"type": "string"},
+            "limit": {"type": "integer"},
+        },
+        "required": ["path"],
+        "output": {
+            "path": {"type": "string"},
+            "format": {"type": "string"},
+            "entries": {"type": "array"},
+            "count": {"type": "integer"},
+            "total": {"type": "integer"},
+            "truncated": {"type": "boolean"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "env_inspect",
+        "name": "env_inspect",
+        "description": (
+            "Inspect process environment variables by prefix or name. Secret-looking values "
+            "(KEY/TOKEN/SECRET/PASSWORD/...) are redacted. Use it to check configuration "
+            "without dumping the whole environment."
+        ),
+        "input": {
+            "prefix": {"type": "string"},
+            "names": {"type": "array"},
+            "include_values": {"type": "boolean"},
+            "limit": {"type": "integer"},
+        },
+        "required": [],
+        "output": {
+            "variables": {"type": "array"},
+            "count": {"type": "integer"},
+            "total": {"type": "integer"},
+            "truncated": {"type": "boolean"},
+        },
+    },
+    {
         "id": "run_shell",
         "name": "run_shell",
         "description": "Run an approved shell command in the workspace with bounded timeout/output and process-group cleanup.",
@@ -948,15 +1429,95 @@ TOOL_DEFS: list[dict[str, Any]] = [
         },
     },
     {
+        "id": "run_tool_script",
+        "name": "run_tool_script",
+        "description": (
+            "Preferred way to do multi-step work: run ONE short Python script in the workspace "
+            "that calls NEXUS tools through nexus_tools (read_file, write_file, edit_file, "
+            "list_directory, grep, run_python, pytest_runner, project_checks, ...). Use this "
+            "instead of many direct tool calls for dependent steps: an edit followed by running "
+            "the code and fixing it, a multi-file change verified together, or 3+ calls where "
+            "each depends on the previous result. The script filters data in Python and prints "
+            "only the summary, so the loop costs one model turn instead of many. Plain reads are "
+            "cheaper with read_files; direct tools are better for 1-2 simple lookups. "
+            "Example 3-line script:\n"
+            "import nexus_tools as nt\n"
+            "nt.edit_file('src/app.py', 'old line', 'new line')\n"
+            "print(nt.run_python('python -m pytest -q')['output'][-2000:])\n"
+            "Host-enforced limits: workspace read/write/verify tools only, 20 sub-calls, "
+            "30s timeout, approvals still required."
+        ),
+        "input": {
+            "code": {
+                "type": "string",
+                "description": (
+                    "Python script. Import nexus_tools and call nexus_tools.read_file(...), "
+                    "nexus_tools.edit_file(...), nexus_tools.run_python(...), or "
+                    "nexus_tools.call(name, **kwargs). Print only the concise summary."
+                ),
+            },
+            "timeout_s": {"type": "integer"},
+        },
+        "required": ["code"],
+        "output": {
+            "output": {"type": "string"},
+            "duration_ms": {"type": "integer"},
+            "sub_calls": {"type": "array"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "run_nexus_script",
+        "name": "run_nexus_script",
+        "description": (
+            "Execute a deterministic, capability-metered NexusScript program or pre-compiled "
+            ".nxb bytecode in-process (zero subprocess spawn). Enforces fuel, stack, heap, and "
+            "capability intersection with ALLOWED_SCRIPT_TOOLS, and returns a SHA-256 "
+            "bytecode_hash, trace_hash, and offline replay_log. Host approvals remain enforced "
+            "through the tool executor."
+        ),
+        "input": {
+            "source": {"type": "string", "description": "NexusScript source code."},
+            "bytecode_b64": {"type": "string", "description": "Base64-encoded .nxb bytecode blob."},
+            "inputs": {"type": "object", "description": "Optional read-only map exposed as `input`."},
+            "capabilities": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Requested tool allowlist (intersected with host allowlist).",
+            },
+            "max_fuel": {"type": "integer", "description": "Instruction fuel budget (clamped to 500000)."},
+            "max_tool_calls": {"type": "integer", "description": "Max host tool calls (clamped to 20)."},
+            "emit_disassembly": {"type": "boolean"},
+        },
+        "required": [],
+        "output": {
+            "ok": {"type": "boolean"},
+            "result": {},
+            "fuel_used": {"type": "integer"},
+            "steps": {"type": "integer"},
+            "tool_calls": {"type": "integer"},
+            "bytecode_hash": {"type": "string"},
+            "trace_hash": {"type": "string"},
+            "cache_hit": {"type": "boolean"},
+            "replay_log": {"type": "array"},
+            "error": {"type": "string"},
+        },
+    },
+    {
         "id": "read_file",
         "name": "read_file",
-        "description": "Read a bounded file or 1-based line range with size, line-count, and truncation metadata.",
+        "description": (
+            "Read a bounded file or 1-based line range with size, line-count, and truncation "
+            "metadata. Pass mode='outline' for a line-numbered map of classes and functions - "
+            "far cheaper than reading a large file - then read the ranges you need."
+        ),
         "input": {
             "path": {"type": "string"},
             "encoding": {"type": "string"},
             "start_line": {"type": "integer"},
             "end_line": {"type": "integer"},
             "max_chars": {"type": "integer"},
+            "mode": {"type": "string", "enum": ["full", "outline"]},
         },
         "required": ["path"],
         "output": {
@@ -969,8 +1530,21 @@ TOOL_DEFS: list[dict[str, Any]] = [
     {
         "id": "write_file",
         "name": "write_file",
-        "description": "Write content to a file (creates parent dirs).",
-        "input": {"path": {"type": "string"}, "content": {"type": "string"}},
+        "description": (
+            "Write content to a file, creating parent directories. Writes are atomic and "
+            "syntax-checked for .py/.json/.toml. Pass dry_run=true to preview the diff without "
+            "touching disk, append=true to add to an existing file, or validate=false to skip "
+            "the parse gate."
+        ),
+        "input": {
+            "path": {"type": "string"},
+            "content": {"type": "string"},
+            "overwrite": {"type": "boolean"},
+            "create_parents": {"type": "boolean"},
+            "append": {"type": "boolean"},
+            "dry_run": {"type": "boolean"},
+            "validate": {"type": "boolean"},
+        },
         "required": ["path", "content"],
         "output": {"bytes_written": {"type": "integer"}},
     },
@@ -993,15 +1567,33 @@ TOOL_DEFS: list[dict[str, Any]] = [
     {
         "id": "edit_file",
         "name": "edit_file",
-        "description": "Replace an exact text snippet in an existing workspace file (approval required).",
+        "description": (
+            "Replace a text snippet in an existing file (approval required). Matching is "
+            "tolerant: leading indentation, trailing whitespace, and CRLF-vs-LF differences are "
+            "repaired automatically and re-applied to the replacement, and the response reports "
+            "which strategy fired. If the snippet is not found the response includes "
+            "close_matches - the real file text with line numbers - so the snippet can be "
+            'corrected without a full re-read. For line mode pass old_text="" together with '
+            "start_line/end_line to replace whole lines. Use dry_run=true to preview the diff."
+        ),
         "input": {
             "path": {"type": "string"},
             "old_text": {"type": "string"},
             "new_text": {"type": "string"},
             "replace_all": {"type": "boolean"},
+            "mode": {"type": "string", "enum": ["auto", "exact", "fuzzy", "lines"]},
+            "start_line": {"type": "integer"},
+            "end_line": {"type": "integer"},
+            "dry_run": {"type": "boolean"},
+            "validate": {"type": "boolean"},
         },
         "required": ["path", "old_text", "new_text"],
-        "output": {"replacements": {"type": "integer"}, "path": {"type": "string"}},
+        "output": {
+            "replacements": {"type": "integer"},
+            "path": {"type": "string"},
+            "strategy": {"type": "string"},
+            "line": {"type": "integer"},
+        },
     },
     {
         "id": "delete_file",
@@ -1018,6 +1610,115 @@ TOOL_DEFS: list[dict[str, Any]] = [
         "input": {"path": {"type": "string"}, "parents": {"type": "boolean"}},
         "required": ["path"],
         "output": {"created": {"type": "boolean"}, "path": {"type": "string"}},
+    },
+    {
+        "id": "computer_use",
+        "name": "computer_use",
+        "description": (
+            "Drive the operator's desktop: move the pointer, click, scroll, type, press keys or "
+            "hotkeys, focus a window, list the open windows and capture the screen. action is one "
+            "of screenshot, move, click, double_click, right_click, scroll, type, key, hotkey, "
+            "focus_window, list_windows, wait. Every action goes through the computer-use gate: "
+            "unless the operator allowed that kind of action to run unattended, the action is shown "
+            "as a pending approval and only runs after a human approves it, and the kill switch "
+            "stops everything immediately. If an action is denied, say so plainly instead of "
+            "claiming the desktop was used."
+        ),
+        "input": {
+            "action": {
+                "type": "string",
+                "enum": [
+                    "screenshot",
+                    "move",
+                    "click",
+                    "double_click",
+                    "right_click",
+                    "scroll",
+                    "type",
+                    "key",
+                    "hotkey",
+                    "focus_window",
+                    "list_windows",
+                    "wait",
+                ],
+            },
+            "x": {"type": "integer", "description": "Screen x for mouse actions"},
+            "y": {"type": "integer", "description": "Screen y for mouse actions"},
+            "button": {"type": "string", "enum": ["left", "right", "middle"]},
+            "text": {"type": "string", "description": "Text to type"},
+            "keys": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Key names, e.g. ['ctrl','s']",
+            },
+            "amount": {"type": "integer", "description": "Scroll amount or wait milliseconds"},
+            "window_title": {"type": "string", "description": "Substring of the window title to focus"},
+            "reason": {"type": "string", "description": "Why the action is needed"},
+        },
+        "required": ["action"],
+        "output": {
+            "ok": {"type": "boolean"},
+            "denied": {"type": "boolean"},
+            "error": {"type": "string"},
+            "action": {"type": "object"},
+            "kill_switch": {"type": "object"},
+            "screenshot": {"type": "object"},
+            "windows": {"type": "array"},
+            "x": {"type": "integer"},
+            "y": {"type": "integer"},
+            "typed": {"type": "integer"},
+            "keys": {"type": "array"},
+            "focused": {"type": "object"},
+        },
+    },
+    {
+        "id": "screenshot",
+        "name": "screenshot",
+        "description": (
+            "Capture the primary screen as a base64-encoded PNG image (computer use). The capture "
+            "goes through the computer-use approval gate and the kill switch."
+        ),
+        "input": {},
+        "required": [],
+        "output": {
+            "image_base64": {"type": "string"},
+            "width": {"type": "integer"},
+            "height": {"type": "integer"},
+            "format": {"type": "string"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "mouse_click",
+        "name": "mouse_click",
+        "description": (
+            "Click the mouse at screen coordinates (computer use). The click goes through the "
+            "computer-use approval gate and the kill switch."
+        ),
+        "input": {
+            "x": {"type": "integer"},
+            "y": {"type": "integer"},
+            "button": {"type": "string", "enum": ["left", "right", "middle"]},
+            "clicks": {"type": "integer"},
+        },
+        "required": ["x", "y"],
+        "output": {
+            "clicked": {"type": "boolean"},
+            "x": {"type": "integer"},
+            "y": {"type": "integer"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "keyboard_type",
+        "name": "keyboard_type",
+        "description": (
+            "Type text into the active window (computer use). The typing goes through the "
+            "computer-use approval gate and the kill switch."
+        ),
+        "input": {"text": {"type": "string"}},
+        "required": ["text"],
+        "output": {"typed": {"type": "boolean"}, "text": {"type": "string"}, "error": {"type": "string"}},
     },
     {
         "id": "create_repository",
@@ -1126,7 +1827,11 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "include_hidden": {"type": "boolean"},
             "include_files": {"type": "boolean"},
         },
-        "output": {"tree": {"type": "string"}, "entries": {"type": "integer"}, "truncated": {"type": "boolean"}},
+        "output": {
+            "tree": {"type": "string"},
+            "entries": {"type": "integer"},
+            "truncated": {"type": "boolean"},
+        },
     },
     {
         "id": "read_files",
@@ -1151,7 +1856,11 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "max_symbols": {"type": "integer"},
         },
         "required": ["path"],
-        "output": {"symbols": {"type": "array"}, "imports": {"type": "array"}, "language": {"type": "string"}},
+        "output": {
+            "symbols": {"type": "array"},
+            "imports": {"type": "array"},
+            "language": {"type": "string"},
+        },
     },
     {
         "id": "find_symbol",
@@ -1178,7 +1887,11 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "include_hidden": {"type": "boolean"},
             "include_native": {"type": "boolean"},
         },
-        "output": {"clean": {"type": "boolean"}, "diagnostics": {"type": "array"}, "files_scanned": {"type": "integer"}},
+        "output": {
+            "clean": {"type": "boolean"},
+            "diagnostics": {"type": "array"},
+            "files_scanned": {"type": "integer"},
+        },
     },
     {
         "id": "git_diff",
@@ -1191,7 +1904,11 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "context_lines": {"type": "integer"},
             "max_chars": {"type": "integer"},
         },
-        "output": {"changed_files": {"type": "array"}, "diff": {"type": "string"}, "clean": {"type": "boolean"}},
+        "output": {
+            "changed_files": {"type": "array"},
+            "diff": {"type": "string"},
+            "clean": {"type": "boolean"},
+        },
     },
     {
         "id": "project_checks",
@@ -1265,26 +1982,43 @@ TOOL_DEFS: list[dict[str, Any]] = [
     {
         "id": "write_files",
         "name": "write_files",
-        "description": "Approval-gated all-or-nothing write of many {path, content} files; dry_run previews.",
+        "description": (
+            "Approval-gated all-or-nothing write of many {path, content} files; dry_run previews "
+            "diffs, validate (default on) refuses writes that would not parse."
+        ),
         "input": {
             "files": {"type": "array"},
             "overwrite": {"type": "boolean"},
             "create_parents": {"type": "boolean"},
             "dry_run": {"type": "boolean"},
+            "validate": {"type": "boolean"},
         },
         "required": ["files"],
-        "output": {"written": {"type": "array"}, "files_written": {"type": "integer"}, "dry_run": {"type": "boolean"}},
+        "output": {
+            "written": {"type": "array"},
+            "files_written": {"type": "integer"},
+            "dry_run": {"type": "boolean"},
+        },
     },
     {
         "id": "batch_edit_files",
         "name": "batch_edit_files",
-        "description": "Approval-gated all-or-nothing exact edits {path, old_text, new_text}; dry_run previews diffs.",
+        "description": (
+            "Approval-gated all-or-nothing edits {path, old_text, new_text}; snippets match "
+            "tolerantly (indentation, trailing whitespace, CRLF) and failures return "
+            "close_matches with line numbers. dry_run previews diffs."
+        ),
         "input": {
             "edits": {"type": "array"},
             "dry_run": {"type": "boolean"},
+            "validate": {"type": "boolean"},
         },
         "required": ["edits"],
-        "output": {"files": {"type": "array"}, "replacements": {"type": "integer"}, "dry_run": {"type": "boolean"}},
+        "output": {
+            "files": {"type": "array"},
+            "replacements": {"type": "integer"},
+            "dry_run": {"type": "boolean"},
+        },
     },
     {
         "id": "move_path",
@@ -1297,7 +2031,11 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "create_parents": {"type": "boolean"},
         },
         "required": ["source", "destination"],
-        "output": {"moved": {"type": "boolean"}, "source": {"type": "string"}, "destination": {"type": "string"}},
+        "output": {
+            "moved": {"type": "boolean"},
+            "source": {"type": "string"},
+            "destination": {"type": "string"},
+        },
     },
     {
         "id": "copy_path",
@@ -1324,7 +2062,11 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "max_files": {"type": "integer"},
         },
         "required": ["path", "confirm"],
-        "output": {"deleted": {"type": "boolean"}, "files_deleted": {"type": "integer"}, "bytes_deleted": {"type": "integer"}},
+        "output": {
+            "deleted": {"type": "boolean"},
+            "files_deleted": {"type": "integer"},
+            "bytes_deleted": {"type": "integer"},
+        },
     },
     {
         "id": "json_query",
@@ -1535,12 +2277,15 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "depth": {"type": "integer"},
             "min_weight": {"type": "number"},
             "tenant_id": {"type": "string"},
+            "query_vector": {"type": "array"},
+            "vector_weight": {"type": "number"},
         },
         "output": {
             "concept": {"type": "object"},
             "neighbors": {"type": "array"},
             "connections": {"type": "array"},
             "memories": {"type": "array"},
+            "ranker": {"type": "object"},
         },
     },
     {
@@ -1562,6 +2307,84 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "files_scanned": {"type": "integer"},
             "chunks_scanned": {"type": "integer"},
             "mode": {"type": "string"},
+        },
+    },
+    {
+        "id": "repo_search",
+        "name": "repo_search",
+        "description": (
+            "Search the workspace for the passages that answer a question and rank them "
+            "with scores. The ranking runs behind the repo-search port, so the same tool "
+            "works whether the index is TF-IDF, an embedding model or a compiled core. "
+            "Returns the matching file, the line, a snippet and the score."
+        ),
+        "input": {
+            "query": {"type": "string"},
+            "path": {
+                "type": "string",
+                "description": "Directory or file to search (workspace root by default)",
+            },
+            "limit": {"type": "integer", "description": "How many hits to return (default 5)"},
+            "max_files": {"type": "integer"},
+            "extensions": {"type": "array"},
+        },
+        "required": ["query"],
+        "output": {
+            "results": {"type": "array"},
+            "total_matches": {"type": "integer"},
+            "documents_scored": {"type": "integer"},
+            "files_scanned": {"type": "integer"},
+            "implementation": {"type": "object"},
+        },
+    },
+    {
+        "id": "graph_index",
+        "name": "graph_index",
+        "description": (
+            "Index the workspace into a term co-occurrence graph and ask it a question: "
+            "give a label and get back the labels near it, how far away they are and how "
+            "important they are. The graph is rebuilt from the files on every call, so it "
+            "never goes stale."
+        ),
+        "input": {
+            "label": {"type": "string", "description": "The concept to look up"},
+            "path": {"type": "string"},
+            "depth": {"type": "integer", "description": "How many hops to walk (0-3, default 1)"},
+            "limit": {"type": "integer"},
+            "max_files": {"type": "integer"},
+        },
+        "output": {
+            "hits": {"type": "array"},
+            "indexed_documents": {"type": "integer"},
+            "node_count": {"type": "integer"},
+            "edge_count": {"type": "integer"},
+            "implementation": {"type": "object"},
+        },
+    },
+    {
+        "id": "memory_score",
+        "name": "memory_score",
+        "description": (
+            "Rank candidate memories against a question and return their scores. Use it "
+            "to decide which remembered pieces are worth putting in front of the user. "
+            "The scoring runs behind the memory-scoring port, so the implementation can "
+            "be swapped without changing the answer shape."
+        ),
+        "input": {
+            "query": {"type": "string"},
+            "candidates": {
+                "type": "array",
+                "description": "Texts to rank, either plain strings or {'id': ..., 'text': ...}",
+            },
+            "limit": {"type": "integer"},
+            "alpha": {"type": "number", "description": "Weight of the semantic score (0 = lexical only)"},
+        },
+        "required": ["query"],
+        "output": {
+            "scored": {"type": "array"},
+            "total_matches": {"type": "integer"},
+            "candidates_scored": {"type": "integer"},
+            "implementation": {"type": "object"},
         },
     },
     {
@@ -1598,6 +2421,1005 @@ TOOL_DEFS: list[dict[str, Any]] = [
             "matches": {"type": "array"},
             "total_matches": {"type": "integer"},
             "named_groups": {"type": "boolean"},
+        },
+    },
+    {
+        "id": "blender_create_object",
+        "name": "blender_create_object",
+        "description": "Create a 3D object in Blender using bpy mesh primitives (cube, sphere, cylinder, cone, torus, monkey, plane, circle, ico_sphere, empty).",
+        "input": {
+            "object_type": {
+                "type": "string",
+                "enum": [
+                    "cube",
+                    "sphere",
+                    "cylinder",
+                    "cone",
+                    "torus",
+                    "monkey",
+                    "plane",
+                    "circle",
+                    "ico_sphere",
+                    "empty",
+                ],
+            },
+            "name": {"type": "string"},
+            "location": {"type": "array"},
+            "rotation": {"type": "array"},
+            "scale": {"type": "array"},
+            "size": {"type": "number"},
+        },
+        "required": ["object_type"],
+        "output": {
+            "object_name": {"type": "string"},
+            "object_type": {"type": "string"},
+            "location": {"type": "array"},
+            "rotation": {"type": "array"},
+            "scale": {"type": "array"},
+            "status": {"type": "string"},
+        },
+    },
+    {
+        "id": "blender_set_transform",
+        "name": "blender_set_transform",
+        "description": "Set location, rotation, and scale of an existing Blender object by name.",
+        "input": {
+            "object_name": {"type": "string"},
+            "location": {"type": "array"},
+            "rotation": {"type": "array"},
+            "scale": {"type": "array"},
+        },
+        "required": ["object_name"],
+        "output": {
+            "object_name": {"type": "string"},
+            "location": {"type": "array"},
+            "rotation": {"type": "array"},
+            "scale": {"type": "array"},
+            "status": {"type": "string"},
+        },
+    },
+    {
+        "id": "blender_set_material",
+        "name": "blender_set_material",
+        "description": "Create or assign a material with a base color to a Blender object.",
+        "input": {
+            "object_name": {"type": "string"},
+            "material_name": {"type": "string"},
+            "color": {"type": "array"},
+            "roughness": {"type": "number"},
+            "metallic": {"type": "number"},
+        },
+        "required": ["object_name", "color"],
+        "output": {
+            "object_name": {"type": "string"},
+            "material_name": {"type": "string"},
+            "color": {"type": "array"},
+            "status": {"type": "string"},
+        },
+    },
+    {
+        "id": "blender_physics_sim",
+        "name": "blender_physics_sim",
+        "description": "Add physics simulation to Blender objects (rigid body, soft body, cloth, collision) with frame range.",
+        "input": {
+            "object_name": {"type": "string"},
+            "physics_type": {
+                "type": "string",
+                "enum": ["rigid_body", "soft_body", "cloth", "collision"],
+            },
+            "frame_start": {"type": "integer"},
+            "frame_end": {"type": "integer"},
+            "mass": {"type": "number"},
+            "bounciness": {"type": "number"},
+            "friction": {"type": "number"},
+        },
+        "required": ["object_name", "physics_type"],
+        "output": {
+            "object_name": {"type": "string"},
+            "physics_type": {"type": "string"},
+            "frame_start": {"type": "integer"},
+            "frame_end": {"type": "integer"},
+            "status": {"type": "string"},
+        },
+    },
+    {
+        "id": "blender_render_scene",
+        "name": "blender_render_scene",
+        "description": "Render the current Blender scene to a PNG image file.",
+        "input": {
+            "output_path": {"type": "string"},
+            "resolution_x": {"type": "integer"},
+            "resolution_y": {"type": "integer"},
+            "samples": {"type": "integer"},
+            "engine": {"type": "string", "enum": ["EEVEE", "CYCLES"]},
+        },
+        "required": ["output_path"],
+        "output": {
+            "output_path": {"type": "string"},
+            "resolution_x": {"type": "integer"},
+            "resolution_y": {"type": "integer"},
+            "engine": {"type": "string"},
+            "status": {"type": "string"},
+        },
+    },
+    {
+        "id": "blender_inspect_blend",
+        "name": "blender_inspect_blend",
+        "description": "Inspect a .blend file: list objects, materials, meshes, cameras, lights, and scene info.",
+        "input": {
+            "blend_path": {"type": "string"},
+        },
+        "required": ["blend_path"],
+        "output": {
+            "blend_path": {"type": "string"},
+            "objects": {"type": "array"},
+            "materials": {"type": "array"},
+            "meshes": {"type": "array"},
+            "cameras": {"type": "array"},
+            "lights": {"type": "array"},
+            "scene_count": {"type": "integer"},
+            "status": {"type": "string"},
+        },
+    },
+    # ── Process Supervisor ──────────────────────────────────────────────
+    {
+        "id": "supervisor_health",
+        "name": "supervisor_health",
+        "description": "Check the health of the Nexus Process Supervisor service.",
+        "input": {
+            "base_url": {
+                "type": "string",
+                "description": "Supervisor base URL (default: http://127.0.0.1:8765)",
+            },
+        },
+        "required": [],
+        "output": {
+            "status": {"type": "string"},
+            "supervisor_pid": {"type": "integer"},
+            "uptime_seconds": {"type": "number"},
+            "active_processes": {"type": "integer"},
+            "total_spawned": {"type": "integer"},
+            "total_reaped": {"type": "integer"},
+        },
+    },
+    {
+        "id": "supervisor_spawn",
+        "name": "supervisor_spawn",
+        "description": "Spawn a new managed process via the supervisor.",
+        "input": {
+            "command": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+            "session_id": {"type": "string"},
+            "cwd": {"type": "string"},
+            "env": {"type": "object"},
+            "owner": {"type": "string"},
+            "tags": {"type": "object"},
+            "capture_logs": {"type": "boolean"},
+            "log_buffer_lines": {"type": "integer"},
+            "base_url": {
+                "type": "string",
+                "description": "Supervisor base URL (default: http://127.0.0.1:8765)",
+            },
+        },
+        "required": ["command", "session_id"],
+        "output": {
+            "pid": {"type": "integer"},
+            "status": {"type": "string"},
+            "message": {"type": "string"},
+        },
+    },
+    {
+        "id": "supervisor_list",
+        "name": "supervisor_list",
+        "description": "List all managed processes, optionally filtered by session.",
+        "input": {
+            "session_id": {"type": "string"},
+            "base_url": {
+                "type": "string",
+                "description": "Supervisor base URL (default: http://127.0.0.1:8765)",
+            },
+        },
+        "required": [],
+        "output": {
+            "processes": {"type": "array"},
+        },
+    },
+    {
+        "id": "supervisor_get",
+        "name": "supervisor_get",
+        "description": "Get process info by PID.",
+        "input": {
+            "pid": {"type": "integer"},
+            "base_url": {
+                "type": "string",
+                "description": "Supervisor base URL (default: http://127.0.0.1:8765)",
+            },
+        },
+        "required": ["pid"],
+        "output": {
+            "pid": {"type": "integer"},
+            "command": {"type": "array"},
+            "cwd": {"type": "string"},
+            "session_id": {"type": "string"},
+            "owner": {"type": "string"},
+            "status": {"type": "string"},
+            "started_at": {"type": "number"},
+            "exited_at": {"type": "number"},
+            "exit_code": {"type": "integer"},
+        },
+    },
+    {
+        "id": "supervisor_logs",
+        "name": "supervisor_logs",
+        "description": "Get rolling stdout/stderr logs for a process.",
+        "input": {
+            "pid": {"type": "integer"},
+            "max_lines": {"type": "integer"},
+            "base_url": {
+                "type": "string",
+                "description": "Supervisor base URL (default: http://127.0.0.1:8765)",
+            },
+        },
+        "required": ["pid"],
+        "output": {
+            "pid": {"type": "integer"},
+            "stdout": {"type": "array"},
+            "stderr": {"type": "array"},
+            "truncated": {"type": "boolean"},
+            "total_lines": {"type": "integer"},
+        },
+    },
+    {
+        "id": "supervisor_terminate",
+        "name": "supervisor_terminate",
+        "description": "Terminate a managed process by PID.",
+        "input": {
+            "pid": {"type": "integer"},
+            "force": {"type": "boolean"},
+            "base_url": {
+                "type": "string",
+                "description": "Supervisor base URL (default: http://127.0.0.1:8765)",
+            },
+        },
+        "required": ["pid"],
+        "output": {
+            "success": {"type": "boolean"},
+        },
+    },
+    {
+        "id": "supervisor_reap_session",
+        "name": "supervisor_reap_session",
+        "description": "Terminate all processes for a session.",
+        "input": {
+            "session_id": {"type": "string"},
+            "force": {"type": "boolean"},
+            "base_url": {
+                "type": "string",
+                "description": "Supervisor base URL (default: http://127.0.0.1:8765)",
+            },
+        },
+        "required": ["session_id"],
+        "output": {
+            "session_id": {"type": "string"},
+            "reaped_count": {"type": "integer"},
+        },
+    },
+    {
+        "id": "supervisor_reap_all",
+        "name": "supervisor_reap_all",
+        "description": "Terminate all managed processes.",
+        "input": {
+            "force": {"type": "boolean"},
+            "base_url": {
+                "type": "string",
+                "description": "Supervisor base URL (default: http://127.0.0.1:8765)",
+            },
+        },
+        "required": [],
+        "output": {
+            "reaped_count": {"type": "integer"},
+        },
+    },
+    {
+        "id": "supervisor_session_info",
+        "name": "supervisor_session_info",
+        "description": "Get session metadata.",
+        "input": {
+            "session_id": {"type": "string"},
+            "base_url": {
+                "type": "string",
+                "description": "Supervisor base URL (default: http://127.0.0.1:8765)",
+            },
+        },
+        "required": ["session_id"],
+        "output": {
+            "session_id": {"type": "string"},
+            "process_count": {"type": "integer"},
+            "running_count": {"type": "integer"},
+            "created_at": {"type": "number"},
+            "last_activity": {"type": "number"},
+            "tags": {"type": "object"},
+        },
+    },
+    # ---------------------------------------------------------------------
+    # Git writes. Read-only git_info/git_diff shipped advertised; these three
+    # handled calls but were never listed, so the model could inspect a repo
+    # and not commit the change it just made. All three require approval.
+    # ---------------------------------------------------------------------
+    {
+        "id": "git_commit",
+        "name": "git_commit",
+        "description": "Stage all changes and commit them with a message (approval required).",
+        "input": {
+            "repo_path": {"type": "string", "description": "Repository path (default: workspace root)"},
+            "message": {"type": "string", "description": "Commit message"},
+        },
+        "required": ["message"],
+        "output": {
+            "committed": {"type": "boolean"},
+            "message": {"type": "string"},
+            "output": {"type": "string"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "git_push",
+        "name": "git_push",
+        "description": "Push committed changes to a remote (approval required).",
+        "input": {
+            "repo_path": {"type": "string"},
+            "remote": {"type": "string", "description": "Remote name (default: origin)"},
+            "branch": {"type": "string", "description": "Branch (default: current)"},
+        },
+        "required": [],
+        "output": {
+            "pushed": {"type": "boolean"},
+            "remote": {"type": "string"},
+            "branch": {"type": "string"},
+            "output": {"type": "string"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "git_pull",
+        "name": "git_pull",
+        "description": "Pull a remote branch into the local repository (approval required; rewrites the working tree).",
+        "input": {
+            "repo_path": {"type": "string"},
+            "remote": {"type": "string"},
+            "branch": {"type": "string"},
+        },
+        "required": [],
+        "output": {
+            "pulled": {"type": "boolean"},
+            "remote": {"type": "string"},
+            "branch": {"type": "string"},
+            "output": {"type": "string"},
+            "error": {"type": "string"},
+        },
+    },
+    # ---------------------------------------------------------------------
+    # Math engine
+    # ---------------------------------------------------------------------
+    {
+        "id": "math_symbolic",
+        "name": "math_symbolic",
+        "description": (
+            "Exact symbolic math via sympy: simplify, expand, factor, solve, differentiate, "
+            "integrate, series, limit, fourier, laplace."
+        ),
+        "input": {
+            "operation": {
+                "type": "string",
+                "enum": [
+                    "simplify",
+                    "expand",
+                    "factor",
+                    "solve",
+                    "differentiate",
+                    "integrate",
+                    "series",
+                    "limit",
+                    "fourier",
+                    "laplace",
+                ],
+            },
+            "expression": {"type": "string", "description": "Expression or equation, e.g. 'x**3 - 2*x'"},
+            "variable": {"type": "string", "description": "Variable name (default: x)"},
+            "order": {"type": "integer", "description": "Derivative or series order"},
+            "limits": {"type": "array", "description": "[lower, upper] for definite integrals"},
+            "point": {"type": "number", "description": "Expansion or limit point"},
+            "dir": {"type": "string", "description": "'+' or '-' for one-sided limits"},
+        },
+        "required": ["expression"],
+        "output": {
+            "result": {"type": "string"},
+            "steps": {"type": "array"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "math_numeric",
+        "name": "math_numeric",
+        "description": (
+            "Numerical math: quadrature, numerical differentiation, minimization, root finding, "
+            "and linear algebra (eig, svd, qr, solve, lstsq)."
+        ),
+        "input": {
+            "operation": {
+                "type": "string",
+                "enum": ["integrate", "differentiate", "optimize", "root_find", "linear_algebra"],
+            },
+            "function": {"type": "string", "description": "Expression in x, e.g. 'x**2'"},
+            "a": {"type": "number", "description": "Lower bound"},
+            "b": {"type": "number", "description": "Upper bound (or RHS vector for linear_algebra)"},
+            "x": {"type": "number", "description": "Evaluation point"},
+            "order": {"type": "integer"},
+            "x0": {"type": "array", "description": "Initial guess"},
+            "method": {"type": "string", "description": "quad, BFGS, hybr, ..."},
+            "matrix": {"type": "array", "description": "2D matrix for linear_algebra"},
+            "routine": {"type": "string", "enum": ["eig", "svd", "qr", "solve", "lstsq"]},
+        },
+        "required": [],
+        "output": {
+            "result": {"type": "any"},
+            "error_estimate": {"type": "number", "description": "Quadrature error estimate, not a failure"},
+            "converged": {"type": "boolean"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "math_geometry",
+        "name": "math_geometry",
+        "description": "Geometric algebra: build vectors and rotors, rotate them, and report norms.",
+        "input": {
+            "operation": {"type": "string", "enum": ["vector", "rotor", "rotate", "norm", "distance"]},
+            "components": {"type": "array", "description": "Vector components"},
+            "vector": {"type": "array", "description": "Vector to rotate"},
+            "angle": {"type": "number", "description": "Rotation angle in radians"},
+            "axis": {"type": "array", "description": "Rotation axis"},
+            "a": {"type": "array", "description": "First point for distance"},
+            "b": {"type": "array", "description": "Second point for distance"},
+        },
+        "required": [],
+        "output": {"result": {"type": "any"}, "error": {"type": "string"}},
+    },
+    {
+        "id": "math_theorem",
+        "name": "math_theorem",
+        "description": (
+            "Prove a formal theorem through an external backend (lean4, z3, coq). "
+            "Returns an explicit error when the backend binary is not installed."
+        ),
+        "input": {
+            "theorem": {"type": "string", "description": "Theorem statement"},
+            "backend": {"type": "string", "description": "lean4, z3, or coq"},
+            "tactics": {"type": "array", "description": "Tactic hints"},
+        },
+        "required": ["theorem"],
+        "output": {
+            "success": {"type": "boolean"},
+            "proof": {"type": "string"},
+            "error": {"type": "string"},
+            "time_elapsed": {"type": "number"},
+        },
+    },
+    {
+        "id": "math_autodiff",
+        "name": "math_autodiff",
+        "description": (
+            "Automatic differentiation over x: grad, value_and_grad, jacobian, hessian, vmap, jit. "
+            "grad/hessian need a scalar function such as '(x**2).sum()'."
+        ),
+        "input": {
+            "operation": {
+                "type": "string",
+                "enum": ["grad", "value_and_grad", "jacobian", "hessian", "vmap", "jit"],
+            },
+            "function": {"type": "string", "description": "Expression in x"},
+            "x": {"type": "array", "description": "Evaluation point"},
+            "xs": {"type": "array", "description": "Batch for vmap"},
+            "argnum": {"type": "integer"},
+        },
+        "required": ["function"],
+        "output": {"result": {"type": "any"}, "gradient": {"type": "array"}, "error": {"type": "string"}},
+    },
+    {
+        "id": "math_optimize",
+        "name": "math_optimize",
+        "description": "Minimize a scalar function or find a root, with optional bounds and constraints.",
+        "input": {
+            "operation": {"type": "string", "enum": ["minimize", "root_find"]},
+            "function": {"type": "string", "description": "Expression in x, e.g. 'np.sum(x**2)'"},
+            "x0": {"type": "array", "description": "Initial guess"},
+            "method": {"type": "string"},
+            "bounds": {"type": "array"},
+            "constraints": {"type": "array"},
+        },
+        "required": ["function"],
+        "output": {
+            "x": {"type": "array"},
+            "fun": {"type": "number"},
+            "success": {"type": "boolean"},
+            "error": {"type": "string"},
+        },
+    },
+    # ---------------------------------------------------------------------
+    # Physics engine
+    # ---------------------------------------------------------------------
+    {
+        "id": "physics_classical",
+        "name": "physics_classical",
+        "description": "Classical mechanics: simulate a harmonic oscillator or a Kepler orbit.",
+        "input": {
+            "operation": {"type": "string", "enum": ["harmonic_oscillator", "kepler"]},
+            "k": {"type": "number", "description": "Spring constant (harmonic oscillator)"},
+            "m": {"type": "number"},
+            "q0": {"type": "array", "description": "Initial positions"},
+            "p0": {"type": "array", "description": "Initial momenta"},
+            "dt": {"type": "number"},
+            "steps": {"type": "integer"},
+            "GM": {"type": "number"},
+        },
+        "required": [],
+        "output": {
+            "positions": {"type": "array"},
+            "momenta": {"type": "array"},
+            "times": {"type": "array"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "physics_integrate",
+        "name": "physics_integrate",
+        "description": (
+            "Symplectic integration of a phase-space system. 'initial' is [q..., p...] and "
+            "dqdt/dpdt are expressions in q and p."
+        ),
+        "input": {
+            "method": {
+                "type": "string",
+                "enum": ["symplectic_euler", "verlet", "leapfrog", "rk4", "rk45", "symplectic_rk"],
+            },
+            "dqdt": {"type": "string", "description": "Expression for dq/dt (default: p)"},
+            "dpdt": {"type": "string", "description": "Expression for dp/dt (default: -q)"},
+            "initial": {"type": "array", "description": "[q..., p...] state vector"},
+            "dt": {"type": "number"},
+            "steps": {"type": "integer"},
+        },
+        "required": ["initial"],
+        "output": {"trajectory": {"type": "array"}, "error": {"type": "string"}},
+    },
+    {
+        "id": "physics_rigid_body",
+        "name": "physics_rigid_body",
+        "description": "Create a rigid body and return its mass and inertia tensor (sphere or box).",
+        "input": {
+            "operation": {"type": "string", "enum": ["create"]},
+            "mass": {"type": "number"},
+            "shape": {"type": "string", "enum": ["sphere", "box"]},
+            "radius": {"type": "number"},
+            "extents": {"type": "array", "description": "Box extents [x, y, z]"},
+        },
+        "required": [],
+        "output": {
+            "mass": {"type": "number"},
+            "shape": {"type": "string"},
+            "inertia": {"type": "object"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "physics_diff",
+        "name": "physics_diff",
+        "description": "Differentiable physics: simulate a damped oscillator, optimise a trajectory, or solve inverse dynamics.",
+        "input": {
+            "operation": {"type": "string", "enum": ["simulate", "optimize", "inverse_dynamics"]},
+            "q0": {"type": "array"},
+            "v0": {"type": "array"},
+            "target": {"type": "array"},
+            "dt": {"type": "number"},
+            "steps": {"type": "integer"},
+            "k": {"type": "number"},
+            "c": {"type": "number"},
+            "m": {"type": "number"},
+            "lr": {"type": "number"},
+            "iterations": {"type": "integer"},
+            "q": {"type": "array"},
+            "v": {"type": "array"},
+            "a": {"type": "array"},
+        },
+        "required": [],
+        "output": {
+            "trajectory": {"type": "array"},
+            "final_state": {"type": "object"},
+            "error": {"type": "string"},
+        },
+    },
+    # ---------------------------------------------------------------------
+    # Reasoning engine
+    # ---------------------------------------------------------------------
+    {
+        "id": "reasoning_logic",
+        "name": "reasoning_logic",
+        "description": (
+            "Formal proof through an external backend (lean4, z3, coq). Returns an explicit "
+            "error when the backend binary is not installed."
+        ),
+        "input": {
+            "operation": {"type": "string", "enum": ["prove", "verify"]},
+            "theorem": {"type": "string"},
+            "proof": {"type": "string"},
+            "backend": {"type": "string"},
+            "tactics": {"type": "array"},
+        },
+        "required": [],
+        "output": {"status": {"type": "string"}, "proof": {"type": "string"}, "error": {"type": "string"}},
+    },
+    {
+        "id": "reasoning_probabilistic",
+        "name": "reasoning_probabilistic",
+        "description": (
+            "Discrete Bayesian network: forward sampling and evidence-conditioned posteriors via "
+            "rejection sampling. Root nodes take probs [p_false, p_true]; child nodes map a "
+            "comma-joined parent assignment (e.g. 'true,false') to [p_false, p_true]."
+        ),
+        "input": {
+            "operation": {"type": "string", "enum": ["create_network", "sample", "infer"]},
+            "nodes": {"type": "object", "description": "node -> {probs | parents + probs}"},
+            "edges": {"type": "array", "description": "[[parent, child], ...]"},
+            "evidence": {"type": "object", "description": "node -> boolean"},
+            "query": {"type": "string", "description": "Node whose posterior to report"},
+            "num_samples": {"type": "integer"},
+            "seed": {"type": "integer"},
+        },
+        "required": ["nodes"],
+        "output": {
+            "probabilities": {"type": "object"},
+            "posterior": {"type": "object"},
+            "counts": {"type": "object"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "reasoning_causal",
+        "name": "reasoning_causal",
+        "description": (
+            "Structural causal models: create a graph and model with equations in parent names, "
+            "then intervene, sample, or analyse mediation."
+        ),
+        "input": {
+            "operation": {
+                "type": "string",
+                "enum": ["create_graph", "create_model", "intervene", "sample", "mediate", "counterfactual"],
+            },
+            "name": {"type": "string", "description": "Graph or model name (default: default)"},
+            "graph": {"type": "string", "description": "Existing graph name"},
+            "model": {"type": "string", "description": "Existing model name"},
+            "nodes": {"type": "array"},
+            "edges": {"type": "array"},
+            "equations": {
+                "type": "object",
+                "description": "node -> expression in parent names and 'noise', e.g. {'y': '2*x + noise'}",
+            },
+            "noise": {"type": "object", "description": "node -> {std}"},
+            "interventions": {"type": "object"},
+            "treatment": {"type": "string"},
+            "outcome": {"type": "string"},
+            "mediator": {"type": "string"},
+            "target": {"type": "string"},
+            "n": {"type": "integer"},
+        },
+        "required": [],
+        "output": {"model": {"type": "string"}, "summary": {"type": "object"}, "error": {"type": "string"}},
+    },
+    {
+        "id": "reasoning_symbolic",
+        "name": "reasoning_symbolic",
+        "description": (
+            "Rule-driven symbolic rewriting with an inspectable step trace: simplify, expand, "
+            "factor, differentiate, integrate, solve, solve_system, prove_identity."
+        ),
+        "input": {
+            "operation": {
+                "type": "string",
+                "enum": [
+                    "simplify",
+                    "expand",
+                    "factor",
+                    "differentiate",
+                    "integrate",
+                    "solve",
+                    "solve_system",
+                    "prove_identity",
+                ],
+            },
+            "expression": {"type": "string"},
+            "equation": {"type": "string"},
+            "equations": {"type": "array"},
+            "variables": {"type": "array"},
+            "variable": {"type": "string"},
+            "order": {"type": "integer"},
+            "limits": {"type": "array"},
+            "lhs": {"type": "string"},
+            "rhs": {"type": "string"},
+            "max_steps": {"type": "integer"},
+        },
+        "required": [],
+        "output": {
+            "result": {"type": "string"},
+            "steps": {"type": "array"},
+            "proved": {"type": "boolean"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "rea",
+        "name": "rea",
+        "description": (
+            "Reverse-engineer a local or shipped artifact with the vendored REA CLI: native binaries, "
+            "Electron/JavaScript bundles, .NET assemblies, Android APKs, firmware, SQLite databases and "
+            "evidence bundles. Read-only commands only; returns bounded JSON evidence and the argv it ran. "
+            "Start with command='capabilities' when the host's providers are unknown."
+        ),
+        "input": {
+            "command": {"type": "string"},
+            "path": {"type": "string"},
+            "args": {"type": "array"},
+            "timeout": {"type": "integer"},
+            "max_output_chars": {"type": "integer"},
+        },
+        "required": ["command"],
+        "output": {
+            "command": {"type": "string"},
+            "ok": {"type": "boolean"},
+            "returncode": {"type": "integer"},
+            "stdout": {"type": "string"},
+            "stderr": {"type": "string"},
+            "truncated": {"type": "boolean"},
+            "duration_ms": {"type": "integer"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "rea_mcp",
+        "name": "rea_mcp",
+        "description": (
+            "Call any of REA's 207 MCP tools through the vendored REA server: deep binary/native "
+            "analysis, Electron and JavaScript bundles, Android/ADB, browser CDP observation "
+            "(list_browser_targets, inspect_web_page, analyze_web_bundle, observe_web_session, "
+            "capture_web_screenshot, discover_webmcp_tools), evidence bundles, comparisons and "
+            "reconstruction checks. Omit tool to list the catalog (query filters it). Read-only "
+            "tools run directly; tools that write files, drive processes or change the target "
+            "require allow_mutation=true."
+        ),
+        "input": {
+            "tool": {"type": "string"},
+            "arguments": {"type": "object"},
+            "query": {"type": "string"},
+            "allow_mutation": {"type": "boolean"},
+            "timeout": {"type": "integer"},
+            "max_output_chars": {"type": "integer"},
+        },
+        "required": [],
+        "output": {
+            "tool": {"type": "string"},
+            "ok": {"type": "boolean"},
+            "count": {"type": "integer"},
+            "tools": {"type": "array"},
+            "result": {"type": "any"},
+            "text": {"type": "string"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "blueprint_save",
+        "name": "blueprint_save",
+        "description": (
+            "Remember a reusable recipe for a large or quality-critical change: goal, ordered steps, "
+            "files, verification commands and the tools that made it work. Stored once by content hash "
+            "in the shared agent memory, so the same blueprint is never duplicated."
+        ),
+        "input": {
+            "title": {"type": "string"},
+            "goal": {"type": "string"},
+            "steps": {"type": "array"},
+            "files": {"type": "array"},
+            "verify": {"type": "array"},
+            "tools": {"type": "array"},
+            "tags": {"type": "string"},
+            "agent": {"type": "string"},
+            "notes": {"type": "string"},
+        },
+        "required": ["title", "goal"],
+        "output": {
+            "id": {"type": "string"},
+            "created": {"type": "boolean"},
+            "tags": {"type": "array"},
+            "blueprint": {"type": "string"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "blueprint_query",
+        "name": "blueprint_query",
+        "description": (
+            "Recall stored blueprints before starting similar work, so a proven approach is replayed "
+            "instead of re-derived. Falls back to the most recent blueprints when no keyword matches."
+        ),
+        "input": {
+            "query": {"type": "string"},
+            "k": {"type": "integer"},
+        },
+        "required": ["query"],
+        "output": {
+            "count": {"type": "integer"},
+            "blueprints": {"type": "array"},
+            "hint": {"type": "string"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "trust_gate",
+        "name": "trust_gate",
+        "description": (
+            "Build and verify a trust certificate for a proposed file change. The V0 static cheat "
+            "filter refutes cheap edits (deleted asserts, weakened guards, constant returns, edited "
+            "tests) in microseconds; the V2 stage hands every division to an SMT solver, which either "
+            "proves the divisor nonzero under the guards on that path or returns a concrete input that "
+            "makes it zero; run_tests adds the V6 pytest oracle. Returns a canonical, digest-addressed "
+            "certificate that either commits (PROVED) or names exactly what refuted it. Call it before "
+            "claiming a change is done, and quote the digest as the evidence. Pass actor=<plugin id> to "
+            "pin that plugin to the verdict: a REFUTED or UNKNOWN result then sticks and cannot be "
+            "promoted away by evidence, by the plugin, or by a learner."
+        ),
+        "input": {
+            "path": {"type": "string"},
+            "before": {"type": "string"},
+            "after": {"type": "string"},
+            "run_tests": {"type": "boolean"},
+            "test_targets": {"type": "string"},
+            "prove": {"type": "boolean"},
+            "sign": {"type": "boolean"},
+            "signed": {"type": "string"},
+            "actor": {"type": "string"},
+        },
+        "required": ["path"],
+        "output": {
+            "path": {"type": "string"},
+            "status": {"type": "string"},
+            "committable": {"type": "boolean"},
+            "digest": {"type": "string"},
+            "findings": {"type": "array"},
+            "obligations": {"type": "array"},
+            "certificate": {"type": "object"},
+            "smt": {"type": "object"},
+            "signed": {"type": "object"},
+            "trust": {"type": "object"},
+            "verified": {"type": "boolean"},
+            "tests": {"type": "object"},
+            "summary": {"type": "string"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "ledger_append",
+        "name": "ledger_append",
+        "description": (
+            "Append an immutable, content-addressed state to the workspace ledger: what you tried, "
+            "what it cost, and which run/branch observed it. Identical content collapses to one row, "
+            "so it is safe to append the same state again. Use parent_hash to record that this state "
+            "replaces an earlier one instead of editing history."
+        ),
+        "input": {
+            "kind": {"type": "string"},
+            "payload": {"type": "object"},
+            "parent_hash": {"type": "string"},
+            "scale": {"type": "integer"},
+            "eta_cog": {"type": "number"},
+            "run_id": {"type": "string"},
+            "agent_id": {"type": "string"},
+            "branch_id": {"type": "string"},
+            "db_path": {"type": "string"},
+            "verify_smt": {
+                "type": "boolean",
+                "description": "Gate code payloads through Z3 arithmetic proof verification before appending.",
+            },
+        },
+        "required": ["kind"],
+        "output": {
+            "hash": {"type": "string"},
+            "short": {"type": "string"},
+            "deduplicated": {"type": "boolean"},
+            "records": {"type": "integer"},
+            "wal_seq": {"type": "integer"},
+            "wal_merkle_root": {"type": "string"},
+            "proof_status": {"type": "string"},
+            "proof_digest": {"type": "string"},
+            "db_path": {"type": "string"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "ledger_recall",
+        "name": "ledger_recall",
+        "description": (
+            "Read the workspace ledger instead of re-reading your own transcript: the latest states "
+            "of a kind, the parent chain of one state, a run's chronological receipts, store "
+            "totals, or mode='wal_verify' to verify the sibling Cognitive WAL hash chain and "
+            "generate Merkle inclusion proofs."
+        ),
+        "input": {
+            "mode": {"type": "string"},
+            "kind": {"type": "string"},
+            "hash": {"type": "string"},
+            "run_id": {"type": "string"},
+            "limit": {"type": "integer"},
+            "min_eta": {"type": "number"},
+            "scale": {"type": "integer"},
+            "proof_for_seq": {"type": "integer"},
+            "db_path": {"type": "string"},
+        },
+        "required": [],
+        "output": {
+            "mode": {"type": "string"},
+            "records": {"type": "array"},
+            "lineage": {"type": "array"},
+            "trace": {"type": "object"},
+            "stats": {"type": "object"},
+            "count": {"type": "integer"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "repo_coupling",
+        "name": "repo_coupling",
+        "description": (
+            "Measure how entangled a change is with the rest of a repository before patching it. "
+            "Parses imports and calls into a coupling matrix, then reports spectral entropy, "
+            "truncation error at a bond dimension, and the most coupled entities. Area law means a "
+            "local patch is a reasonable plan; volume law means it is not, and the truncation number "
+            "is the measured price of pretending otherwise."
+        ),
+        "input": {
+            "root": {"type": "string"},
+            "constraints": {"type": "array"},
+            "chi_max": {"type": "integer"},
+            "tau": {"type": "number"},
+            "max_files": {"type": "integer"},
+            "max_entities": {"type": "integer"},
+        },
+        "required": [],
+        "output": {
+            "root": {"type": "string"},
+            "summary": {"type": "string"},
+            "shape": {"type": "array"},
+            "density": {"type": "number"},
+            "fingerprint": {"type": "string"},
+            "entanglement": {"type": "object"},
+            "top_rows": {"type": "array"},
+            "top_cols": {"type": "array"},
+            "files": {"type": "integer"},
+            "syntax_errors": {"type": "array"},
+            "truncated": {"type": "boolean"},
+            "error": {"type": "string"},
+        },
+    },
+    {
+        "id": "use_skill",
+        "name": "use_skill",
+        "description": (
+            "Load the full instructions for an operator-installed skill by exact name. "
+            "Available skill names and short descriptions appear in the system prompt; "
+            "call this only when a skill is relevant to the current task."
+        ),
+        "input": {"name": {"type": "string"}},
+        "required": ["name"],
+        "output": {
+            "name": {"type": "string"},
+            "instructions": {"type": "string"},
+            "allowed_tools": {"type": "array"},
+            "available_skills": {"type": "array"},
+            "error": {"type": "string"},
         },
     },
 ]
@@ -1688,13 +3510,155 @@ class _DuckDuckGoResultsParser(HTMLParser):
         return self.results
 
 
+class _DuckDuckGoLiteParser(HTMLParser):
+    """Parser for DuckDuckGo Lite (lite.duckduckgo.com) results.
+
+    Lite uses a simple table structure with links in <td> elements.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.results: list[dict[str, str]] = []
+        self._in_table = False
+        self._in_td = False
+        self._current_link: dict[str, str] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr = {key.lower(): value or "" for key, value in attrs}
+        if tag == "table":
+            self._in_table = True
+        elif tag == "td" and self._in_table:
+            self._in_td = True
+        elif tag == "a" and self._in_td:
+            href = attr.get("href", "")
+            if href and not href.startswith("//duckduckgo.com/l/?uddg=") and "duckduckgo.com" not in href:
+                self._current_link = {
+                    "title": "",
+                    "url": _decode_duckduckgo_url(href),
+                    "snippet": "",
+                }
+
+    def handle_data(self, data: str) -> None:
+        if self._current_link:
+            self._current_link["title"] = _clean_extracted_text(data.strip())
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a" and self._current_link:
+            if self._current_link.get("title") and self._current_link.get("url"):
+                self.results.append(self._current_link)
+            self._current_link = None
+        elif tag == "td":
+            self._in_td = False
+        elif tag == "table":
+            self._in_table = False
+
+    def finish(self) -> list[dict[str, str]]:
+        return self.results
+
+
+class _DuckDuckGoAPIParser:
+    """Parser for DuckDuckGo API (api.duckduckgo.com) JSON results.
+
+    The API returns JSON with fields like Abstract, AbstractText, AbstractURL,
+    RelatedTopics (list of dicts with Text and FirstURL), and Results.
+    """
+
+    def parse(self, body: str, max_results: int) -> list[dict[str, str]]:
+        import json as _json
+
+        results: list[dict[str, str]] = []
+        seen: set[str] = set()
+
+        try:
+            data = _json.loads(body)
+        except (_json.JSONDecodeError, ValueError):
+            return results
+
+        # Add Abstract as first result if present
+        abstract = data.get("Abstract") or data.get("AbstractText")
+        abstract_url = data.get("AbstractURL")
+        if abstract and abstract_url:
+            key = abstract_url or abstract
+            if key not in seen:
+                seen.add(key)
+                results.append(
+                    {
+                        "title": _clean_extracted_text(abstract[:200]),
+                        "url": abstract_url,
+                        "snippet": _clean_extracted_text(abstract[:300]),
+                    }
+                )
+
+        # Parse RelatedTopics
+        for topic in data.get("RelatedTopics", []):
+            if not isinstance(topic, dict):
+                continue
+            text = topic.get("Text", "")
+            url = topic.get("FirstURL", "")
+            if text and url:
+                key = url
+                if key not in seen:
+                    seen.add(key)
+                    # Extract title from Text (before " - " or " -> ")
+                    title = text.split(" - ")[0].split(" -> ")[0].strip()
+                    snippet = text[:300]
+                    results.append(
+                        {
+                            "title": _clean_extracted_text(title),
+                            "url": url,
+                            "snippet": _clean_extracted_text(snippet),
+                        }
+                    )
+                    if len(results) >= max_results:
+                        break
+
+        # Parse Results (sometimes present)
+        for item in data.get("Results", []):
+            if not isinstance(item, dict):
+                continue
+            text = item.get("Text", "")
+            url = item.get("FirstURL", "")
+            if text and url:
+                key = url
+                if key not in seen:
+                    seen.add(key)
+                    title = text.split(" - ")[0].split(" -> ")[0].strip()
+                    results.append(
+                        {
+                            "title": _clean_extracted_text(title),
+                            "url": url,
+                            "snippet": _clean_extracted_text(text[:300]),
+                        }
+                    )
+                    if len(results) >= max_results:
+                        break
+
+        return results
+
+
 class _ReadableHTMLParser(HTMLParser):
     """Extract title, readable text, and links without executing page code."""
 
     _SKIP_TAGS = {"script", "style", "noscript", "svg", "canvas", "iframe"}
     _BLOCK_TAGS = {
-        "article", "blockquote", "br", "div", "footer", "h1", "h2", "h3", "h4",
-        "h5", "h6", "header", "li", "main", "p", "pre", "section", "tr",
+        "article",
+        "blockquote",
+        "br",
+        "div",
+        "footer",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "header",
+        "li",
+        "main",
+        "p",
+        "pre",
+        "section",
+        "tr",
     }
 
     def __init__(self, base_url: str) -> None:
@@ -1766,7 +3730,9 @@ def _extract_readable_html(raw: str, final_url: str) -> tuple[str, str, list[dic
         parser.feed(raw)
         parser.close()
     except Exception:
-        fallback = re.sub(r"<script[^>]*>.*?</script>|<style[^>]*>.*?</style>", "", raw, flags=re.DOTALL | re.I)
+        fallback = re.sub(
+            r"<script[^>]*>.*?</script>|<style[^>]*>.*?</style>", "", raw, flags=re.DOTALL | re.I
+        )
         fallback = re.sub(r"<[^>]+>", " ", fallback)
         return "", _clean_extracted_text(fallback), []
 
@@ -1785,54 +3751,264 @@ def _extract_readable_html(raw: str, final_url: str) -> tuple[str, str, list[dic
 # ── Native handlers ─────────────────────────────────────────────────────
 
 
-async def _web_search(params: dict[str, Any]) -> dict[str, Any]:
-    query = str(params.get("query") or "").strip()
-    if not query:
-        return {"query": "", "results": [], "source": "duckduckgo_html", "error": "query is required"}
+def _categorize_duckduckgo_error(status: int, body: str) -> dict[str, Any]:
+    """Classify a DuckDuckGo response into an actionable error category.
 
-    max_results = _clamp_int(params.get("max_results"), 5, 1, 10)
-    url = f"https://html.duckduckgo.com/html/?q={quote_plus(query)}"
-    try:
-        response = await asyncio.to_thread(
-            safe_http_fetch_detailed,
-            url,
-            headers={"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
-            timeout=8.0,
-            max_bytes=750_000,
-        )
-    except Exception as exc:
-        # Never fabricate findings. An unreachable search provider is useful
-        # information; an invented “indexed consensus” is not.
+    Returns ``{category, recoverable, suggested_fix, message}`` so the ReAct
+    loop can self-correct instead of repeating the same failing call.
+    """
+    lower = (body or "").lower()
+    if status in (429, 503):
         return {
-            "query": query,
-            "results": [],
-            "source": "duckduckgo_html",
-            "error": f"Search request failed: {exc}",
+            "category": "rate_limit",
+            "recoverable": True,
+            "suggested_fix": "wait and retry with a lighter endpoint",
+            "message": f"DuckDuckGo rate-limited or overloaded (HTTP {status}).",
         }
-
-    status = int(response["status"])
+    if status == 403:
+        return {
+            "category": "forbidden",
+            "recoverable": True,
+            "suggested_fix": "switch to searxng or lite DuckDuckGo",
+            "message": "DuckDuckGo blocked the html endpoint (HTTP 403).",
+        }
+    if status >= 500:
+        return {
+            "category": "server_error",
+            "recoverable": True,
+            "suggested_fix": "retry the request or switch to searxng",
+            "message": f"DuckDuckGo server error (HTTP {status}).",
+        }
+    if "captcha" in lower or "captcha" in (body or ""):
+        return {
+            "category": "captcha",
+            "recoverable": False,
+            "suggested_fix": "switch to searxng or use a different search query",
+            "message": "DuckDuckGo presented a CAPTCHA challenge.",
+        }
+    if "unusual traffic" in lower or "automated" in lower:
+        return {
+            "category": "bot_detection",
+            "recoverable": True,
+            "suggested_fix": "switch to searxng or lite DuckDuckGo",
+            "message": "DuckDuckGo detected automated traffic.",
+        }
     if status >= 400:
         return {
-            "query": query,
-            "results": [],
-            "source": "duckduckgo_html",
-            "error": f"DuckDuckGo returned HTTP {status}",
+            "category": "http_error",
+            "recoverable": True,
+            "suggested_fix": "switch to searxng or lite DuckDuckGo",
+            "message": f"DuckDuckGo returned HTTP {status}.",
+        }
+    return {
+        "category": "unknown",
+        "recoverable": True,
+        "suggested_fix": "retry the request or switch to searxng",
+        "message": f"DuckDuckGo request failed (HTTP {status}).",
+    }
+
+
+def _categorize_searxng_error(status: int, body: str) -> dict[str, Any]:
+    """Classify a SearXNG response into an actionable error category."""
+    if status in (429, 503):
+        return {
+            "category": "rate_limit",
+            "recoverable": True,
+            "suggested_fix": "wait and retry the searxng request",
+            "message": f"SearXNG rate-limited or overloaded (HTTP {status}).",
+        }
+    if status == 403:
+        return {
+            "category": "forbidden",
+            "recoverable": False,
+            "suggested_fix": "check searxng API key or instance access",
+            "message": "SearXNG blocked the request (HTTP 403).",
+        }
+    if status >= 500:
+        return {
+            "category": "server_error",
+            "recoverable": True,
+            "suggested_fix": "retry the searxng request",
+            "message": f"SearXNG server error (HTTP {status}).",
+        }
+    if status >= 400:
+        return {
+            "category": "http_error",
+            "recoverable": False,
+            "suggested_fix": "check searxng instance URL and configuration",
+            "message": f"SearXNG returned HTTP {status}.",
+        }
+    return {
+        "category": "unknown",
+        "recoverable": True,
+        "suggested_fix": "retry the searxng request",
+        "message": f"SearXNG request failed (HTTP {status}).",
+    }
+
+
+# Public SearXNG instances to try as fallback (may have rate limits or CAPTCHAs).
+# The list lives in searxng_instances so the resolver and the fetch chain agree
+# on what counts as a public mirror.
+_PUBLIC_SEARXNG_INSTANCES = PUBLIC_SEARXNG_INSTANCES
+
+
+async def _fetch_searxng(
+    query: str,
+    max_results: int,
+    instances: list[SearxngInstance] | None = None,
+    *,
+    language: str | None = None,
+    time_range: str | None = None,
+    safe_search: bool | None = None,
+    categories: str | None = None,
+) -> dict[str, Any]:
+    """Fetch results from a SearXNG instance for advanced OSINT.
+
+    Returns ``{response, error, endpoint, source}``. ``response`` is the raw
+    ``safe_http_fetch_detailed`` result when successful; ``error`` is a
+    categorized error dict when it failed; ``source`` is always ``"searxng"``
+    so callers know to parse the body as JSON rather than HTML.
+
+    Tries the operator's private instances first, then the public mirrors. A
+    private instance may be local (127.0.0.1 / LAN), so it keeps the SSRF
+    guard relaxed; the public mirrors keep the guard active.
+
+    Optional filters (language, time_range, safe_search, categories) are only
+    appended to the query string when explicitly supplied, so the default URL
+    stays stable for operators and mirrors.
+    """
+    candidates = resolve_instances() if instances is None else instances
+    instances_to_try = [(i.url, i.api_key, i.kind) for i in candidates]
+
+    if not instances_to_try:
+        return {
+            "response": None,
+            "error": {
+                "category": "not_configured",
+                "recoverable": False,
+                "suggested_fix": "set SEARXNG_URL environment variable",
+                "message": "SearXNG instance not configured and no public instances available.",
+            },
+            "endpoint": None,
+            "source": "searxng",
         }
 
-    parser = _DuckDuckGoResultsParser()
-    try:
-        parser.feed(str(response["body"]))
-        parser.close()
-        parsed_results = parser.finish()
-    except Exception:
-        parsed_results = []
+    query_parts = [f"q={quote_plus(query)}", "format=json"]
+    if language is None:
+        query_parts.append("language=en")
+    elif language.strip() and language.strip().lower() != "auto":
+        query_parts.append(f"language={quote_plus(language.strip())}")
+    query_parts.append(f"categories={quote_plus((categories or '').strip() or 'general')}")
+    if time_range:
+        query_parts.append(f"time_range={quote_plus(time_range.strip().lower())}")
+    if safe_search is not None:
+        query_parts.append(f"safesearch={2 if safe_search else 0}")
+    search_query = "&".join(query_parts)
 
+    last_error = None
+    for base_url, api_key, instance_type in instances_to_try:
+        url = f"{base_url.rstrip('/')}/search?{search_query}"
+        headers: dict[str, str] = {"Accept": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+
+        # A private instance is explicitly trusted by the operator, so it may
+        # be local (127.0.0.1 / LAN). Public fallbacks keep SSRF checks active.
+        allow_local = instance_type == PRIVATE
+
+        try:
+            response = await asyncio.to_thread(
+                safe_http_fetch_detailed,
+                url,
+                headers=headers,
+                timeout=10.0,
+                allow_local=allow_local,
+                max_bytes=1_000_000,
+            )
+        except Exception as exc:
+            last_error = {
+                "category": "network",
+                "recoverable": True,
+                "suggested_fix": "check searxng instance connectivity",
+                "message": f"SearXNG request failed: {exc}",
+            }
+            continue
+
+        status = int(response["status"])
+        body = str(response.get("body") or "")
+        if status < 400:
+            is_json, has_results = _searxng_body_state(body)
+            if is_json and has_results:
+                return {
+                    "response": response,
+                    "error": None,
+                    "endpoint": url,
+                    "source": "searxng",
+                }
+            # A 200 that is not a usable answer - an empty result set, a
+            # CAPTCHA page, or json format disabled - is a failure of *this*
+            # instance only. Keep walking the candidate list instead of
+            # letting one bad instance end the whole search.
+            if is_json:
+                last_error = {
+                    "category": "empty_results",
+                    "recoverable": True,
+                    "suggested_fix": "check the SearXNG instance is returning the json format",
+                    "message": "The SearXNG instance returned no usable results.",
+                    "endpoint": url,
+                }
+            elif _is_challenge_page(body):
+                last_error = {
+                    "category": "bot_detection",
+                    "recoverable": True,
+                    "suggested_fix": "check the SearXNG instance for bot protection",
+                    "message": "The SearXNG instance returned a CAPTCHA/bot challenge page.",
+                    "endpoint": url,
+                }
+            else:
+                last_error = {
+                    "category": "invalid_response",
+                    "recoverable": True,
+                    "suggested_fix": "check the SearXNG instance is returning the json format",
+                    "message": "The SearXNG instance returned a non-json response.",
+                    "endpoint": url,
+                }
+            continue
+
+        last_error = _categorize_searxng_error(status, body)
+        last_error["endpoint"] = url
+        # Continue to next instance on recoverable errors
+
+    return {
+        "response": None,
+        "source": "searxng",
+        "error": last_error
+        or {
+            "category": "all_instances_failed",
+            "recoverable": False,
+            "suggested_fix": "All SearXNG instances failed (public instances serve CAPTCHA challenges). Configure a private SEARXNG_URL for reliable access, or use a paid search API (SerpAPI, Bing, Google).",
+            "message": "All SearXNG instances (private + public) serve CAPTCHA/bot challenges. This is expected when using IP pinning with search engines that have anti-bot protection.",
+        },
+        "endpoint": instances_to_try[-1][0] if instances_to_try else None,
+    }
+
+
+def _parse_searxng_results(body: str, max_results: int) -> tuple[list[dict[str, str]], bool]:
+    """Parse SearXNG JSON results into the standard result format."""
+    try:
+        data = json.loads(body)
+    except (json.JSONDecodeError, ValueError):
+        return [], False
+
+    results_raw = data.get("results", []) if isinstance(data, dict) else []
     results: list[dict[str, str]] = []
     seen: set[str] = set()
-    for item in parsed_results:
-        title = _clean_extracted_text(item.get("title", ""))
-        result_url = item.get("url", "").strip()
-        snippet = _clean_extracted_text(item.get("snippet", ""))
+    for item in results_raw:
+        if not isinstance(item, dict):
+            continue
+        title = _clean_extracted_text(str(item.get("title", "")))
+        result_url = str(item.get("url", "")).strip()
+        snippet = _clean_extracted_text(str(item.get("content", "")))
         key = result_url or f"{title}\n{snippet}"
         if not key or key in seen or not (title or snippet):
             continue
@@ -1840,13 +4016,1226 @@ async def _web_search(params: dict[str, Any]) -> dict[str, Any]:
         results.append({"title": title, "url": result_url, "snippet": snippet})
         if len(results) >= max_results:
             break
+    return results, bool(data.get("number_of_results", 0) > len(results)) if isinstance(data, dict) else False
+
+
+def _is_challenge_page(body: str) -> bool:
+    """Check if the response body contains a CAPTCHA/bot challenge page."""
+    lower = (body or "").lower()
+    challenge_indicators = [
+        "unfortunately, bots use duckduckgo",
+        "please complete the following challenge",
+        "confirm this search was made by a human",
+        "anomaly-modal",
+        "captcha",
+        "unusual traffic",
+        "automated traffic",
+    ]
+    return any(indicator in lower for indicator in challenge_indicators)
+
+
+def _searxng_body_state(body: str) -> tuple[bool, bool]:
+    """Classify a SearXNG response body as ``(is_json, has_results)``.
+
+    The challenge heuristic cannot be used on SearXNG bodies: a perfectly
+    good json response lists the engines that failed inside
+    ``unresponsive_engines``, and those messages contain the word "CAPTCHA".
+    Matching on it would throw away working results. So a body that parses as
+    json is judged by its ``results`` array, and only a non-json body is
+    checked for challenge markers.
+    """
+    try:
+        data = json.loads(body)
+    except (json.JSONDecodeError, ValueError):
+        return False, False
+    if not isinstance(data, dict):
+        return True, False
+    results = data.get("results")
+    return True, bool(isinstance(results, list) and results)
+
+
+def _ddg_api_has_results(body: str) -> bool:
+    """Does the DuckDuckGo instant-answer API contain anything worth returning?
+
+    The API answers HTTP 200 for every query, even ones it knows nothing about
+    ("fastapi tutorial" -> empty ``Results``). Treating that as a success
+    short-circuits the whole fallback chain, so the emptiness has to be
+    detected here or the private SearXNG instance never gets a turn.
+    """
+    try:
+        data = json.loads(body)
+    except (json.JSONDecodeError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+
+    for key in ("Results", "RelatedTopics", "AbstractText", "Answer", "Definition"):
+        value = data.get(key)
+        if isinstance(value, list) and value:
+            return True
+        if isinstance(value, str) and value.strip():
+            return True
+    return False
+
+
+async def _fetch_duckduckgo(
+    query: str,
+    max_results: int,
+    try_searxng: bool = True,
+    searxng_instances: list[SearxngInstance] | None = None,
+    *,
+    language: str | None = None,
+    time_range: str | None = None,
+    safe_search: bool | None = None,
+    categories: str | None = None,
+) -> dict[str, Any]:
+    """Fetch DuckDuckGo results with fallback chain: HTML -> Lite -> API -> SearXNG (if configured)."""
+    # Try HTML endpoint first
+    endpoints = [
+        ("html", f"https://html.duckduckgo.com/html/?q={quote_plus(query)}"),
+        ("lite", f"https://lite.duckduckgo.com/lite/?q={quote_plus(query)}"),
+        ("api", f"https://api.duckduckgo.com/?q={quote_plus(query)}&format=json&no_html=1&no_redirect=1"),
+    ]
+
+    last_error: dict[str, Any] | None = None
+
+    for endpoint_name, url in endpoints:
+        try:
+            response = await asyncio.to_thread(
+                safe_http_fetch_detailed,
+                url,
+                headers={
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                },
+                timeout=8.0,
+                max_bytes=750_000,
+            )
+        except Exception as exc:
+            last_error = {
+                "category": "network",
+                "recoverable": True,
+                "suggested_fix": "retry the request",
+                "message": f"Search request failed: {exc}",
+            }
+            continue
+
+        status = int(response["status"])
+        body = str(response.get("body") or "")
+
+        # Check for challenge pages even on "success" status codes
+        if status < 400:
+            if _is_challenge_page(body):
+                last_error = _categorize_duckduckgo_error(status, body)
+                last_error["endpoint"] = url
+                # A challenge is a failure of this endpoint only - keep walking
+                # the chain instead of falling through to the status error path.
+                continue
+            if endpoint_name == "api" and not _ddg_api_has_results(body):
+                # The instant-answer API answered 200 with nothing in it. That is
+                # not a usable answer, so keep walking the chain.
+                last_error = {
+                    "category": "empty_results",
+                    "recoverable": True,
+                    "suggested_fix": "try another search provider",
+                    "message": "DuckDuckGo instant-answer API returned no results for this query.",
+                    "endpoint": url,
+                }
+                continue
+            return {
+                "response": response,
+                "error": None,
+                "endpoint": url,
+                "source": f"duckduckgo_{endpoint_name}",
+            }
+
+        last_error = _categorize_duckduckgo_error(status, body)
+        last_error["endpoint"] = url
+        # Non-recoverable statuses still let the next endpoint and the public
+        # mirrors have a turn before the whole chain gives up.
+
+    # Try SearXNG as fallback if configured
+    if try_searxng:
+        searxng_result = await _fetch_searxng(
+            query,
+            max_results,
+            instances=searxng_instances,
+            language=language,
+            time_range=time_range,
+            safe_search=safe_search,
+            categories=categories,
+        )
+        if searxng_result.get("response"):
+            body = str(searxng_result["response"].get("body") or "")
+            is_json, has_results = _searxng_body_state(body)
+            if is_json:
+                # A json body is a real answer from the instance - trust it even
+                # when it lists a failed engine inside unresponsive_engines.
+                if has_results:
+                    return searxng_result
+                last_error = {
+                    "category": "empty_results",
+                    "recoverable": True,
+                    "suggested_fix": "check the SearXNG instance is returning the json format",
+                    "message": "The SearXNG instance returned no usable results.",
+                    "endpoint": searxng_result.get("endpoint"),
+                }
+            elif _is_challenge_page(body):
+                last_error = {
+                    "category": "bot_detection",
+                    "recoverable": True,
+                    "suggested_fix": "SearXNG instance also serves CAPTCHA. Configure a private SEARXNG_URL or use a paid search API.",
+                    "message": "SearXNG fallback returned a CAPTCHA/bot challenge page.",
+                    "endpoint": searxng_result.get("endpoint"),
+                }
+            else:
+                return searxng_result
+        if searxng_result.get("error") and searxng_result["error"].get("category") != "not_configured":
+            # SearXNG is configured but failed with a non-config error
+            return {
+                "response": None,
+                "error": searxng_result["error"],
+                "endpoint": searxng_result.get("endpoint"),
+            }
+
+    # All endpoints failed - return the last error with context
+    return {
+        "response": None,
+        "error": last_error
+        or {
+            "category": "all_failed",
+            "recoverable": False,
+            "suggested_fix": "All search endpoints failed. Search engines (DuckDuckGo, public SearXNG) serve CAPTCHA challenges when accessed via pinned IP. Configure SEARXNG_URL for a private SearXNG instance, or use a paid search API (SerpAPI, Bing, Google).",
+            "message": "All search endpoints (DuckDuckGo HTML, DuckDuckGo Lite, public SearXNG instances) serve CAPTCHA/bot challenges. This is expected when using IP pinning with search engines that have anti-bot protection.",
+        },
+        "endpoint": "all",
+        "source": "all",
+    }
+
+
+async def _fetch_search(
+    query: str,
+    max_results: int,
+    *,
+    language: str | None = None,
+    time_range: str | None = None,
+    safe_search: bool | None = None,
+    categories: str | None = None,
+) -> dict[str, Any]:
+    """Run the search provider chain and return the first usable answer.
+
+    A private SearXNG instance (``SEARXNG_URL``) is operator-controlled and
+    answers with real results, so the operator's own instances go first. Both
+    the ambient environment and the project's ``.env`` are consulted, because
+    ``load_dotenv(override=False)`` lets a stale ambient value out-rank the
+    file - and one stale value must not be able to take search down.
+
+    The DuckDuckGo chain stays as the fallback, with the public mirrors last.
+    Optional filters are forwarded to SearXNG instances only.
+    """
+    instances = resolve_instances()
+    private = [i for i in instances if i.kind == PRIVATE]
+    public = [i for i in instances if i.kind == PUBLIC]
+    searxng_error: dict[str, Any] | None = None
+    filter_kwargs = {
+        "language": language,
+        "time_range": time_range,
+        "safe_search": safe_search,
+        "categories": categories,
+    }
+
+    if private:
+        result = await _fetch_searxng(query, max_results, instances=private, **filter_kwargs)
+        if result.get("response"):
+            body = str(result["response"].get("body") or "")
+            is_json, has_results = _searxng_body_state(body)
+            if is_json:
+                # A json body is a real answer from the instance - trust it even
+                # when it lists a failed engine inside unresponsive_engines.
+                if has_results:
+                    return result
+                searxng_error = {
+                    "category": "empty_results",
+                    "recoverable": True,
+                    "suggested_fix": "check the SearXNG instance is returning the json format",
+                    "message": "The configured SearXNG instance returned no usable results.",
+                    "endpoint": result.get("endpoint"),
+                }
+            elif _is_challenge_page(body):
+                searxng_error = {
+                    "category": "bot_detection",
+                    "recoverable": True,
+                    "suggested_fix": "check the SearXNG instance for bot protection",
+                    "message": "The configured SearXNG instance returned a CAPTCHA/bot challenge page.",
+                    "endpoint": result.get("endpoint"),
+                }
+            else:
+                searxng_error = {
+                    "category": "invalid_response",
+                    "recoverable": True,
+                    "suggested_fix": "check the SearXNG instance is returning the json format",
+                    "message": "The configured SearXNG instance returned a non-json response.",
+                    "endpoint": result.get("endpoint"),
+                }
+        else:
+            searxng_error = result.get("error")
+
+    # DuckDuckGo chain, then the public mirrors. A private instance that failed
+    # must not end the search - the public mirrors are still worth a try.
+    ddg_result = await _fetch_duckduckgo(
+        query,
+        max_results,
+        try_searxng=bool(public),
+        searxng_instances=public,
+        **filter_kwargs,
+    )
+    if ddg_result.get("response"):
+        return ddg_result
+
+    ddg_error = ddg_result.get("error") or {}
+    if searxng_error:
+        return {
+            "response": None,
+            "error": searxng_error,
+            "endpoint": searxng_error.get("endpoint"),
+            "source": "searxng",
+            "ddg_error": ddg_error,
+        }
+    return {
+        "response": None,
+        "error": ddg_error,
+        "endpoint": ddg_result.get("endpoint"),
+        "source": ddg_result.get("source", "all"),
+        "ddg_error": ddg_error,
+    }
+
+
+def _search_relevance_score(title: str, url: str, snippet: str, query: str) -> int:
+    """A small deterministic relevance score used to order search hits."""
+    tokens = [token for token in re.findall(r"[a-z0-9]+", query.lower()) if len(token) > 1]
+    title_lower = title.lower()
+    snippet_lower = snippet.lower()
+    score = 0
+    for token in tokens:
+        if token in title_lower:
+            score += 3
+        if token in snippet_lower:
+            score += 1
+    normalized_query = " ".join(tokens)
+    if normalized_query and normalized_query in title_lower:
+        score += 4
+    if url.lower().startswith("https://"):
+        score += 1
+    return score
+
+
+def _normalize_search_results(
+    raw_results: list[dict[str, Any]],
+    query: str,
+    max_results: int,
+) -> list[dict[str, str]]:
+    """Clean, canonically dedupe, and rank search results.
+
+    Mirrors and aggregators often repeat the same page with tracking
+    parameters, a fragment, or a ``www.`` prefix. ``_canonical_source_url``
+    collapses those to one identity so the model does not see duplicate
+    citations, while the original URL is kept for display. Ranking is stable
+    (provider order breaks ties) and favors titles that match the query.
+    """
+    best: dict[str, tuple[int, int, dict[str, str]]] = {}
+    for index, item in enumerate(raw_results):
+        title = _clean_extracted_text(str(item.get("title") or ""))
+        result_url = str(item.get("url") or "").strip()
+        snippet = _clean_extracted_text(str(item.get("snippet") or ""))
+        if not (title or snippet):
+            continue
+        canonical = _canonical_source_url(result_url) if result_url else ""
+        key = canonical or f"{title.casefold()}\n{snippet.casefold()}"
+        if not key:
+            continue
+        score = _search_relevance_score(title, result_url, snippet, query)
+        result = {"title": title, "url": result_url, "snippet": snippet}
+        existing = best.get(key)
+        if existing is None:
+            best[key] = (score, index, result)
+        elif score > existing[0]:
+            best[key] = (score, existing[1], result)
+    ordered = sorted(best.values(), key=lambda entry: (-entry[0], entry[1]))
+    return [entry[2] for entry in ordered[:max_results]]
+
+
+async def _run_search(
+    query: str,
+    max_results: int,
+    *,
+    language: str | None = None,
+    time_range: str | None = None,
+    safe_search: bool | None = None,
+    categories: str | None = None,
+) -> dict[str, Any]:
+    """Run the search provider chain and return the results in one shape.
+
+    ``web_search`` and ``web_markdown`` need the same thing - the result
+    list, the source label and a usable error - so the parsing lives here
+    and the provider chain stays in ``_fetch_search``.
+    """
+    options = {
+        "language": language,
+        "time_range": time_range,
+        "safe_search": safe_search,
+        "categories": categories,
+    }
+    active_options = {key: value for key, value in options.items() if value is not None}
+    fetched = await _fetch_search(query, max_results, **active_options)
+
+    # DuckDuckGo or SearXNG succeeded - parse and return results
+    if fetched.get("response") and not fetched.get("error"):
+        response = fetched["response"]
+        endpoint = fetched.get("endpoint", "https://html.duckduckgo.com/html/")
+        source_label = fetched.get("source", "duckduckgo_html")
+
+        if source_label.startswith("duckduckgo"):
+            # Choose parser based on endpoint URL
+            if "lite.duckduckgo.com" in endpoint:
+                parser = _DuckDuckGoLiteParser()
+                try:
+                    parser.feed(str(response["body"]))
+                    parser.close()
+                    parsed_results = parser.finish()
+                except Exception:
+                    parsed_results = []
+            elif "api.duckduckgo.com" in endpoint:
+                # API returns JSON, use JSON parser
+                api_parser = _DuckDuckGoAPIParser()
+                parsed_results = api_parser.parse(str(response["body"]), max_results)
+            else:
+                parser = _DuckDuckGoResultsParser()
+                try:
+                    parser.feed(str(response["body"]))
+                    parser.close()
+                    parsed_results = parser.finish()
+                except Exception:
+                    parsed_results = []
+        else:
+            # SearXNG results (json format)
+            parsed_results, _ = _parse_searxng_results(str(response["body"]), max_results)
+
+        results = _normalize_search_results(list(parsed_results), query, max_results)
+
+        return {
+            "query": query,
+            "results": results,
+            "source": source_label,
+            "truncated": bool(response.get("truncated", False)),
+            **({"message": "No results returned by search."} if not results else {}),
+        }
+
+    # All search providers failed - return comprehensive error info
+    primary_error = fetched.get("error") or {}
+    ddg_error = fetched.get("ddg_error") or primary_error
 
     return {
         "query": query,
+        "results": [],
+        "source": "none",
+        "error": primary_error.get("message") or ddg_error.get("message", "All search endpoints failed."),
+        "ddg_error": ddg_error,
+        "searxng_error": primary_error if primary_error is not ddg_error else {},
+    }
+
+
+_SEARCH_TIME_RANGES = {"day", "week", "month", "year"}
+_SEARCH_TIME_ALIASES = {
+    "d": "day",
+    "1d": "day",
+    "24h": "day",
+    "w": "week",
+    "7d": "week",
+    "m": "month",
+    "30d": "month",
+    "y": "year",
+    "1y": "year",
+}
+_LANGUAGE_CODE_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
+_CATEGORIES_RE = re.compile(r"^[A-Za-z0-9_,-]+$")
+
+
+def _search_filter_options(params: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+    """Validate the optional web_search filters before any network I/O."""
+    options: dict[str, Any] = {}
+
+    raw_language = str(params.get("language") or "").strip()
+    if raw_language:
+        if not _LANGUAGE_CODE_RE.fullmatch(raw_language):
+            return options, (
+                f"language must be a language code such as 'en' or 'pt-BR', got {raw_language!r}."
+            )
+        options["language"] = raw_language
+
+    raw_time = str(params.get("time_range") or params.get("time") or "").strip().lower()
+    if raw_time:
+        normalized_time = _SEARCH_TIME_ALIASES.get(raw_time, raw_time)
+        if normalized_time not in _SEARCH_TIME_RANGES:
+            return options, (f"time_range must be one of: {', '.join(sorted(_SEARCH_TIME_RANGES))}.")
+        options["time_range"] = normalized_time
+
+    raw_safe = params.get("safe_search", params.get("safesearch"))
+    if raw_safe is not None and raw_safe != "":
+        if isinstance(raw_safe, bool):
+            options["safe_search"] = raw_safe
+        elif isinstance(raw_safe, (int, float)):
+            options["safe_search"] = raw_safe > 0
+        else:
+            text = str(raw_safe).strip().lower()
+            if text in {"1", "true", "yes", "on", "moderate", "strict"}:
+                options["safe_search"] = True
+            elif text in {"0", "false", "no", "off"}:
+                options["safe_search"] = False
+            else:
+                return options, f"safe_search must be a boolean, got {raw_safe!r}."
+
+    raw_categories = str(params.get("categories") or "").strip()
+    if raw_categories:
+        if not _CATEGORIES_RE.fullmatch(raw_categories):
+            return options, (
+                "categories must be a comma-separated list of SearXNG categories "
+                f"(for example 'news' or 'science'), got {raw_categories!r}."
+            )
+        options["categories"] = raw_categories
+
+    return options, None
+
+
+async def _web_search(params: dict[str, Any]) -> dict[str, Any]:
+    query = str(params.get("query") or "").strip()
+    if not query:
+        return {"query": "", "results": [], "source": "none", "error": "query is required"}
+
+    max_results = _clamp_int(params.get("max_results"), 5, 1, 10)
+    options, error = _search_filter_options(params)
+    if error:
+        return {"query": query, "results": [], "source": "none", "error": error}
+    return await _run_search(query, max_results, **options)
+
+
+async def _fetch_markdown_page(
+    url: str,
+    *,
+    max_chars: int,
+    timeout: float,
+) -> dict[str, Any]:
+    """Fetch a URL and hand back the page as Markdown.
+
+    The fetch goes through ``safe_http_fetch_detailed``, so the SSRF rules
+    that guard ``web_fetch`` guard this too: a request may not reach a
+    private address, and the response is bounded.
+    """
+    try:
+        response = await asyncio.to_thread(
+            safe_http_fetch_detailed,
+            url,
+            timeout=timeout,
+            max_bytes=2_000_000,
+        )
+    except Exception as exc:
+        return {
+            "url": url,
+            "final_url": url,
+            "status": 0,
+            "title": "",
+            "markdown": "",
+            "error": str(exc),
+        }
+
+    headers = {str(k).lower(): str(v) for k, v in dict(response["headers"]).items()}
+    content_type = headers.get("content-type", "")
+    raw_body = str(response["body"])
+    final_url = str(response["final_url"])
+    status = int(response["status"])
+    looks_html = "html" in content_type.lower() or bool(
+        re.search(r"<(?:html|body|head|div|p|article|section|table)\b", raw_body, re.I)
+    )
+    if looks_html:
+        title = extract_title(raw_body)
+        markdown = html_to_markdown(raw_body, final_url)
+    else:
+        title = ""
+        markdown = raw_body.strip()
+
+    truncated = bool(response.get("truncated")) or len(markdown) > max_chars
+    payload: dict[str, Any] = {
+        "url": url,
+        "final_url": final_url,
+        "status": status,
+        "title": title,
+        "content_type": content_type,
+        "markdown": markdown[:max_chars],
+        "truncated": truncated,
+        "bytes_read": int(response["bytes_read"]),
+    }
+    if status >= 400:
+        payload["error"] = f"HTTP {status}"
+    return payload
+
+
+async def _web_markdown(params: dict[str, Any]) -> dict[str, Any]:
+    """Search the web, or fetch a page, and answer in Markdown.
+
+    Two modes, chosen by what the caller passes:
+
+    * ``url`` - fetch that page and convert it to Markdown.
+    * ``query`` - run the search chain with the dork operators, and
+      optionally fetch the top hits (``fetch_pages``) and convert those too.
+
+    A request may carry both; the query wins, and the URL is fetched as the
+    first page of the search.
+    """
+    url = str(params.get("url") or "").strip()
+    query = str(params.get("query") or "").strip()
+    if not url and not query:
+        return {
+            "url": "",
+            "query": "",
+            "markdown": "",
+            "results": [],
+            "pages": [],
+            "error": "url or query is required",
+        }
+
+    max_chars = _clamp_int(params.get("max_chars"), 12000, 500, 100_000)
+    timeout = _clamp_float(params.get("timeout"), 15.0, 1.0, 60.0)
+
+    if query:
+        dork = build_dork_query(
+            query,
+            site=str(params.get("site") or ""),
+            filetype=str(params.get("filetype") or ""),
+            intitle=str(params.get("intitle") or ""),
+            inurl=str(params.get("inurl") or ""),
+            exact=str(params.get("exact") or ""),
+            exclude=params.get("exclude"),
+        )
+        max_results = _clamp_int(params.get("max_results"), 5, 1, 10)
+        found = await _run_search(dork, max_results)
+        results = list(found.get("results") or [])
+
+        fetch_pages = _clamp_int(params.get("fetch_pages"), 0, 0, 5)
+        pages: list[dict[str, Any]] = []
+        targets = [item.get("url", "") for item in results[:fetch_pages] if item.get("url")]
+        if url and url not in targets:
+            targets.insert(0, url)
+        for target in targets:
+            pages.append(await _fetch_markdown_page(target, max_chars=max_chars, timeout=timeout))
+
+        payload: dict[str, Any] = {
+            "query": dork,
+            "url": url,
+            "source": found.get("source", "none"),
+            "results": results,
+            "pages": pages,
+            "markdown": render_search_markdown(dork, results, pages, source=str(found.get("source") or "")),
+            "truncated": any(bool(page.get("truncated")) for page in pages),
+        }
+        if found.get("error"):
+            payload["error"] = found["error"]
+        return payload
+
+    page = await _fetch_markdown_page(url, max_chars=max_chars, timeout=timeout)
+    payload = {
+        "query": "",
+        "results": [],
+        "pages": [page],
+        "markdown": page.get("markdown", ""),
+        "truncated": bool(page.get("truncated")),
+        "status": page.get("status", 0),
+        "title": page.get("title", ""),
+        "final_url": page.get("final_url", url),
+    }
+    if page.get("error"):
+        payload["error"] = page["error"]
+    return payload
+
+
+# ---------------------------------------------------------------------------
+# Deep research — one call, a deduped evidence pack
+# ---------------------------------------------------------------------------
+
+_MONTH_NUMBERS = {
+    "january": 1,
+    "jan": 1,
+    "february": 2,
+    "feb": 2,
+    "march": 3,
+    "mar": 3,
+    "april": 4,
+    "apr": 4,
+    "may": 5,
+    "june": 6,
+    "jun": 6,
+    "july": 7,
+    "jul": 7,
+    "august": 8,
+    "aug": 8,
+    "september": 9,
+    "sept": 9,
+    "sep": 9,
+    "october": 10,
+    "oct": 10,
+    "november": 11,
+    "nov": 11,
+    "december": 12,
+    "dec": 12,
+}
+# Search snippets abbreviate ("Nov 12, 2024") while article bylines spell the
+# month out; both shapes have to parse or the pack reports dated sources as
+# undated.
+_MONTH_PATTERN = (
+    r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|"
+    r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+)
+_ISO_DATE_RE = re.compile(r"\b(20\d{2})-(\d{2})-(\d{2})\b")
+_DAY_MONTH_YEAR_RE = re.compile(
+    rf"\b(\d{{1,2}})\s+{_MONTH_PATTERN}\s+(20\d{{2}})\b",
+    re.I,
+)
+_MONTH_DAY_YEAR_RE = re.compile(
+    rf"\b{_MONTH_PATTERN}\s+(\d{{1,2}}),?\s+(20\d{{2}})\b",
+    re.I,
+)
+_MONTH_YEAR_RE = re.compile(rf"\b{_MONTH_PATTERN}\s+(20\d{{2}})\b", re.I)
+_URL_DATE_RE = re.compile(r"/(20\d{2})/(\d{1,2})(?:/(\d{1,2}))?/")
+_NAV_NOISE_RE = re.compile(
+    r"^(?:cookie|we use cookies|subscribe|sign in|log in|menu|home|share|advertisement)\b",
+    re.I,
+)
+
+
+def _iso_date(year: int, month: int, day: int) -> str:
+    """A valid ISO date, or ``""`` when the numbers are not a real date."""
+    if not 1 <= month <= 12:
+        return ""
+    if not 1 <= day <= 31:
+        return ""
+    try:
+        return datetime(year, month, day).date().isoformat()
+    except ValueError:
+        return ""
+
+
+def _extract_published_date(text: str, url: str) -> str:
+    """The publication date a source states, or the date encoded in its URL.
+
+    Research answers are graded on dated evidence, but most pages do not put
+    the date in the same place. Reading the visible text first (the way a
+    person reads a byline) and the URL path second covers news articles,
+    blog posts and dated archives without guessing.
+    """
+    sample = str(text or "")[:6000]
+    for match in _ISO_DATE_RE.finditer(sample):
+        value = _iso_date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+        if value:
+            return value
+    for match in _DAY_MONTH_YEAR_RE.finditer(sample):
+        month = _MONTH_NUMBERS.get(match.group(2).lower(), 0)
+        value = _iso_date(int(match.group(3)), month, int(match.group(1)))
+        if value:
+            return value
+    for match in _MONTH_DAY_YEAR_RE.finditer(sample):
+        month = _MONTH_NUMBERS.get(match.group(1).lower(), 0)
+        value = _iso_date(int(match.group(3)), month, int(match.group(2)))
+        if value:
+            return value
+    url_match = _URL_DATE_RE.search(urlparse(str(url or "")).path)
+    if url_match:
+        value = _iso_date(
+            int(url_match.group(1)),
+            int(url_match.group(2)),
+            int(url_match.group(3) or 1),
+        )
+        if value:
+            return value
+    for match in _MONTH_YEAR_RE.finditer(sample):
+        month = _MONTH_NUMBERS.get(match.group(1).lower(), 0)
+        value = _iso_date(int(match.group(2)), month, 1)
+        if value:
+            return value
+    return ""
+
+
+def _canonical_source_url(url: str) -> str:
+    """A stable identity for a source URL, so the pack cannot cite it twice.
+
+    Tracking parameters and fragments differ between search hits that point at
+    the same page; the host is lowercased and ``www.`` is dropped so a redirect
+    to the canonical host is recognised as the same source.
+    """
+    parsed = urlparse(str(url or "").strip())
+    host = parsed.netloc.lower()
+    if host.startswith("www."):
+        host = host[4:]
+    query = [
+        (key, value)
+        for key, value in parse_qs(parsed.query, keep_blank_values=True).items()
+        if not key.lower().startswith(("utm_", "fbclid", "gclid", "ref"))
+    ]
+    path = parsed.path.rstrip("/") or "/"
+    return urlunparse(
+        (parsed.scheme.lower() or "https", host, path, "", urlencode(sorted(query), doseq=True), "")
+    )
+
+
+def _evidence_excerpt(markdown: str, limit: int = 700) -> str:
+    """The readable substance of a page, bounded for the evidence pack.
+
+    Markdown from a real page is mostly navigation. Whole short blocks are
+    dropped (menus, cookie banners, link lists) so the excerpt a model cites
+    is prose, not chrome.
+    """
+    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", str(markdown or ""))
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"^\s{0,3}#{1,6}\s*", "", text, flags=re.M)
+    blocks = [re.sub(r"\s+", " ", block).strip() for block in re.split(r"\n\s*\n", text)]
+    useful: list[str] = []
+    for block in blocks:
+        if len(block) < 40 or _NAV_NOISE_RE.match(block):
+            continue
+        useful.append(block)
+        if sum(len(item) for item in useful) >= limit:
+            break
+    excerpt = " ".join(useful) or re.sub(r"\s+", " ", text).strip()
+    return excerpt[:limit].rstrip()
+
+
+def _render_evidence_pack(
+    query: str,
+    as_of: str,
+    sources: list[dict[str, Any]],
+    skipped: list[str],
+) -> str:
+    lines = [f"Evidence pack: {query}", f"Checked: {as_of}", ""]
+    for source in sources:
+        published = source.get("published") or "date not stated"
+        lines.append(f"[{source['n']}] {source.get('title') or source.get('url')}")
+        lines.append(f"    URL: {source.get('url')}")
+        lines.append(f"    Published: {published}")
+        lines.append(f"    {source.get('excerpt')}")
+        lines.append("")
+    if skipped:
+        lines.append("Not usable: " + "; ".join(skipped[:5]))
+    return "\n".join(lines).strip()
+
+
+async def _deep_research(params: dict[str, Any]) -> dict[str, Any]:
+    """Search once, read the top sources, and return one citable pack.
+
+    The loop used to spend a turn per source: search, fetch, search, fetch,
+    and the model still had to dedupe and date the results itself. This tool
+    does the mechanical part once - parallel bounded fetches, URL/title
+    deduplication, publication dates when the page states one - and returns
+    a single evidence pack the model can cite directly.
+    """
+    query = str(params.get("query") or "").strip()
+    if not query:
+        return {"query": "", "sources": [], "source_count": 0, "error": "query is required"}
+
+    max_sources = _clamp_int(params.get("max_sources"), 4, 1, 8)
+    max_chars = _clamp_int(params.get("max_chars"), 6000, 1200, 20_000)
+    timeout = _clamp_float(params.get("timeout"), 15.0, 1.0, 60.0)
+    as_of = datetime.now(UTC).date().isoformat()
+
+    found = await _run_search(query, max_sources)
+    results = [item for item in found.get("results") or [] if item.get("url")]
+    if not results:
+        return {
+            "query": query,
+            "as_of": as_of,
+            "sources": [],
+            "source_count": 0,
+            "undated_count": 0,
+            "markdown": "",
+            "notes": [],
+            "error": found.get("error") or "no search results",
+        }
+
+    async def _fetch(result: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        url = str(result.get("url") or "")
+        try:
+            page = await _fetch_markdown_page(url, max_chars=6000, timeout=timeout)
+        except Exception as exc:  # noqa: BLE001 - one bad page must not sink the pack
+            page = {"url": url, "final_url": url, "status": 0, "title": "", "markdown": "", "error": str(exc)}
+        return page, result
+
+    fetched = await asyncio.gather(*(_fetch(result) for result in results))
+
+    sources: list[dict[str, Any]] = []
+    skipped: list[str] = []
+    seen_urls: set[str] = set()
+    seen_titles: set[str] = set()
+    for page, result in fetched:
+        url = str(page.get("final_url") or page.get("url") or result.get("url") or "")
+        canonical = _canonical_source_url(url)
+        title = str(page.get("title") or result.get("title") or url).strip()
+        title_key = re.sub(r"\W+", " ", title.lower()).strip()
+        if canonical in seen_urls or (title_key and title_key in seen_titles):
+            continue
+        status = int(page.get("status") or 0)
+        if page.get("error") or status >= 400 or not str(page.get("markdown") or "").strip():
+            skipped.append(f"{url} ({page.get('error') or 'no readable text'})")
+            continue
+        markdown = str(page.get("markdown") or "")
+        published = _extract_published_date(markdown[:4000], url) or _extract_published_date(
+            str(result.get("snippet") or ""), url
+        )
+        excerpt = _evidence_excerpt(markdown)
+        if len(excerpt) < 80:
+            skipped.append(f"{url} (too little readable text)")
+            continue
+        seen_urls.add(canonical)
+        if title_key:
+            seen_titles.add(title_key)
+        sources.append(
+            {
+                "n": len(sources) + 1,
+                "title": title,
+                "url": url,
+                "published": published,
+                "excerpt": excerpt,
+                "status": status,
+            }
+        )
+        if len(sources) >= max_sources:
+            break
+
+    undated = [source for source in sources if not source.get("published")]
+    payload: dict[str, Any] = {
+        "query": query,
+        "as_of": as_of,
+        "sources": sources,
+        "source_count": len(sources),
+        "undated_count": len(undated),
+        "search_source": found.get("source", "none"),
+        "markdown": _render_evidence_pack(query, as_of, sources, skipped)[:max_chars],
+        "notes": skipped[:5],
+    }
+    if not sources:
+        payload["error"] = found.get("error") or "no source page could be read"
+    elif found.get("error"):
+        payload["notes"] = [*payload["notes"], str(found["error"])]
+    return payload
+
+
+# ---------------------------------------------------------------------------
+# Task list — a durable checklist the agent keeps across tool calls
+# ---------------------------------------------------------------------------
+
+_SECRET_ENV_MARKERS = (
+    "KEY",
+    "TOKEN",
+    "SECRET",
+    "PASSWORD",
+    "PASSWD",
+    "CREDENTIAL",
+    "AUTH",
+    "PRIVATE",
+    "SESSION",
+)
+
+
+def _todo_path() -> Path:
+    """Resolve ``NEXUS_TODO_FILE`` (absolute or workspace-relative)."""
+    raw = str(os.getenv("NEXUS_TODO_FILE", "data/todos.json") or "data/todos.json").strip()
+    candidate = Path(raw)
+    if candidate.is_absolute():
+        return candidate
+    return get_workspace_root() / candidate
+
+
+async def _todo_write(params: dict[str, Any]) -> dict[str, Any]:
+    todos = params.get("todos")
+    if todos is None and params.get("content"):
+        todos = [
+            {
+                "content": params.get("content"),
+                "status": params.get("status") or "pending",
+            }
+        ]
+    if todos is None:
+        return {"error": "todos is required: a list of {content, status} objects"}
+
+    store = TodoStore(_todo_path())
+    try:
+        stored = await asyncio.to_thread(store.write, todos, mode=str(params.get("mode") or "replace"))
+    except ValueError as exc:
+        return {"error": str(exc)}
+    summary = summarize_todos(stored)
+    return {
+        "todos": stored,
+        "summary": summary,
+        "markdown": render_todos(stored),
+        "next": summary.get("next"),
+        "path": _relative_workspace_path(store.path),
+    }
+
+
+async def _todo_read(params: dict[str, Any]) -> dict[str, Any]:
+    store = TodoStore(_todo_path())
+    stored = await asyncio.to_thread(store.read)
+    summary = summarize_todos(stored)
+    return {
+        "todos": stored,
+        "summary": summary,
+        "markdown": render_todos(stored),
+        "next": summary.get("next"),
+        "path": _relative_workspace_path(store.path),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Small inspection tools: history, hashes, ports, archives, environment
+# ---------------------------------------------------------------------------
+
+
+async def _git_log(params: dict[str, Any]) -> dict[str, Any]:
+    root = get_workspace_root()
+    limit = _clamp_int(params.get("limit"), 20, 1, 200)
+    args = [
+        "git",
+        "log",
+        f"-n{limit}",
+        "--no-color",
+        "--date=short",
+        "--pretty=format:%h%x09%ad%x09%an%x09%s",
+    ]
+    if params.get("author"):
+        args.append(f"--author={params.get('author')}")
+    if params.get("since"):
+        args.append(f"--since={params.get('since')}")
+    if params.get("grep"):
+        args.append(f"--grep={params.get('grep')}")
+    if params.get("path"):
+        resolved, err = resolve_confined_path(str(params.get("path")))
+        if err:
+            return {"error": err, "commits": []}
+        args += ["--", _relative_workspace_path(resolved, root)]
+
+    result = await _run_confined_command(args, cwd=root, timeout=20, max_chars=40_000)
+    if not result.get("passed"):
+        detail = str(result.get("stderr") or result.get("output") or "git log failed").strip()
+        return {"error": detail[:2000], "commits": []}
+
+    commits: list[dict[str, str]] = []
+    for line in str(result.get("stdout") or "").splitlines():
+        parts = line.split("\t", 3)
+        if len(parts) == 4:
+            commits.append(
+                {
+                    "sha": parts[0],
+                    "date": parts[1],
+                    "author": parts[2],
+                    "subject": parts[3],
+                }
+            )
+    return {
+        "commits": commits,
+        "count": len(commits),
+        "limit": limit,
+        "text": "\n".join(f"{c['sha']} {c['subject']}" for c in commits),
+    }
+
+
+_HASH_ALGORITHMS: dict[str, Any] = {
+    "sha256": hashlib.sha256,
+    "sha1": hashlib.sha1,
+    "md5": hashlib.md5,
+    "sha512": hashlib.sha512,
+    "blake2b": hashlib.blake2b,
+}
+
+
+async def _hash_file(params: dict[str, Any]) -> dict[str, Any]:
+    raw = str(params.get("path") or "").strip()
+    if not raw:
+        return {"error": "path is required"}
+    path, err = resolve_confined_path(raw, must_exist=True)
+    if err:
+        return {"error": err}
+    assert path is not None
+    if not path.is_file():
+        return {"error": f"not a file: {raw}"}
+
+    algorithm = str(params.get("algorithm") or "sha256").strip().lower().replace("-", "")
+    factory = _HASH_ALGORITHMS.get(algorithm)
+    if factory is None:
+        return {
+            "error": f"unsupported algorithm: {algorithm} " f"(use {', '.join(sorted(_HASH_ALGORITHMS))})"
+        }
+
+    def _digest() -> str:
+        hasher = factory()
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                hasher.update(chunk)
+        return hasher.hexdigest()
+
+    digest = await asyncio.to_thread(_digest)
+    return {
+        "path": _relative_workspace_path(path),
+        "algorithm": algorithm,
+        "hash": digest,
+        "digest": f"{algorithm}:{digest}",
+        "size": path.stat().st_size,
+    }
+
+
+async def _port_check(params: dict[str, Any]) -> dict[str, Any]:
+    host = str(params.get("host") or "127.0.0.1").strip() or "127.0.0.1"
+    raw_ports = params.get("ports")
+    if raw_ports is None and params.get("port") is not None:
+        raw_ports = [params.get("port")]
+    if isinstance(raw_ports, str):
+        raw_ports = [part for part in re.split(r"[,\s]+", raw_ports) if part]
+    if not isinstance(raw_ports, list) or not raw_ports:
+        return {"error": "ports is required: an integer or a list of integers"}
+
+    ports: list[int] = []
+    for item in raw_ports[:50]:
+        try:
+            port = int(item)
+        except (TypeError, ValueError):
+            return {"error": f"invalid port: {item!r}"}
+        if not 1 <= port <= 65535:
+            return {"error": f"port out of range: {port}"}
+        if port not in ports:
+            ports.append(port)
+
+    timeout = _clamp_float(params.get("timeout"), 1.0, 0.1, 5.0)
+
+    def _probe(port: int) -> dict[str, Any]:
+        try:
+            with socket.create_connection((host, port), timeout=timeout):
+                return {"port": port, "open": True}
+        except OSError as exc:
+            return {"port": port, "open": False, "error": str(exc)}
+
+    results = list(await asyncio.gather(*(asyncio.to_thread(_probe, p) for p in ports)))
+    open_ports = [item["port"] for item in results if item.get("open")]
+    return {
+        "host": host,
         "results": results,
-        "source": "duckduckgo_html",
-        "truncated": bool(response["truncated"]),
-        **({"message": "No results returned by DuckDuckGo."} if not results else {}),
+        "open_ports": open_ports,
+        "count": len(results),
+        "any_open": bool(open_ports),
+    }
+
+
+def _archive_format(path: Path) -> str:
+    name = path.name.lower()
+    for suffix, label in (
+        (".tar.gz", "tar.gz"),
+        (".tgz", "tar.gz"),
+        (".tar.bz2", "tar.bz2"),
+        (".tbz2", "tar.bz2"),
+        (".tar.xz", "tar.xz"),
+        (".txz", "tar.xz"),
+        (".tar", "tar"),
+        (".zip", "zip"),
+    ):
+        if name.endswith(suffix):
+            return label
+    return "unknown"
+
+
+async def _archive_list(params: dict[str, Any]) -> dict[str, Any]:
+    raw = str(params.get("path") or "").strip()
+    if not raw:
+        return {"error": "path is required"}
+    path, err = resolve_confined_path(raw, must_exist=True)
+    if err:
+        return {"error": err}
+    assert path is not None
+    if not path.is_file():
+        return {"error": f"not a file: {raw}"}
+
+    limit = _clamp_int(params.get("limit"), 200, 1, 2000)
+
+    def _list() -> tuple[list[dict[str, Any]], int]:
+        entries: list[dict[str, Any]] = []
+        if zipfile.is_zipfile(path):
+            with zipfile.ZipFile(path) as archive:
+                infos = archive.infolist()
+                for info in infos[:limit]:
+                    entries.append(
+                        {
+                            "name": info.filename,
+                            "size": info.file_size,
+                            "compressed": info.compress_size,
+                            "is_dir": info.is_dir(),
+                        }
+                    )
+                return entries, len(infos)
+        if tarfile.is_tarfile(path):
+            with tarfile.open(path) as archive:
+                members = archive.getmembers()
+                for member in members[:limit]:
+                    entries.append(
+                        {
+                            "name": member.name,
+                            "size": member.size,
+                            "is_dir": member.isdir(),
+                        }
+                    )
+                return entries, len(members)
+        raise ValueError("not a zip or tar archive")
+
+    try:
+        entries, total = await asyncio.to_thread(_list)
+    except (ValueError, OSError, tarfile.TarError, zipfile.BadZipFile) as exc:
+        return {"error": str(exc)}
+
+    return {
+        "path": _relative_workspace_path(path),
+        "format": _archive_format(path),
+        "entries": entries,
+        "count": len(entries),
+        "total": total,
+        "truncated": total > len(entries),
+    }
+
+
+def _is_secret_env(name: str) -> bool:
+    upper = name.upper()
+    return any(marker in upper for marker in _SECRET_ENV_MARKERS)
+
+
+async def _env_inspect(params: dict[str, Any]) -> dict[str, Any]:
+    prefix = str(params.get("prefix") or "").strip()
+    include_values = bool(params.get("include_values", True))
+    raw_names = params.get("names")
+    wanted = {str(name) for name in raw_names} if isinstance(raw_names, list) else None
+    limit = _clamp_int(params.get("limit"), 100, 1, 500)
+
+    matched = [
+        name
+        for name in sorted(os.environ)
+        if (not prefix or name.startswith(prefix)) and (wanted is None or name in wanted)
+    ]
+    rows: list[dict[str, Any]] = []
+    for name in matched[:limit]:
+        value = os.environ.get(name, "")
+        redacted = _is_secret_env(name)
+        rows.append(
+            {
+                "name": name,
+                "value": ("***" if redacted else value) if include_values else None,
+                "redacted": redacted,
+            }
+        )
+    return {
+        "prefix": prefix,
+        "variables": rows,
+        "count": len(rows),
+        "total": len(matched),
+        "truncated": len(matched) > len(rows),
     }
 
 
@@ -1871,7 +5260,9 @@ async def _web_fetch(params: dict[str, Any]) -> dict[str, Any]:
     content_type = headers.get("content-type", "")
     raw_body = str(response["body"])
     final_url = str(response["final_url"])
-    looks_html = "html" in content_type.lower() or bool(re.search(r"<(?:html|body|head|div|p)\b", raw_body, re.I))
+    looks_html = "html" in content_type.lower() or bool(
+        re.search(r"<(?:html|body|head|div|p)\b", raw_body, re.I)
+    )
     if looks_html:
         title, text, links = _extract_readable_html(raw_body, final_url)
     else:
@@ -1893,6 +5284,162 @@ async def _web_fetch(params: dict[str, Any]) -> dict[str, Any]:
     if status >= 400:
         payload["error"] = f"HTTP {status}: {_clean_extracted_text(text)[:300] or 'request failed'}"
     return payload
+
+
+# ── Process Supervisor Handlers ──────────────────────────────────────────
+
+
+async def _supervisor_request(
+    method: str,
+    path: str,
+    base_url: str,
+    json_body: dict | None = None,
+) -> dict[str, Any]:
+    """Make a request to the process supervisor API."""
+    url = f"{base_url.rstrip('/')}/api/v1{path}"
+    try:
+        response = await asyncio.to_thread(
+            safe_http_fetch_detailed,
+            url,
+            method=method,
+            headers={"Content-Type": "application/json"},
+            body=json.dumps(json_body).encode("utf-8") if json_body else None,
+            timeout=10.0,
+            allow_local=True,
+            max_bytes=500_000,
+        )
+    except Exception as exc:
+        return {"status": 0, "body": "", "error": f"Failed to connect to supervisor: {exc}"}
+
+    status = int(response["status"])
+    body = response["body"]
+    if status >= 400:
+        return {"status": status, "body": body, "error": f"Supervisor HTTP {status}: {body[:300]}"}
+    try:
+        return {"status": status, "data": json.loads(body) if body else {}}
+    except json.JSONDecodeError:
+        return {"status": status, "data": {}, "error": "Invalid JSON response"}
+
+
+async def _supervisor_health(params: dict[str, Any]) -> dict[str, Any]:
+    base_url = str(params.get("base_url") or "http://127.0.0.1:8765")
+    result = await _supervisor_request("GET", "/health", base_url)
+    if "error" in result:
+        return {"error": result["error"]}
+    return result.get("data", {})
+
+
+async def _supervisor_spawn(params: dict[str, Any]) -> dict[str, Any]:
+    base_url = str(params.get("base_url") or "http://127.0.0.1:8765")
+    command = params.get("command")
+    session_id = params.get("session_id")
+    if not command or not isinstance(command, list) or not command:
+        return {"error": "command must be a non-empty array"}
+    if not session_id:
+        return {"error": "session_id is required"}
+
+    json_body = {
+        "command": command,
+        "session_id": session_id,
+        "cwd": params.get("cwd"),
+        "env": params.get("env", {}),
+        "owner": params.get("owner", "nexus-agent"),
+        "tags": params.get("tags", {}),
+        "capture_logs": params.get("capture_logs", True),
+        "log_buffer_lines": params.get("log_buffer_lines", 1000),
+    }
+    # Remove None values
+    json_body = {k: v for k, v in json_body.items() if v is not None}
+
+    result = await _supervisor_request("POST", "/processes", base_url, json_body)
+    if "error" in result:
+        return {"error": result["error"]}
+    return result.get("data", {})
+
+
+async def _supervisor_list(params: dict[str, Any]) -> dict[str, Any]:
+    base_url = str(params.get("base_url") or "http://127.0.0.1:8765")
+    session_id = params.get("session_id")
+    path = "/processes"
+    if session_id:
+        path += f"?session_id={quote_plus(session_id)}"
+    result = await _supervisor_request("GET", path, base_url)
+    if "error" in result:
+        return {"error": result["error"]}
+    return {"processes": result.get("data", [])}
+
+
+async def _supervisor_get(params: dict[str, Any]) -> dict[str, Any]:
+    base_url = str(params.get("base_url") or "http://127.0.0.1:8765")
+    pid = params.get("pid")
+    if pid is None:
+        return {"error": "pid is required"}
+    result = await _supervisor_request("GET", f"/processes/{int(pid)}", base_url)
+    if "error" in result:
+        return {"error": result["error"]}
+    return result.get("data", {})
+
+
+async def _supervisor_logs(params: dict[str, Any]) -> dict[str, Any]:
+    base_url = str(params.get("base_url") or "http://127.0.0.1:8765")
+    pid = params.get("pid")
+    if pid is None:
+        return {"error": "pid is required"}
+    max_lines = params.get("max_lines")
+    path = f"/processes/{int(pid)}/logs"
+    if max_lines is not None:
+        path += f"?max_lines={int(max_lines)}"
+    result = await _supervisor_request("GET", path, base_url)
+    if "error" in result:
+        return {"error": result["error"]}
+    return result.get("data", {})
+
+
+async def _supervisor_terminate(params: dict[str, Any]) -> dict[str, Any]:
+    base_url = str(params.get("base_url") or "http://127.0.0.1:8765")
+    pid = params.get("pid")
+    if pid is None:
+        return {"error": "pid is required"}
+    force = params.get("force", False)
+    path = f"/processes/{int(pid)}?force={str(force).lower()}"
+    result = await _supervisor_request("DELETE", path, base_url)
+    if "error" in result:
+        return {"error": result["error"]}
+    return {"success": True}
+
+
+async def _supervisor_reap_session(params: dict[str, Any]) -> dict[str, Any]:
+    base_url = str(params.get("base_url") or "http://127.0.0.1:8765")
+    session_id = params.get("session_id")
+    if not session_id:
+        return {"error": "session_id is required"}
+    force = params.get("force", False)
+    path = f"/sessions/{quote_plus(session_id)}/reap?force={str(force).lower()}"
+    result = await _supervisor_request("POST", path, base_url)
+    if "error" in result:
+        return {"error": result["error"]}
+    return result.get("data", {})
+
+
+async def _supervisor_reap_all(params: dict[str, Any]) -> dict[str, Any]:
+    base_url = str(params.get("base_url") or "http://127.0.0.1:8765")
+    force = params.get("force", False)
+    path = f"/reap-all?force={str(force).lower()}"
+    result = await _supervisor_request("POST", path, base_url)
+    if "error" in result:
+        return {"error": result["error"]}
+    return result.get("data", {})
+
+
+async def _supervisor_session_info(params: dict[str, Any]) -> dict[str, Any]:
+    base_url = str(params.get("base_url") or "http://127.0.0.1:8765")
+    session_id = params.get("session_id")
+    if not session_id:
+        return {"error": "session_id is required"}
+    result = await _supervisor_request("GET", f"/sessions/{quote_plus(session_id)}", base_url)
+    if "error" in result:
+        return {"error": result["error"]}
+    return result.get("data", {})
 
 
 def _evaluate_math_expression(node: ast.AST) -> float | int:
@@ -2014,6 +5561,63 @@ async def _run_python(params: dict[str, Any]) -> dict[str, Any]:
     return await sandbox.run_code(code, timeout=timeout)
 
 
+async def _run_tool_script(params: dict[str, Any]) -> dict[str, Any]:
+    """Execute one programmatic-tool script through the host bridge."""
+    invoker = get_tool_invoker()
+    if invoker is None:
+        return {
+            "output": "",
+            "duration_ms": 0,
+            "sub_calls": [],
+            "error": "run_tool_script is not bound to a tool executor",
+        }
+    from nexus.infrastructure.adapters.sandbox.programmatic_tool_runner import (
+        run_tool_script,
+    )
+
+    return await run_tool_script(
+        str(params.get("code") or ""),
+        timeout_s=params.get("timeout_s", 30),
+        invoker=invoker,
+    )
+
+
+_NEXUS_SCRIPT_RUNNER_SINGLETON: Any = None
+
+
+async def _run_nexus_script(params: dict[str, Any]) -> dict[str, Any]:
+    """Execute NexusScript source or `.nxb` bytecode through the deterministic VM."""
+    global _NEXUS_SCRIPT_RUNNER_SINGLETON
+    if _NEXUS_SCRIPT_RUNNER_SINGLETON is None:
+        from nexus.infrastructure.adapters.sandbox.nexus_script_runner import NexusScriptRunner
+
+        _NEXUS_SCRIPT_RUNNER_SINGLETON = NexusScriptRunner()
+
+    source = params.get("source")
+    bytecode_b64 = params.get("bytecode_b64")
+    bytecode_nxb: bytes | None = None
+    if bytecode_b64 is not None:
+        try:
+            bytecode_nxb = base64.b64decode(str(bytecode_b64), validate=True)
+        except Exception as exc:
+            return {"ok": False, "error_type": "DecodeError", "error": f"Invalid bytecode_b64: {exc}"}
+
+    raw_inputs = params.get("inputs")
+    inputs = dict(raw_inputs) if isinstance(raw_inputs, dict) else None
+    raw_caps = params.get("capabilities")
+    capabilities = [str(item) for item in raw_caps] if isinstance(raw_caps, list) else None
+    return await _NEXUS_SCRIPT_RUNNER_SINGLETON.run(
+        source=str(source) if source is not None else None,
+        bytecode_nxb=bytecode_nxb,
+        inputs=inputs,
+        capabilities=capabilities,
+        max_fuel=params.get("max_fuel", 50_000),
+        max_tool_calls=params.get("max_tool_calls"),
+        tool_invoker=get_tool_invoker(),
+        emit_disassembly=bool(params.get("emit_disassembly", False)),
+    )
+
+
 async def _run_shell(params: dict[str, Any]) -> dict[str, Any]:
     command = params.get("command", "").strip()
     if not command:
@@ -2098,8 +5702,82 @@ async def _run_shell(params: dict[str, Any]) -> dict[str, Any]:
         }
 
 
+#: Decoded-bytes cache for `read_file`. Agents read the same file repeatedly
+#: (read -> edit -> verify), and each repeat is a full disk read plus decode.
+#: Keyed by (mtime_ns, size) so a changed file is never served from stale state.
+_READ_CACHE: dict[str, tuple[int, int, bytes]] = {}
+_READ_CACHE_LIMIT = 24
+_READ_CACHE_MAX_BYTES = 512_000
+
+
+def _invalidate_read_cache(path: Path | str) -> None:
+    """Drop a cached read after the file is written, so verification re-reads it."""
+    _READ_CACHE.pop(str(path), None)
+
+
+def _read_bytes_cached(path: Path) -> tuple[bytes, str]:
+    """Read a file's bytes, reusing them while its stat signature is unchanged."""
+    try:
+        stat = path.stat()
+    except OSError as exc:
+        return b"", str(exc)
+    signature = (int(stat.st_mtime_ns), int(stat.st_size))
+    cached = _READ_CACHE.get(str(path))
+    if cached is not None and (cached[0], cached[1]) == signature:
+        return cached[2], ""
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        return b"", str(exc)
+    if len(raw) <= _READ_CACHE_MAX_BYTES:
+        if len(_READ_CACHE) >= _READ_CACHE_LIMIT:
+            _READ_CACHE.pop(next(iter(_READ_CACHE)))
+        _READ_CACHE[str(path)] = (signature[0], signature[1], raw)
+    return raw, ""
+
+
+def _python_outline_entries(text: str) -> list[str]:
+    """Return ``line: <indent>def name(args)`` entries for a Python module."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+
+    entries: list[str] = []
+
+    def walk(node: ast.AST, depth: int) -> None:
+        for child in getattr(node, "body", []):
+            if isinstance(child, ast.ClassDef):
+                bases = ", ".join(ast.unparse(base) for base in child.bases[:3])
+                label = f"class {child.name}({bases})" if bases else f"class {child.name}"
+            elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                prefix = "async def" if isinstance(child, ast.AsyncFunctionDef) else "def"
+                signature = _truncate_inline(ast.unparse(child.args), 90)
+                label = f"{prefix} {child.name}({signature})"
+            else:
+                continue
+            entries.append(f"{child.lineno:>5}: {'    ' * depth}{label}")
+            walk(child, depth + 1)
+
+    walk(tree, 0)
+    return entries
+
+
+def _truncate_inline(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _outline_for(path: Path, text: str) -> list[str]:
+    """Render a compact text outline from the structured file_outline result."""
+    if path.suffix.lower() in {".py", ".pyi", ".pyw"}:
+        entries = _python_outline_entries(text)
+        if entries:
+            return entries
+    return []
+
+
 async def _read_file(params: dict[str, Any]) -> dict[str, Any]:
-    resolved, err = resolve_confined_path(params.get("path", ""), must_exist=True)
+    resolved, err = resolve_workspace_path(params.get("path"), must_exist=True)
     if not resolved:
         return {"content": "", "error": err}
     if not resolved.is_file():
@@ -2116,11 +5794,9 @@ async def _read_file(params: dict[str, Any]) -> dict[str, Any]:
     max_chars = _clamp_int(params.get("max_chars"), 20_000, 100, 100_000)
     max_bytes = min(2_000_000, max(65_536, max_chars * 8))
     size_bytes = _safe_file_size(resolved)
-    try:
-        with resolved.open("rb") as handle:
-            raw = handle.read(max_bytes + 1)
-    except OSError as exc:
-        return {"content": "", "error": str(exc)}
+    raw, read_error = _read_bytes_cached(resolved)
+    if read_error:
+        return {"content": "", "error": read_error}
 
     byte_truncated = len(raw) > max_bytes
     if byte_truncated:
@@ -2138,6 +5814,44 @@ async def _read_file(params: dict[str, Any]) -> dict[str, Any]:
         return {"content": "", "error": f"Could not decode file as {encoding}: {exc}"}
 
     lines = text.splitlines()
+    relative = _relative_workspace_path(resolved)
+
+    if str(params.get("mode") or "full").strip().lower() == "outline":
+        entries = _outline_for(resolved, text)
+        if not entries:
+            # Non-Python (or unparseable): reuse the structured file_outline so
+            # every language it understands is covered without a second parser.
+            structured = await _file_outline({"path": str(resolved), "max_symbols": 500})
+            if structured.get("error") and not structured.get("symbols"):
+                return {
+                    "content": "",
+                    "mode": "outline",
+                    "path": relative,
+                    "error": str(structured["error"]),
+                }
+            entries = [
+                f"{int(symbol.get('line') or 0):>5}: {symbol.get('kind', 'symbol')} "
+                f"{symbol.get('name', '?')}"
+                for symbol in structured.get("symbols", [])
+            ]
+        rendered = "\n".join(entries)
+        return {
+            "content": rendered[:max_chars],
+            "mode": "outline",
+            "path": relative,
+            "symbols": len(entries),
+            "size_bytes": size_bytes,
+            "total_lines": len(lines),
+            "total_lines_exact": not byte_truncated,
+            "truncated": len(rendered) > max_chars or byte_truncated,
+            "encoding": encoding,
+            "modified_at": _safe_mtime_iso(resolved),
+            "hint": (
+                "Outline only. Read a symbol with start_line/end_line, or pass mode='full' "
+                "for the whole file."
+            ),
+        }
+
     has_range = params.get("start_line") is not None or params.get("end_line") is not None
     start_line = _clamp_int(params.get("start_line"), 1, 1, 10_000_000)
     end_line = _clamp_int(params.get("end_line"), len(lines), 1, 10_000_000)
@@ -2146,7 +5860,7 @@ async def _read_file(params: dict[str, Any]) -> dict[str, Any]:
             return {
                 "content": "",
                 "error": f"start_line {start_line} is beyond the {len(lines)} scanned lines.",
-                "path": _relative_workspace_path(resolved),
+                "path": relative,
                 "size_bytes": size_bytes,
                 "total_lines": len(lines),
                 "total_lines_exact": not byte_truncated,
@@ -2162,7 +5876,7 @@ async def _read_file(params: dict[str, Any]) -> dict[str, Any]:
     truncated = byte_truncated or len(content) > max_chars
     return {
         "content": content[:max_chars],
-        "path": _relative_workspace_path(resolved),
+        "path": relative,
         "size_bytes": size_bytes,
         "total_lines": len(lines),
         "total_lines_exact": not byte_truncated,
@@ -2173,24 +5887,112 @@ async def _read_file(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _syntax_gate(path: Path, original: str | None, updated: str) -> list[dict[str, Any]]:
+    """Return parse errors an edit would *introduce*.
+
+    Pre-existing breakage is not this edit's fault, so a file that is already
+    invalid is never blocked - otherwise repairing a broken file would be
+    impossible.
+    """
+    issues = validate_syntax(path, updated)
+    if not issues:
+        return []
+    if original is not None and validate_syntax(path, original):
+        return []
+    return [issue.to_dict() for issue in issues]
+
+
 async def _write_file(params: dict[str, Any]) -> dict[str, Any]:
-    resolved, err = resolve_confined_path(params.get("path", ""), must_exist=False)
+    resolved, err = resolve_workspace_path(params.get("path"), must_exist=False)
     if not resolved:
-        return {"error": err}
+        return {"error": err, "bytes_written": 0}
+
+    content = params.get("content")
+    if not isinstance(content, str):
+        return {"error": "content must be a string.", "bytes_written": 0}
 
     approval_error = await _require_file_tool_approval("write_file", resolved)
     if approval_error is not None:
-        return approval_error
+        return {**approval_error, "bytes_written": 0}
 
-    content = params.get("content", "")
-    resolved.parent.mkdir(parents=True, exist_ok=True)
-    resolved.write_text(content, encoding="utf-8")
-    return {"bytes_written": len(content.encode("utf-8")), "path": str(resolved)}
+    relative = _relative_workspace_path(resolved)
+    existing: str | None = None
+    had_bom = False
+    if resolved.is_file():
+        if not bool(params.get("overwrite", True)):
+            return {
+                "error": f"{relative} already exists and overwrite=false.",
+                "bytes_written": 0,
+                "exists": True,
+            }
+        try:
+            existing, had_bom = read_text_exact(resolved)
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            return {"error": f"Could not read existing file: {exc}", "bytes_written": 0}
+
+    if params.get("append") is True and existing is not None and existing:
+        # Keep the file's own line ending when appending a bare fragment.
+        separator = "" if existing.endswith(("\n", "\r")) else detect_newline(existing)
+        content = existing + separator + content
+
+    if not bool(params.get("create_parents", True)) and not resolved.parent.exists():
+        return {"error": f"Parent directory does not exist: {resolved.parent}", "bytes_written": 0}
+
+    issues = _syntax_gate(resolved, existing, content) if bool(params.get("validate", True)) else []
+    summary: dict[str, Any] = {
+        "path": relative,
+        "bytes": len(content.encode("utf-8")),
+        "existed": existing is not None,
+        "created": existing is None,
+    }
+    # A new file previews against an empty original: the model still needs to
+    # see exactly what it is about to create before it commits.
+    baseline = existing if existing is not None else ""
+    if baseline != content:
+        summary["diff"] = _unified_diff(relative, baseline, content, max_chars=4000)
+
+    if params.get("dry_run") is True:
+        return {
+            "dry_run": True,
+            "bytes_written": 0,
+            "path": relative,
+            "created": existing is None,
+            "diff": summary.get("diff", ""),
+            "preview": summary,
+            "syntax": issues,
+            "would_write": not issues,
+        }
+
+    if issues:
+        return {
+            "error": (
+                f"Refusing to write {relative}: the result would not parse. Fix the lines "
+                "listed in 'syntax' and retry, or pass validate=false to override."
+            ),
+            "bytes_written": 0,
+            "path": relative,
+            "syntax": issues,
+        }
+
+    try:
+        written = atomic_write_text(resolved, content, had_bom=had_bom)
+    except OSError as exc:
+        return {"error": f"Could not write file: {exc}", "bytes_written": 0}
+    _invalidate_read_cache(resolved)
+
+    result: dict[str, Any] = {
+        "bytes_written": written,
+        "path": str(resolved),
+        "created": existing is None,
+    }
+    if "diff" in summary:
+        result["diff"] = summary["diff"]
+    return result
 
 
 async def _list_directory(params: dict[str, Any]) -> dict[str, Any]:
-    target_path = params.get("path", ".")
-    resolved, err = resolve_confined_path(target_path, must_exist=True)
+    target_path = params.get("path")
+    resolved, err = resolve_workspace_path(target_path, must_exist=True)
     if not resolved:
         return {"entries": [], "error": err}
     if not resolved.is_dir():
@@ -2252,54 +6054,174 @@ async def _list_directory(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+#: Locating tolerance for `edit_file`. Anything below this is coincidence, not
+#: an edit the model meant to make.
+EDIT_MATCH_THRESHOLD = 0.80
+
+
+def _edit_failure(
+    original: str,
+    old_text: str,
+    reason: str,
+    *,
+    match: Any = None,
+) -> dict[str, Any]:
+    """Build the corrective payload a failed edit returns.
+
+    A model that only gets "old_text was not found" has to re-read the whole
+    file. Returning the real text around the closest region - with line numbers
+    - lets it fix the snippet on the next turn instead.
+    """
+    payload: dict[str, Any] = {
+        "error": reason,
+        "replacements": 0,
+        "close_matches": closest_regions(original, old_text),
+        "total_lines": len(original.splitlines()),
+        "guidance": (
+            "Copy the exact text from close_matches (line numbers are 1-based, "
+            "indentation included) and retry. To replace whole lines instead, pass "
+            "mode='lines' with start_line and end_line."
+        ),
+    }
+    if match is not None:
+        payload["strategy"] = match.strategy
+        payload["similarity"] = round(match.similarity, 4)
+    return payload
+
+
 async def _edit_file(params: dict[str, Any]) -> dict[str, Any]:
-    resolved, err = resolve_confined_path(params.get("path", ""), must_exist=True)
+    resolved, err = resolve_workspace_path(params.get("path"), must_exist=True)
     if not resolved:
         return {"error": err, "replacements": 0}
     if not resolved.is_file():
         return {"error": f"Path is not a regular file: {params.get('path', '')}", "replacements": 0}
 
-    old_text = params.get("old_text", "")
+    mode = str(params.get("mode") or "auto").strip().lower()
+    if mode not in {"auto", "exact", "fuzzy", "lines"}:
+        return {
+            "error": f"Unknown mode {mode!r}; use auto, exact, fuzzy, or lines.",
+            "replacements": 0,
+        }
+
     new_text = params.get("new_text", "")
-    if not isinstance(old_text, str) or old_text == "":
-        return {"error": "old_text must be a non-empty exact snippet.", "replacements": 0}
     if not isinstance(new_text, str):
         return {"error": "new_text must be a string.", "replacements": 0}
 
     try:
-        content = resolved.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
+        original, had_bom = read_text_exact(resolved)
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
         return {"error": f"Could not read file as UTF-8 text: {exc}", "replacements": 0}
 
-    occurrences = content.count(old_text)
-    if occurrences == 0:
-        return {"error": "old_text was not found in the file.", "replacements": 0}
-    replace_all = bool(params.get("replace_all", False))
-    if occurrences > 1 and not replace_all:
+    old_text = params.get("old_text")
+    line_mode = mode == "lines" or (mode == "auto" and params.get("start_line") is not None and not old_text)
+
+    if line_mode:
+        lines = original.splitlines(keepends=True)
+        start_line = _clamp_int(params.get("start_line"), 1, 1, 10_000_000)
+        if start_line > len(lines):
+            return {
+                "error": f"start_line {start_line} is beyond the file's {len(lines)} lines.",
+                "replacements": 0,
+                "total_lines": len(lines),
+            }
+        end_line = _clamp_int(params.get("end_line"), start_line, start_line, 10_000_000)
+        end_line = min(end_line, len(lines))
+        replacement = new_text
+        if replacement and not replacement.endswith(("\n", "\r")):
+            replacement += detect_newline(original)
+        updated = "".join(lines[: start_line - 1]) + replacement + "".join(lines[end_line:])
+        strategy = "lines"
+        start_report, end_report, similarity = start_line, end_line, 1.0
+        indentation_repaired = False
+        replacements = 1
+    else:
+        if not isinstance(old_text, str) or old_text == "":
+            return {
+                "error": (
+                    "old_text must be a non-empty snippet, or pass start_line/end_line with "
+                    "mode='lines' to replace whole lines."
+                ),
+                "replacements": 0,
+            }
+        replace_all = bool(params.get("replace_all", False))
+        threshold = 1.0 if mode == "exact" else EDIT_MATCH_THRESHOLD
+        match = locate_snippet(original, old_text, threshold=threshold)
+        if not match.found:
+            return _edit_failure(
+                original,
+                old_text,
+                match.reason or "old_text was not found in the file.",
+                match=match,
+            )
+        if match.candidates > 1 and not replace_all:
+            return {
+                "error": (
+                    f"old_text occurs {match.candidates} times. Provide a more specific snippet "
+                    "or set replace_all=true."
+                ),
+                "replacements": 0,
+                "occurrences": match.candidates,
+                "close_matches": closest_regions(original, old_text, limit=2),
+            }
+        updated, match, replacements = apply_text_edit(
+            original,
+            old_text,
+            new_text,
+            replace_all=replace_all,
+            threshold=threshold,
+            match=match,
+        )
+        strategy = match.strategy
+        start_report, end_report = match.start_line, match.end_line
+        similarity = match.similarity
+        indentation_repaired = match.indentation_repaired
+
+    if updated == original:
+        return {
+            "error": ("The edit produced no change: new_text is identical to the text it replaces."),
+            "replacements": 0,
+            "strategy": strategy,
+        }
+
+    issues = _syntax_gate(resolved, original, updated) if bool(params.get("validate", True)) else []
+    relative = _relative_workspace_path(resolved)
+    summary: dict[str, Any] = {
+        "replacements": replacements,
+        "path": relative,
+        "strategy": strategy,
+        "line": start_report,
+        "end_line": end_report,
+        "similarity": round(similarity, 4),
+        "indentation_repaired": indentation_repaired,
+        "diff": _unified_diff(relative, original, updated, max_chars=6000),
+    }
+
+    if issues:
         return {
             "error": (
-                f"old_text occurs {occurrences} times. Provide a more specific snippet "
-                "or set replace_all=true."
+                f"Refusing to edit {relative}: the result would not parse. Fix the lines listed "
+                "in 'syntax' and retry, or pass validate=false to override."
             ),
             "replacements": 0,
-            "occurrences": occurrences,
+            "path": relative,
+            "strategy": strategy,
+            "syntax": issues,
         }
+
+    if params.get("dry_run") is True:
+        return {**summary, "dry_run": True, "bytes_written": 0, "syntax": []}
 
     approval_error = await _require_file_tool_approval("edit_file", resolved)
     if approval_error is not None:
         return {**approval_error, "replacements": 0}
 
-    replacements = occurrences if replace_all else 1
-    updated = content.replace(old_text, new_text) if replace_all else content.replace(old_text, new_text, 1)
     try:
-        resolved.write_text(updated, encoding="utf-8")
+        written = atomic_write_text(resolved, updated, had_bom=had_bom)
     except OSError as exc:
         return {"error": f"Could not write edited file: {exc}", "replacements": 0}
-    return {
-        "replacements": replacements,
-        "path": str(resolved),
-        "bytes_written": len(updated.encode("utf-8")),
-    }
+    _invalidate_read_cache(resolved)
+
+    return {**summary, "path": str(resolved), "bytes_written": written}
 
 
 async def _delete_file(params: dict[str, Any]) -> dict[str, Any]:
@@ -2308,7 +6230,7 @@ async def _delete_file(params: dict[str, Any]) -> dict[str, Any]:
             "deleted": False,
             "error": "delete_file requires confirm=true after an explicit deletion request.",
         }
-    resolved, err = resolve_confined_path(params.get("path", ""), must_exist=True)
+    resolved, err = resolve_workspace_path(params.get("path"), must_exist=True)
     if not resolved:
         return {"deleted": False, "error": err}
     if not resolved.is_file():
@@ -2330,7 +6252,7 @@ async def _delete_file(params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _create_directory(params: dict[str, Any]) -> dict[str, Any]:
-    resolved, err = resolve_confined_path(params.get("path", ""), must_exist=False)
+    resolved, err = resolve_workspace_path(params.get("path"), must_exist=False)
     if not resolved:
         return {"created": False, "error": err}
     if resolved.exists():
@@ -2347,6 +6269,145 @@ async def _create_directory(params: dict[str, Any]) -> dict[str, Any]:
     except OSError as exc:
         return {"created": False, "error": f"Could not create directory: {exc}"}
     return {"created": True, "exists": True, "path": str(resolved)}
+
+
+def _computer_action_from_params(params: dict[str, Any], default_reason: str = "") -> Any:
+    """Build a validated :class:`ComputerAction` from tool arguments."""
+    from nexus.domain.value_objects.computer_use import ComputerAction, ComputerActionKind, ComputerUseError
+
+    raw_kind = str(params.get("action") or params.get("kind") or "").strip().lower()
+    if not raw_kind:
+        raise ComputerUseError("computer_use needs an 'action' (one of the computer action kinds)")
+    try:
+        kind = ComputerActionKind(raw_kind)
+    except ValueError as exc:
+        allowed = ", ".join(item.value for item in ComputerActionKind)
+        raise ComputerUseError(f"unknown computer action {raw_kind!r}; allowed: {allowed}") from exc
+
+    keys_raw = params.get("keys") or []
+    if isinstance(keys_raw, str):
+        keys = tuple(part.strip() for part in keys_raw.split("+") if part.strip())
+    else:
+        keys = tuple(str(part).strip() for part in keys_raw if str(part).strip())
+
+    return ComputerAction(
+        kind=kind,
+        x=int(params.get("x", 0) or 0),
+        y=int(params.get("y", 0) or 0),
+        button=str(params.get("button", "left") or "left").lower(),
+        text=str(params.get("text", "") or ""),
+        keys=keys,
+        amount=int(params.get("amount", 0) or 0),
+        window_title=str(params.get("window_title", "") or ""),
+        reason=str(params.get("reason", "") or default_reason),
+    )
+
+
+async def _run_computer_action(action: Any) -> dict[str, Any]:
+    """Run one desktop action through the gate (approval + kill switch)."""
+    from nexus.application.computer_use.computer_use_service import ComputerUseDenied
+    from nexus.domain.value_objects.computer_use import ComputerUseError
+
+    service = get_computer_use_service()
+    if service is None:
+        return {
+            "ok": False,
+            "error": "computer use is not configured on this host",
+            "action": action.to_dict(),
+        }
+    try:
+        result = await service.perform(action)
+    except ComputerUseDenied as exc:
+        return {
+            "ok": False,
+            "denied": True,
+            "error": str(exc),
+            "action": action.to_dict(),
+            "kill_switch": service.kill_switch.to_dict(),
+        }
+    except ComputerUseError as exc:
+        return {"ok": False, "error": str(exc), "action": action.to_dict()}
+    return result
+
+
+async def _computer_use(params: dict[str, Any]) -> dict[str, Any]:
+    """Drive the desktop: move the mouse, click, type, press keys, capture the screen.
+
+    Every action goes through the computer-use gate. Unless the operator
+    allowed that kind of action to run unattended, the action is shown as a
+    pending approval and only runs once a human approves it. The kill switch
+    stops everything, immediately.
+    """
+    from nexus.domain.value_objects.computer_use import ComputerUseError
+
+    ctx = get_execution_context()
+    try:
+        action = _computer_action_from_params(
+            params,
+            default_reason=f"requested by {ctx.get('actor', 'agent')}",
+        )
+    except ComputerUseError as exc:
+        return {"ok": False, "error": str(exc)}
+
+    return await _run_computer_action(action)
+
+
+async def _screenshot(params: dict[str, Any]) -> dict[str, Any]:
+    """Capture the primary screen as a base64-encoded PNG (computer use, gated)."""
+    from nexus.domain.value_objects.computer_use import ComputerAction, ComputerActionKind
+
+    result = await _run_computer_action(ComputerAction(kind=ComputerActionKind.SCREENSHOT))
+    if not result.get("ok"):
+        return result
+    shot = result.get("screenshot") or {}
+    png = shot.get("png")
+    if not png:
+        return {"ok": True, "error": "screenshot capture returned no image"}
+    import base64
+
+    return {
+        "ok": True,
+        "image_base64": base64.b64encode(png).decode("ascii"),
+        "width": shot.get("width", 0),
+        "height": shot.get("height", 0),
+        "format": "png",
+    }
+
+
+async def _mouse_click(params: dict[str, Any]) -> dict[str, Any]:
+    """Click the mouse at screen coordinates (computer use, gated)."""
+    from nexus.domain.value_objects.computer_use import ComputerAction, ComputerActionKind
+
+    x = int(params.get("x", 0))
+    y = int(params.get("y", 0))
+    button = str(params.get("button", "left")).lower()
+    clicks = int(params.get("clicks", 1))
+    if button not in {"left", "right", "middle"}:
+        return {"ok": False, "error": f"Unknown button: {button}"}
+    if clicks >= 2:
+        kind = ComputerActionKind.DOUBLE_CLICK
+    elif button == "right":
+        kind = ComputerActionKind.RIGHT_CLICK
+    else:
+        kind = ComputerActionKind.CLICK
+
+    action = ComputerAction(kind=kind, x=x, y=y, button=button)
+    result = await _run_computer_action(action)
+    if not result.get("ok"):
+        return result
+    return {"ok": True, "clicked": True, "x": x, "y": y, "button": button, "clicks": clicks}
+
+
+async def _keyboard_type(params: dict[str, Any]) -> dict[str, Any]:
+    """Type text into the active window (computer use, gated)."""
+    from nexus.domain.value_objects.computer_use import ComputerAction, ComputerActionKind
+
+    text = str(params.get("text", ""))
+    action = ComputerAction(kind=ComputerActionKind.TYPE, text=text)
+    result = await _run_computer_action(action)
+    if not result.get("ok"):
+        return result
+    return {"ok": True, "typed": True, "text": text}
 
 
 async def _project_scan(params: dict[str, Any]) -> dict[str, Any]:
@@ -2497,7 +6558,12 @@ async def _project_scan(params: dict[str, Any]) -> dict[str, Any]:
             suggested_commands.append("uvicorn <module>:app --reload")
     if "Cargo.toml" in filenames:
         suggested_commands.extend(
-            ["cargo fmt --all -- --check", "cargo clippy --all-targets -- -D warnings", "cargo test", "cargo run"]
+            [
+                "cargo fmt --all -- --check",
+                "cargo clippy --all-targets -- -D warnings",
+                "cargo test",
+                "cargo run",
+            ]
         )
     if "go.mod" in filenames:
         suggested_commands.extend(["go test ./...", "go run ."])
@@ -2531,12 +6597,17 @@ async def _project_scan(params: dict[str, Any]) -> dict[str, Any]:
                 continue
             if entry.is_dir() and _is_ignored_dir(entry.name, include_hidden=include_hidden):
                 continue
-            if not include_hidden and entry.name.startswith(".") and entry.name not in {
-                ".env.example",
-                ".gitignore",
-                ".dockerignore",
-                ".editorconfig",
-            }:
+            if (
+                not include_hidden
+                and entry.name.startswith(".")
+                and entry.name
+                not in {
+                    ".env.example",
+                    ".gitignore",
+                    ".dockerignore",
+                    ".editorconfig",
+                }
+            ):
                 continue
             top_level.append(
                 {
@@ -2601,7 +6672,9 @@ async def _project_scan(params: dict[str, Any]) -> dict[str, Any]:
         ),
         "html_files": sum(1 for path in files if path.suffix.lower() in {".html", ".htm"}),
         "css_files": sum(1 for path in files if path.suffix.lower() in {".css", ".scss"}),
-        "component_files": sum(1 for path in files if path.suffix.lower() in {".jsx", ".tsx", ".vue", ".svelte"}),
+        "component_files": sum(
+            1 for path in files if path.suffix.lower() in {".jsx", ".tsx", ".vue", ".svelte"}
+        ),
     }
 
     return {
@@ -2626,9 +6699,7 @@ async def _project_scan(params: dict[str, Any]) -> dict[str, Any]:
         "git": git,
         "manifests": manifests,
         "test_file_examples": [_relative_workspace_path(path, resolved) for path in test_files[:20]],
-        "extensions": [
-            {"extension": ext, "files": count} for ext, count in extension_counts.most_common(20)
-        ],
+        "extensions": [{"extension": ext, "files": count} for ext, count in extension_counts.most_common(20)],
         "largest_files": [
             {"path": _relative_workspace_path(path, resolved), "bytes": size}
             for size, path in sorted(largest, reverse=True)[:10]
@@ -2745,12 +6816,17 @@ async def _directory_tree(params: dict[str, Any]) -> dict[str, Any]:
             elif include_files:
                 if is_denylisted_path(path):
                     continue
-                if not include_hidden and entry.name.startswith(".") and entry.name not in {
-                    ".gitignore",
-                    ".dockerignore",
-                    ".editorconfig",
-                    ".env.example",
-                }:
+                if (
+                    not include_hidden
+                    and entry.name.startswith(".")
+                    and entry.name
+                    not in {
+                        ".gitignore",
+                        ".dockerignore",
+                        ".editorconfig",
+                        ".env.example",
+                    }
+                ):
                     continue
                 count += 1
                 lines.append(f"{'  ' * (depth + 1)}{entry.name} ({_safe_file_size(path)} B)")
@@ -2824,7 +6900,9 @@ async def _read_files(params: dict[str, Any]) -> dict[str, Any]:
     return {"files": results, "failed": failed, "read": len(results) - failed}
 
 
-def _python_outline(tree: ast.AST, *, include_private: bool, max_symbols: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def _python_outline(
+    tree: ast.AST, *, include_private: bool, max_symbols: int
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     symbols: list[dict[str, Any]] = []
     imports: list[dict[str, Any]] = []
 
@@ -2873,7 +6951,9 @@ def _python_outline(tree: ast.AST, *, include_private: bool, max_symbols: int) -
             if isinstance(child, ast.ImportFrom):
                 module = child.module or ""
                 for alias in child.names:
-                    imports.append({"name": f"{module}.{alias.name}" if module else alias.name, "line": child.lineno})
+                    imports.append(
+                        {"name": f"{module}.{alias.name}" if module else alias.name, "line": child.lineno}
+                    )
                 continue
             if isinstance(child, ast.ClassDef):
                 qualified = f"{prefix}{child.name}"
@@ -3001,7 +7081,7 @@ def _css_outline(text: str, max_symbols: int) -> list[dict[str, Any]]:
 
 
 async def _file_outline(params: dict[str, Any]) -> dict[str, Any]:
-    resolved, err = resolve_confined_path(params.get("path", ""), must_exist=True)
+    resolved, err = resolve_workspace_path(params.get("path"), must_exist=True)
     if not resolved:
         return {"error": err, "symbols": []}
     if not resolved.is_file():
@@ -3023,9 +7103,7 @@ async def _file_outline(params: dict[str, Any]) -> dict[str, Any]:
     if suffix == ".py":
         try:
             tree = ast.parse(text)
-            symbols, imports = _python_outline(
-                tree, include_private=include_private, max_symbols=max_symbols
-            )
+            symbols, imports = _python_outline(tree, include_private=include_private, max_symbols=max_symbols)
         except SyntaxError as exc:
             return {
                 "path": _relative_workspace_path(resolved),
@@ -3086,25 +7164,56 @@ async def _file_outline(params: dict[str, Any]) -> dict[str, Any]:
     else:
         patterns: tuple[tuple[re.Pattern[str], str], ...] = (
             (re.compile(r"^\s*import\s+(?:[^'\"\n]+?\s+from\s+)?['\"]([^'\"]+)['\"]"), "import"),
-            (re.compile(r"^\s*export\s+(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)"), "function"),
+            (
+                re.compile(r"^\s*export\s+(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)"),
+                "function",
+            ),
             (re.compile(r"^\s*export\s+(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)"), "class"),
             (re.compile(r"^\s*export\s+(?:interface|type|enum)\s+([A-Za-z_$][\w$]*)"), "type"),
             (re.compile(r"^\s*export\s+(?:const|let|var)\s+([A-Za-z_$][\w$]*)"), "export"),
             (re.compile(r"^\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)"), "function"),
             (re.compile(r"^\s*(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)"), "class"),
-            (re.compile(r"^\s*(?:const|let|var)\s+([A-Z][A-Za-z0-9_$]*)\s*=\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>"), "component"),
+            (
+                re.compile(
+                    r"^\s*(?:const|let|var)\s+([A-Z][A-Za-z0-9_$]*)\s*=\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>"
+                ),
+                "component",
+            ),
             (re.compile(r"^\s*(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)"), "function"),
             (re.compile(r"^\s*func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)"), "function"),
-            (re.compile(r"^\s*(?:public|private|protected)?\s*(?:static\s+)?(?:class|interface|enum|record|struct)\s+([A-Za-z_]\w*)"), "type"),
+            (
+                re.compile(
+                    r"^\s*(?:public|private|protected)?\s*(?:static\s+)?(?:class|interface|enum|record|struct)\s+([A-Za-z_]\w*)"
+                ),
+                "type",
+            ),
         )
         if suffix in {".php", ".phtml"}:
             patterns = (
                 (re.compile(r"^\s*namespace\s+([A-Za-z_][\w\\]*)\s*;"), "namespace"),
                 (re.compile(r"^\s*use\s+([A-Za-z_][\w\\]*)(?:\s+as\s+\w+)?\s*;"), "import"),
-                (re.compile(r"^\s*(?:require|require_once|include|include_once)\s+['\"]([^'\"]+)['\"]"), "import"),
-                (re.compile(r"^\s*(?:final\s+|abstract\s+|readonly\s+)*(?:class|interface|trait|enum)\s+([A-Za-z_]\w*)"), "type"),
-                (re.compile(r"^\s*(?:public|private|protected)?\s*(?:static\s+)?(?:final\s+)?function\s+&?\s*([A-Za-z_]\w*)\s*\("), "function"),
-                (re.compile(r"^\s*(?:public|private|protected)?\s*(?:static\s+)?const\s+([A-Z_][A-Z0-9_]*)"), "constant"),
+                (
+                    re.compile(r"^\s*(?:require|require_once|include|include_once)\s+['\"]([^'\"]+)['\"]"),
+                    "import",
+                ),
+                (
+                    re.compile(
+                        r"^\s*(?:final\s+|abstract\s+|readonly\s+)*(?:class|interface|trait|enum)\s+([A-Za-z_]\w*)"
+                    ),
+                    "type",
+                ),
+                (
+                    re.compile(
+                        r"^\s*(?:public|private|protected)?\s*(?:static\s+)?(?:final\s+)?function\s+&?\s*([A-Za-z_]\w*)\s*\("
+                    ),
+                    "function",
+                ),
+                (
+                    re.compile(
+                        r"^\s*(?:public|private|protected)?\s*(?:static\s+)?const\s+([A-Z_][A-Z0-9_]*)"
+                    ),
+                    "constant",
+                ),
             )
         elif suffix in {".rb", ".rake", ".gemspec"} or resolved.name in {"Gemfile", "Rakefile"}:
             patterns = (
@@ -3121,7 +7230,10 @@ async def _file_outline(params: dict[str, Any]) -> dict[str, Any]:
                 (re.compile(r"^\s*(?:pub\s+)?use\s+([A-Za-z_][\w:]*)(?:::|\s|;)"), "import"),
                 (re.compile(r"^\s*(?:pub\s+)?mod\s+([A-Za-z_]\w*)"), "module"),
                 (re.compile(r"^\s*(?:pub\s+)?(?:struct|enum|trait|union)\s+([A-Za-z_]\w*)"), "type"),
-                (re.compile(r"^\s*impl(?:\s*<[^>]+>)?\s+(?:[A-Za-z_][\w:]*\s+for\s+)?([A-Za-z_][\w:]*)"), "impl"),
+                (
+                    re.compile(r"^\s*impl(?:\s*<[^>]+>)?\s+(?:[A-Za-z_][\w:]*\s+for\s+)?([A-Za-z_][\w:]*)"),
+                    "impl",
+                ),
                 (re.compile(r"^\s*(?:pub\s+)?(?:const\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)"), "function"),
                 (re.compile(r"^\s*(?:pub\s+)?type\s+([A-Za-z_]\w*)"), "type_alias"),
                 (re.compile(r"^\s*(?:pub\s+)?(?:static|const)\s+([A-Za-z_]\w*)\s*:"), "constant"),
@@ -3141,7 +7253,10 @@ async def _file_outline(params: dict[str, Any]) -> dict[str, Any]:
                     ),
                     "function",
                 ),
-                (re.compile(r"^\s*(?:explicit\s+)?([A-Z][A-Za-z0-9_]*)\s*\([^;{}]*\)\s*(?:\{|;)"), "constructor"),
+                (
+                    re.compile(r"^\s*(?:explicit\s+)?([A-Z][A-Za-z0-9_]*)\s*\([^;{}]*\)\s*(?:\{|;)"),
+                    "constructor",
+                ),
             )
         for index, line in enumerate(lines, start=1):
             for pattern, kind in patterns:
@@ -3222,11 +7337,21 @@ async def _find_symbol(params: dict[str, Any]) -> dict[str, Any]:
         ("function", re.compile(rf"^\s*(?:pub\s+)?(?:async\s+)?fn\s+{escaped}\s*\(")),
         ("function", re.compile(rf"^\s*func\s+(?:\([^)]*\)\s*)?{escaped}\s*\(")),
         ("variable", re.compile(rf"^\s*(?:export\s+)?(?:const|let|var)\s+{escaped}\b")),
-        ("function", re.compile(rf"^\s*(?:public|private|protected)?\s*(?:static\s+)?(?:final\s+)?function\s+&?\s*{escaped}\s*\(")),
+        (
+            "function",
+            re.compile(
+                rf"^\s*(?:public|private|protected)?\s*(?:static\s+)?(?:final\s+)?function\s+&?\s*{escaped}\s*\("
+            ),
+        ),
         ("function", re.compile(rf"^\s*def\s+(?:self\.)?{escaped}(?:[!?=])?\b")),
         ("module", re.compile(rf"^\s*(?:module|mod)\s+{escaped}\b")),
         ("type", re.compile(rf"^\s*(?:pub\s+)?(?:struct|enum|trait|union|type)\s+{escaped}\b")),
-        ("function", re.compile(rf"^\s*[\w:<>,~*&]+\s+[*&]*\s*(?:\w+::)?{escaped}\s*\([^;{{}}]*\)\s*(?:const\s*)?(?:noexcept\s*)?(?:\{{|;)")),
+        (
+            "function",
+            re.compile(
+                rf"^\s*[\w:<>,~*&]+\s+[*&]*\s*(?:\w+::)?{escaped}\s*\([^;{{}}]*\)\s*(?:const\s*)?(?:noexcept\s*)?(?:\{{|;)"
+            ),
+        ),
         ("element_id", re.compile(rf"\bid\s*=\s*[\"']{escaped}[\"']")),
         ("xml_element", re.compile(rf"<(?:[A-Za-z_][\w.-]*:)?{escaped}(?:\s|>|/)")),
         ("css_selector", re.compile(rf"(?:^|[\s,>+~])[.#]{escaped}\b|^\s*--{escaped}\s*:")),
@@ -3253,7 +7378,10 @@ async def _find_symbol(params: dict[str, Any]) -> dict[str, Any]:
             try:
                 tree = ast.parse(text)
                 for node in ast.walk(tree):
-                    if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == symbol:
+                    if (
+                        isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+                        and node.name == symbol
+                    ):
                         kind = "class" if isinstance(node, ast.ClassDef) else "function"
                         definitions.append(
                             {"file": rel, "line": node.lineno, "kind": kind, "text": f"{kind} {symbol}"}
@@ -3277,9 +7405,7 @@ async def _find_symbol(params: dict[str, Any]) -> dict[str, Any]:
                         break
             if not is_definition and word_re.search(line):
                 kind = "import" if re.match(r"\s*(import|from)\b", line) else "reference"
-                references.append(
-                    {"file": rel, "line": line_no, "kind": kind, "text": line.strip()[:240]}
-                )
+                references.append({"file": rel, "line": line_no, "kind": kind, "text": line.strip()[:240]})
             if len(definitions) + len(references) >= max_results * 2:
                 break
         if len(definitions) >= max_results and len(references) >= max_results:
@@ -3461,7 +7587,9 @@ class _HTMLStructureParser(HTMLParser):
     def finish(self) -> None:
         for record in self.stack:
             if record["tag"] not in self._OPTIONAL:
-                self.mismatches.append((int(record["line"]), f"<{record['tag']}> opened here is never closed."))
+                self.mismatches.append(
+                    (int(record["line"]), f"<{record['tag']}> opened here is never closed.")
+                )
         self.stack.clear()
 
 
@@ -3510,14 +7638,21 @@ def _html_diagnostics(text: str) -> list[tuple[int, str, str, str]]:
         if not any(
             str((record.get("attrs") or {}).get("name") or "").lower() == "viewport" for record in metas
         ):
-            add(html_line, "warning", "responsive", "HTML document is missing a responsive viewport meta tag.")
+            add(
+                html_line, "warning", "responsive", "HTML document is missing a responsive viewport meta tag."
+            )
         titles = by_tag.get("title", [])
         if not titles or not _record_text(titles[0]):
             add(html_line, "warning", "html5", "HTML document is missing a non-empty <title>.")
         if not by_tag.get("main"):
             add(html_line, "warning", "accessibility", "HTML document has no <main> landmark.")
         elif len(by_tag["main"]) > 1:
-            add(int(by_tag["main"][1]["line"]), "warning", "accessibility", "HTML document has multiple <main> landmarks.")
+            add(
+                int(by_tag["main"][1]["line"]),
+                "warning",
+                "accessibility",
+                "HTML document has multiple <main> landmarks.",
+            )
 
     seen_ids: dict[str, int] = {}
     label_targets: set[str] = set()
@@ -3567,25 +7702,56 @@ def _html_diagnostics(text: str) -> list[tuple[int, str, str, str]]:
         attrs = record.get("attrs") or {}
         line = int(record["line"])
         if tag == "img" and "alt" not in attrs:
-            add(line, "error", "accessibility", "<img> is missing an alt attribute (use alt=\"\" only for decorative images).")
+            add(
+                line,
+                "error",
+                "accessibility",
+                '<img> is missing an alt attribute (use alt="" only for decorative images).',
+            )
         if any(str(name).lower().startswith("on") for name in attrs):
-            add(line, "error", "frontend-security", f"<{tag}> uses an inline event handler; move behaviour to a script/component.")
+            add(
+                line,
+                "error",
+                "frontend-security",
+                f"<{tag}> uses an inline event handler; move behaviour to a script/component.",
+            )
         if tag == "a":
             href = str(attrs.get("href") or "").strip()
             if href.lower().startswith("javascript:"):
-                add(line, "error", "frontend-security", "javascript: link used instead of a real button/link target.")
+                add(
+                    line,
+                    "error",
+                    "frontend-security",
+                    "javascript: link used instead of a real button/link target.",
+                )
             elif href in {"", "#"} and not (_record_text(record) or attrs.get("aria-label")):
                 add(line, "warning", "accessibility", "Link has no useful destination or accessible name.")
-            if str(attrs.get("target") or "").lower() == "_blank" and "noopener" not in str(attrs.get("rel") or "").lower():
-                add(line, "warning", "frontend-security", "target=_blank link should include rel=\"noopener\".")
-            if not (_record_text(record) or attrs.get("aria-label") or attrs.get("aria-labelledby") or attrs.get("title")):
+            if (
+                str(attrs.get("target") or "").lower() == "_blank"
+                and "noopener" not in str(attrs.get("rel") or "").lower()
+            ):
+                add(line, "warning", "frontend-security", 'target=_blank link should include rel="noopener".')
+            if not (
+                _record_text(record)
+                or attrs.get("aria-label")
+                or attrs.get("aria-labelledby")
+                or attrs.get("title")
+            ):
                 add(line, "error", "accessibility", "Link has no accessible name.")
         if tag == "button" and not (
-            _record_text(record) or attrs.get("aria-label") or attrs.get("aria-labelledby") or attrs.get("title")
+            _record_text(record)
+            or attrs.get("aria-label")
+            or attrs.get("aria-labelledby")
+            or attrs.get("title")
         ):
             add(line, "error", "accessibility", "Button has no accessible name.")
         if tag in {"div", "span"} and "onclick" in attrs:
-            add(line, "error", "accessibility", f"<{tag}> is used as a click target; use a real <button> or <a>.")
+            add(
+                line,
+                "error",
+                "accessibility",
+                f"<{tag}> is used as a click target; use a real <button> or <a>.",
+            )
         if re.fullmatch(r"h[1-6]", tag):
             level = int(tag[1])
             h1_count += int(level == 1)
@@ -3666,7 +7832,12 @@ def _css_diagnostics(text: str) -> list[tuple[int, str, str, str]]:
         )
     if stripped.lower().count("!important") > 8:
         diagnostics.append(
-            (1, "warning", "css", "Stylesheet uses !important frequently; prefer cascade layers/specificity discipline.")
+            (
+                1,
+                "warning",
+                "css",
+                "Stylesheet uses !important frequently; prefer cascade layers/specificity discipline.",
+            )
         )
     return diagnostics
 
@@ -3726,7 +7897,9 @@ def _strip_code_for_brace_scan(text: str, *, hash_comments: bool = False) -> str
     return "".join(result)
 
 
-def _brace_diagnostics(text: str, source: str, *, hash_comments: bool = False) -> list[tuple[int, str, str, str]]:
+def _brace_diagnostics(
+    text: str, source: str, *, hash_comments: bool = False
+) -> list[tuple[int, str, str, str]]:
     stripped = _strip_code_for_brace_scan(text, hash_comments=hash_comments)
     stack: list[tuple[str, int]] = []
     pairs = {"}": "{", ")": "(", "]": "["}
@@ -3797,12 +7970,10 @@ def _jsx_diagnostics(text: str) -> list[tuple[int, str, str, str]]:
                     _line_number_at(source, start),
                     "error",
                     "accessibility",
-                    "<img> is missing an alt attribute (use alt=\"\" only for decorative images).",
+                    '<img> is missing an alt attribute (use alt="" only for decorative images).',
                 )
             )
-    label_targets = set(
-        re.findall(r"<label\b[^>]*(?:htmlFor|for)\s*=\s*[\"']([^\"']+)[\"']", source, re.I)
-    )
+    label_targets = set(re.findall(r"<label\b[^>]*(?:htmlFor|for)\s*=\s*[\"']([^\"']+)[\"']", source, re.I))
     for start, _tag, tag_text in _iter_jsx_opening_tags(source, {"input", "select", "textarea"}):
         if re.search(r"type\s*=\s*[\"'](?:hidden|submit|button|reset)[\"']", tag_text, re.I):
             continue
@@ -3942,9 +8113,13 @@ def _collect_text_diagnostics(path: Path, text: str) -> list[tuple[int, str, str
         diagnostics = _language_heuristic_diagnostics(text, suffix)
     elif suffix in {".c", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".hh", ".hxx"}:
         language = _LANGUAGE_BY_EXTENSION.get(suffix, "code")
-        diagnostics = _brace_diagnostics(text, language.lower()) + _language_heuristic_diagnostics(text, suffix)
+        diagnostics = _brace_diagnostics(text, language.lower()) + _language_heuristic_diagnostics(
+            text, suffix
+        )
     elif suffix in {".php", ".phtml"}:
-        diagnostics = _brace_diagnostics(text, "php", hash_comments=True) + _language_heuristic_diagnostics(text, suffix)
+        diagnostics = _brace_diagnostics(text, "php", hash_comments=True) + _language_heuristic_diagnostics(
+            text, suffix
+        )
     elif suffix in {".rb", ".rake", ".gemspec"}:
         diagnostics = _language_heuristic_diagnostics(text, suffix)
     return diagnostics
@@ -4258,8 +8433,7 @@ async def _code_diagnostics(params: dict[str, Any]) -> dict[str, Any]:
         "diagnostics": diagnostics[:1000],
         "files_scanned": files_scanned,
         "languages": [
-            {"language": language, "files": count}
-            for language, count in language_counts.most_common(20)
+            {"language": language, "files": count} for language, count in language_counts.most_common(20)
         ],
         "native_checks": native_checks,
         "native_checks_skipped": native_checks_skipped,
@@ -4360,7 +8534,9 @@ def _python_compile_check(root: Path) -> dict[str, Any]:
         "returncode": 0 if not errors else 1,
         "duration_ms": int((time.perf_counter() - started) * 1000),
         "files_checked": files_checked,
-        "output": "\n".join(errors) if errors else f"Compiled {files_checked} Python files with no syntax errors.",
+        "output": (
+            "\n".join(errors) if errors else f"Compiled {files_checked} Python files with no syntax errors."
+        ),
     }
 
 
@@ -4517,7 +8693,9 @@ async def _native_syntax_project_check(
         timeout=min(timeout, 120),
     )
     if not ran:
-        missing_binary = {"c": "gcc", "cpp": "g++", "php": "php", "ruby": "ruby"}.get(language_key, language_key)
+        missing_binary = {"c": "gcc", "cpp": "g++", "php": "php", "ruby": "ruby"}.get(
+            language_key, language_key
+        )
         result = _missing_tool_check(name, missing_binary, f"{name} on {len(files)} files")
         result.update({"files_checked": len(files), "skipped": skipped})
         return result
@@ -4680,7 +8858,11 @@ async def _composer_project_check(
         return {"name": name, "passed": False, "returncode": -1, "output": "No composer.json found."}
     payload = _parse_package_json(manifest)
     scripts = payload.get("scripts") if isinstance(payload.get("scripts"), dict) else {}
-    if name == "composer_test" and "test" not in scripts and not (manifest.parent / "vendor/bin/phpunit").is_file():
+    if (
+        name == "composer_test"
+        and "test" not in scripts
+        and not (manifest.parent / "vendor/bin/phpunit").is_file()
+    ):
         return {
             "name": name,
             "passed": False,
@@ -4916,9 +9098,7 @@ async def _project_checks(params: dict[str, Any]) -> dict[str, Any]:
             language_files = [path for path in sample_files if path.suffix.lower() in language_suffixes]
             # Special Ruby project files have no conventional suffix.
             if language_key == "ruby":
-                language_files.extend(
-                    path for path in sample_files if path.name in {"Gemfile", "Rakefile"}
-                )
+                language_files.extend(path for path in sample_files if path.name in {"Gemfile", "Rakefile"})
             results.append(
                 await _native_syntax_project_check(
                     check,
@@ -4966,11 +9146,11 @@ async def _project_checks(params: dict[str, Any]) -> dict[str, Any]:
                     {"name": check, "passed": False, "returncode": -1, "output": "Invalid pytest target."}
                 )
                 continue
-            target_path, target_error = resolve_confined_path((resolved / base_target).as_posix(), must_exist=True)
+            target_path, target_error = resolve_confined_path(
+                (resolved / base_target).as_posix(), must_exist=True
+            )
             if not target_path:
-                results.append(
-                    {"name": check, "passed": False, "returncode": -1, "output": target_error}
-                )
+                results.append({"name": check, "passed": False, "returncode": -1, "output": target_error})
                 continue
             result = await _run_confined_command(
                 [sys.executable, "-m", "pytest", target, "-q", "--tb=short"],
@@ -5011,7 +9191,9 @@ async def _project_checks(params: dict[str, Any]) -> dict[str, Any]:
         for package_dir in package_dirs:
             payload = _parse_package_json(package_dir / "package.json")
             scripts = payload.get("scripts") if isinstance(payload.get("scripts"), dict) else {}
-            matched_script = next((candidate for candidate in script_candidates if candidate in scripts), None)
+            matched_script = next(
+                (candidate for candidate in script_candidates if candidate in scripts), None
+            )
             if matched_script:
                 script_name = matched_script
                 selected_dir = package_dir
@@ -5039,7 +9221,9 @@ async def _project_checks(params: dict[str, Any]) -> dict[str, Any]:
         if not shutil.which("npm"):
             results.append(_missing_tool_check(check, "npm", "the npm script"))
             continue
-        command = ["npm", "test", "--silent"] if check == "npm_test" else ["npm", "run", script_name, "--silent"]
+        command = (
+            ["npm", "test", "--silent"] if check == "npm_test" else ["npm", "run", script_name, "--silent"]
+        )
         result = await _run_confined_command(
             command,
             cwd=selected_dir,
@@ -5136,14 +9320,24 @@ async def _secret_scan(params: dict[str, Any]) -> dict[str, Any]:
         scan_truncated = len(candidate_files) > max_files
         candidate_files = candidate_files[:max_files]
     else:
-        return {"clean": False, "findings": [], "files_scanned": 0, "error": "Path is neither a file nor directory."}
+        return {
+            "clean": False,
+            "findings": [],
+            "files_scanned": 0,
+            "error": "Path is neither a file nor directory.",
+        }
 
     token_patterns: list[tuple[str, str, re.Pattern[str], int | None]] = [
         ("private_key", "high", re.compile(r"-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----"), None),
         ("aws_access_key_id", "high", re.compile(r"\bAKIA[0-9A-Z]{16}\b"), None),
         ("github_token", "high", re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{30,}\b"), None),
         ("openai_style_api_key", "high", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b"), None),
-        ("jwt", "medium", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"), None),
+        (
+            "jwt",
+            "medium",
+            re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"),
+            None,
+        ),
         ("bearer_token", "medium", re.compile(r"\bBearer\s+([A-Za-z0-9._~+/=-]{20,})"), 1),
     ]
     assignment_re = re.compile(
@@ -5183,7 +9377,9 @@ async def _secret_scan(params: dict[str, Any]) -> dict[str, Any]:
                 "kind": kind,
                 "severity": severity,
                 "redacted_preview": preview,
-                "advice": advice_by_kind.get(kind, "Review this value and move real credentials out of the repository."),
+                "advice": advice_by_kind.get(
+                    kind, "Review this value and move real credentials out of the repository."
+                ),
             }
         )
 
@@ -5225,7 +9421,11 @@ async def _secret_scan(params: dict[str, Any]) -> dict[str, Any]:
                 value = match.group("value")
                 if _looks_like_placeholder(value):
                     continue
-                severity = "high" if any(token in key_name for token in ("api", "secret", "password", "passwd")) else "medium"
+                severity = (
+                    "high"
+                    if any(token in key_name for token in ("api", "secret", "password", "passwd"))
+                    else "medium"
+                )
                 add_finding(path, line_no, "credential_assignment", severity, value)
                 if len(findings) >= max_findings:
                     break
@@ -5262,13 +9462,22 @@ async def _secret_scan(params: dict[str, Any]) -> dict[str, Any]:
 async def _release_readiness(params: dict[str, Any]) -> dict[str, Any]:
     resolved, err = resolve_confined_path(params.get("path", "."), must_exist=True)
     if not resolved:
-        return {"ready": False, "status": "not_ready", "score": 0, "blockers": [], "warnings": [], "error": err}
+        return {
+            "ready": False,
+            "status": "not_ready",
+            "score": 0,
+            "blockers": [],
+            "warnings": [],
+            "error": err,
+        }
     if not resolved.is_dir():
         return {
             "ready": False,
             "status": "not_ready",
             "score": 0,
-            "blockers": [{"code": "not_a_directory", "message": "Release readiness needs a project directory."}],
+            "blockers": [
+                {"code": "not_a_directory", "message": "Release readiness needs a project directory."}
+            ],
             "warnings": [],
             "error": "path must be a project directory.",
         }
@@ -5282,21 +9491,33 @@ async def _release_readiness(params: dict[str, Any]) -> dict[str, Any]:
     warnings: list[dict[str, Any]] = []
 
     def blocker(code: str, message: str, **detail: Any) -> None:
-        blockers.append({"code": code, "message": message, **{k: v for k, v in detail.items() if v not in (None, "", [], {})}})
+        blockers.append(
+            {
+                "code": code,
+                "message": message,
+                **{k: v for k, v in detail.items() if v not in (None, "", [], {})},
+            }
+        )
 
     def warning(code: str, message: str, **detail: Any) -> None:
-        warnings.append({"code": code, "message": message, **{k: v for k, v in detail.items() if v not in (None, "", [], {})}})
+        warnings.append(
+            {
+                "code": code,
+                "message": message,
+                **{k: v for k, v in detail.items() if v not in (None, "", [], {})},
+            }
+        )
 
-    scan = await _project_scan(
-        {"path": str(resolved), "max_files": max_files, "include_line_counts": False}
-    )
+    scan = await _project_scan({"path": str(resolved), "max_files": max_files, "include_line_counts": False})
     if scan.get("error"):
         blocker("project_scan_failed", "Project scan failed.", detail=str(scan.get("error")))
         scan = {}
 
     diagnostics = await _code_diagnostics({"path": str(resolved), "include_todos": True})
     if diagnostics.get("error"):
-        blocker("diagnostics_failed", "Code diagnostics could not complete.", detail=str(diagnostics.get("error")))
+        blocker(
+            "diagnostics_failed", "Code diagnostics could not complete.", detail=str(diagnostics.get("error"))
+        )
     elif int(diagnostics.get("errors") or 0) > 0:
         blocker(
             "syntax_or_parse_errors",
@@ -5311,7 +9532,11 @@ async def _release_readiness(params: dict[str, Any]) -> dict[str, Any]:
     if secrets.get("error"):
         blocker("secret_scan_failed", "Secret scan could not complete.", detail=str(secrets.get("error")))
     else:
-        severity_counts = secrets.get("findings_by_severity") if isinstance(secrets.get("findings_by_severity"), dict) else {}
+        severity_counts = (
+            secrets.get("findings_by_severity")
+            if isinstance(secrets.get("findings_by_severity"), dict)
+            else {}
+        )
         if int(severity_counts.get("high") or 0) > 0:
             blocker(
                 "likely_secrets",
@@ -5347,7 +9572,10 @@ async def _release_readiness(params: dict[str, Any]) -> dict[str, Any]:
                 warning("uncommitted_changes", message, count=changed_count)
     else:
         git_summary = {"is_git_repository": False, "clean": False, "changed_count": 0}
-        warning("not_a_git_repository", "Project is not inside a Git repository, so the release cannot be tagged or audited from history here.")
+        warning(
+            "not_a_git_repository",
+            "Project is not inside a Git repository, so the release cannot be tagged or audited from history here.",
+        )
 
     top_level_names = {
         str(item.get("name") or "").lower()
@@ -5355,7 +9583,9 @@ async def _release_readiness(params: dict[str, Any]) -> dict[str, Any]:
         if isinstance(item, dict)
     }
     manifests = scan.get("manifests") if isinstance(scan.get("manifests"), list) else []
-    manifest_paths = [str(item.get("path")) for item in manifests if isinstance(item, dict) and item.get("path")]
+    manifest_paths = [
+        str(item.get("path")) for item in manifests if isinstance(item, dict) and item.get("path")
+    ]
     if not any(name.startswith("readme") for name in top_level_names):
         warning("missing_readme", "No top-level README was detected.")
     if not any(name.startswith(("license", "copying")) for name in top_level_names):
@@ -5371,7 +9601,11 @@ async def _release_readiness(params: dict[str, Any]) -> dict[str, Any]:
     if has_python:
         source_candidate = resolved / "src" if (resolved / "src").is_dir() else resolved
         req_candidate = next(
-            (resolved / name for name in ("requirements.in", "requirements.txt") if (resolved / name).is_file()),
+            (
+                resolved / name
+                for name in ("requirements.in", "requirements.txt")
+                if (resolved / name).is_file()
+            ),
             resolved / "requirements.in",
         )
         dependency = await _dependency_audit(
@@ -5382,8 +9616,12 @@ async def _release_readiness(params: dict[str, Any]) -> dict[str, Any]:
             }
         )
         undeclared = dependency.get("undeclared") if isinstance(dependency.get("undeclared"), list) else []
-        parse_errors = dependency.get("parse_errors") if isinstance(dependency.get("parse_errors"), list) else []
-        unused = dependency.get("unused_declared") if isinstance(dependency.get("unused_declared"), list) else []
+        parse_errors = (
+            dependency.get("parse_errors") if isinstance(dependency.get("parse_errors"), list) else []
+        )
+        unused = (
+            dependency.get("unused_declared") if isinstance(dependency.get("unused_declared"), list) else []
+        )
         dependency_summary = {
             "clean": bool(dependency.get("clean")),
             "undeclared": [str(item) for item in undeclared[:30]],
@@ -5399,9 +9637,17 @@ async def _release_readiness(params: dict[str, Any]) -> dict[str, Any]:
                 packages=[str(item) for item in undeclared[:30]],
             )
         if parse_errors and not int(diagnostics.get("errors") or 0):
-            warning("dependency_parse_errors", "Dependency audit reported parse/read issues.", count=len(parse_errors))
+            warning(
+                "dependency_parse_errors",
+                "Dependency audit reported parse/read issues.",
+                count=len(parse_errors),
+            )
         if unused:
-            warning("unused_declared_dependencies", "Some declared Python dependencies were not imported in the scanned tree.", count=len(unused))
+            warning(
+                "unused_declared_dependencies",
+                "Some declared Python dependencies were not imported in the scanned tree.",
+                count=len(unused),
+            )
 
     checks_summary: list[dict[str, Any]] | None = None
     checks_passed: bool | None = None
@@ -5424,7 +9670,11 @@ async def _release_readiness(params: dict[str, Any]) -> dict[str, Any]:
                 }
             )
         if checks_result.get("error"):
-            blocker("project_checks_failed", "Project checks could not complete.", detail=str(checks_result.get("error")))
+            blocker(
+                "project_checks_failed",
+                "Project checks could not complete.",
+                detail=str(checks_result.get("error")),
+            )
         elif not checks_passed:
             blocker("project_checks_failed", "One or more project checks failed.")
 
@@ -5438,13 +9688,17 @@ async def _release_readiness(params: dict[str, Any]) -> dict[str, Any]:
     if "syntax_or_parse_errors" in blocker_codes:
         actions.append("Fix the diagnostics errors first, then rerun code_diagnostics.")
     if "likely_secrets" in blocker_codes or "possible_secrets" in warning_codes:
-        actions.append("Remove likely secrets from source, rotate any real credentials, and rerun secret_scan.")
+        actions.append(
+            "Remove likely secrets from source, rotate any real credentials, and rerun secret_scan."
+        )
     if "uncommitted_changes" in blocker_codes or "uncommitted_changes" in warning_codes:
         actions.append("Review git_diff, then commit or stash the intended release state before tagging.")
     if "undeclared_dependencies" in blocker_codes:
         actions.append("Add the undeclared packages to the correct manifest or remove the imports.")
     if "project_checks_failed" in blocker_codes:
-        actions.append("Open the failing project check output, fix the first failure, and rerun the targeted check.")
+        actions.append(
+            "Open the failing project check output, fix the first failure, and rerun the targeted check."
+        )
     if "no_tests_found" in warning_codes:
         actions.append("Add at least a smoke test for the main user path before a public release.")
     if not include_checks:
@@ -5502,7 +9756,9 @@ async def _release_readiness(params: dict[str, Any]) -> dict[str, Any]:
 def _classify_commit_subject(subject: str) -> tuple[str, str, str, bool, str]:
     text = " ".join(str(subject or "").strip().split())
     lower = text.lower()
-    conventional = re.match(r"^(?P<type>[A-Za-z]+)(?:\((?P<scope>[^)]+)\))?(?P<bang>!)?:\s*(?P<rest>.+)$", text)
+    conventional = re.match(
+        r"^(?P<type>[A-Za-z]+)(?:\((?P<scope>[^)]+)\))?(?P<bang>!)?:\s*(?P<rest>.+)$", text
+    )
     type_map = {
         "feat": "Added",
         "feature": "Added",
@@ -5529,7 +9785,13 @@ def _classify_commit_subject(subject: str) -> tuple[str, str, str, bool, str]:
         scope = str(conventional.group("scope") or "").strip()
         breaking = breaking or bool(conventional.group("bang"))
         if commit_type in type_map:
-            return type_map[commit_type], commit_type, scope, breaking, str(conventional.group("rest") or text).strip()
+            return (
+                type_map[commit_type],
+                commit_type,
+                scope,
+                breaking,
+                str(conventional.group("rest") or text).strip(),
+            )
     if any(token in lower for token in ("security", "vulnerab", "cve-", "secret", "credential")):
         category = "Security"
     elif any(token in lower for token in ("fix", "bug", "error", "crash", "broken", "repair")):
@@ -5542,9 +9804,13 @@ def _classify_commit_subject(subject: str) -> tuple[str, str, str, bool, str]:
         category = "Tests"
     elif any(token in lower for token in ("perf", "performance", "faster", "optimize", "speed")):
         category = "Performance"
-    elif any(token in lower for token in ("refactor", "rename", "move", "update", "change", "improve", "upgrade")):
+    elif any(
+        token in lower for token in ("refactor", "rename", "move", "update", "change", "improve", "upgrade")
+    ):
         category = "Changed"
-    elif any(token in lower for token in ("chore", "ci", "build", "release", "bump", "dependency", "dependencies")):
+    elif any(
+        token in lower for token in ("chore", "ci", "build", "release", "bump", "dependency", "dependencies")
+    ):
         category = "Maintenance"
     else:
         category = "Other"
@@ -5556,15 +9822,32 @@ async def _changelog_draft(params: dict[str, Any]) -> dict[str, Any]:
     if not resolved:
         return {"markdown": "", "commits": [], "commit_count": 0, "files_changed": [], "error": err}
     if not resolved.is_dir():
-        return {"markdown": "", "commits": [], "commit_count": 0, "files_changed": [], "error": "repo_path must be a directory."}
+        return {
+            "markdown": "",
+            "commits": [],
+            "commit_count": 0,
+            "files_changed": [],
+            "error": "repo_path must be a directory.",
+        }
 
     def valid_ref(value: str) -> bool:
-        return bool(value) and not value.startswith("-") and ".." not in value and bool(re.fullmatch(r"[A-Za-z0-9._/@{}~^:-]+", value))
+        return (
+            bool(value)
+            and not value.startswith("-")
+            and ".." not in value
+            and bool(re.fullmatch(r"[A-Za-z0-9._/@{}~^:-]+", value))
+        )
 
     from_ref = str(params.get("from_ref") or "").strip()
     to_ref = str(params.get("to_ref") or "HEAD").strip() or "HEAD"
     if (from_ref and not valid_ref(from_ref)) or not valid_ref(to_ref):
-        return {"markdown": "", "commits": [], "commit_count": 0, "files_changed": [], "error": "Invalid Git ref."}
+        return {
+            "markdown": "",
+            "commits": [],
+            "commit_count": 0,
+            "files_changed": [],
+            "error": "Invalid Git ref.",
+        }
     max_commits = _clamp_int(params.get("max_commits"), 50, 1, 500)
     include_uncommitted = bool(params.get("include_uncommitted", True))
 
@@ -5658,7 +9941,9 @@ async def _changelog_draft(params: dict[str, Any]) -> dict[str, Any]:
             ["git", "diff", "--name-only", range_arg], cwd=resolved, timeout=10, max_chars=60000
         )
         if diff_names.get("passed"):
-            files_changed = [line.strip() for line in str(diff_names.get("stdout") or "").splitlines() if line.strip()]
+            files_changed = [
+                line.strip() for line in str(diff_names.get("stdout") or "").splitlines() if line.strip()
+            ]
     elif commits:
         names_result = await _run_confined_command(
             ["git", "log", "--name-only", "--format=", f"--max-count={max_commits}", to_ref],
@@ -5689,7 +9974,17 @@ async def _changelog_draft(params: dict[str, Any]) -> dict[str, Any]:
                 if path:
                     uncommitted_files.append(path)
 
-    section_order = ["Added", "Fixed", "Changed", "Security", "Performance", "Documentation", "Tests", "Maintenance", "Other"]
+    section_order = [
+        "Added",
+        "Fixed",
+        "Changed",
+        "Security",
+        "Performance",
+        "Documentation",
+        "Tests",
+        "Maintenance",
+        "Other",
+    ]
     range_label = range_arg
     markdown_lines = [
         "# Changelog draft",
@@ -5708,7 +10003,9 @@ async def _changelog_draft(params: dict[str, Any]) -> dict[str, Any]:
         markdown_lines.append("")
         for item in items:
             prefix = "**Breaking:** " if item.get("breaking") else ""
-            markdown_lines.append(f"- {prefix}{item.get('display') or item.get('subject')} (`{item.get('hash')}`)")
+            markdown_lines.append(
+                f"- {prefix}{item.get('display') or item.get('subject')} (`{item.get('hash')}`)"
+            )
         markdown_lines.append("")
     if files_changed:
         markdown_lines.append("## Files changed")
@@ -5723,11 +10020,7 @@ async def _changelog_draft(params: dict[str, Any]) -> dict[str, Any]:
         markdown_lines.extend(f"- `{path}`" for path in uncommitted_files[:100])
         markdown_lines.append("")
 
-    categories = {
-        section: len(grouped[section])
-        for section in section_order
-        if grouped.get(section)
-    }
+    categories = {section: len(grouped[section]) for section in section_order if grouped.get(section)}
     return {
         "repo_path": _relative_workspace_path(resolved),
         "from_ref": effective_from or None,
@@ -5757,7 +10050,11 @@ def _unified_diff(path: str, old: str, new: str, *, max_chars: int = 12000) -> s
     return diff[:max_chars] + ("\n…[diff truncated]" if len(diff) > max_chars else "")
 
 
-def _write_prepared_files(prepared: list[tuple[Path, str]]) -> None:
+def _write_prepared_files(
+    prepared: list[tuple[Path, str]],
+    *,
+    bom_by_path: dict[Path, bool] | None = None,
+) -> None:
     """Stage then replace prepared text files, rolling back on failure."""
 
     originals: dict[Path, bytes | None] = {}
@@ -5768,10 +10065,19 @@ def _write_prepared_files(prepared: list[tuple[Path, str]]) -> None:
             originals[destination] = destination.read_bytes() if destination.is_file() else None
         for destination, content in prepared:
             temp = destination.parent / f".nexus-write-{uuid.uuid4().hex}.tmp"
-            temp.write_text(content, encoding="utf-8")
+            # Write bytes, not text: callers read the file as bytes and decode,
+            # so a text-mode write would translate every ``\n`` to ``\r\n`` on
+            # Windows and silently double the file's line endings. An existing
+            # UTF-8 BOM is preserved for the same reason - a byte-faithful edit
+            # must not change the file's encoding signature.
+            data = content.encode("utf-8")
+            if bom_by_path and bom_by_path.get(destination) and not data.startswith(codecs.BOM_UTF8):
+                data = codecs.BOM_UTF8 + data
+            temp.write_bytes(data)
             staged.append((destination, temp))
         for destination, temp in staged:
             os.replace(temp, destination)
+            _invalidate_read_cache(destination)
             replaced.append(destination)
     except Exception:
         for destination in replaced:
@@ -5804,6 +10110,7 @@ async def _write_files(params: dict[str, Any]) -> dict[str, Any]:
     dry_run = bool(params.get("dry_run", False))
     overwrite = bool(params.get("overwrite", True))
     create_parents = bool(params.get("create_parents", True))
+    validate = bool(params.get("validate", True))
     prepared: list[tuple[Path, str]] = []
     summaries: list[dict[str, Any]] = []
     seen: set[Path] = set()
@@ -5827,11 +10134,23 @@ async def _write_files(params: dict[str, Any]) -> dict[str, Any]:
             return {"written": [], "files_written": 0, "error": f"Duplicate target path: {requested}"}
         seen.add(resolved)
         if resolved.exists() and not resolved.is_file():
-            return {"written": [], "files_written": 0, "error": f"Target exists and is not a file: {requested}"}
+            return {
+                "written": [],
+                "files_written": 0,
+                "error": f"Target exists and is not a file: {requested}",
+            }
         if resolved.is_file() and not overwrite:
-            return {"written": [], "files_written": 0, "error": f"Target exists and overwrite=false: {requested}"}
+            return {
+                "written": [],
+                "files_written": 0,
+                "error": f"Target exists and overwrite=false: {requested}",
+            }
         if not resolved.parent.exists() and not create_parents:
-            return {"written": [], "files_written": 0, "error": f"Parent directory does not exist: {resolved.parent}"}
+            return {
+                "written": [],
+                "files_written": 0,
+                "error": f"Parent directory does not exist: {resolved.parent}",
+            }
 
         encoded_size = len(content.encode("utf-8"))
         total_bytes += encoded_size
@@ -5844,6 +10163,18 @@ async def _write_files(params: dict[str, Any]) -> dict[str, Any]:
             if read_error:
                 return {"written": [], "files_written": 0, "error": f"{requested}: {read_error}"}
         rel = _relative_workspace_path(resolved)
+        issues = _syntax_gate(resolved, old_content if existed else None, content) if validate else []
+        if issues:
+            return {
+                "written": [],
+                "files_written": 0,
+                "error": (
+                    f"Refusing to write {rel}: the result would not parse. Fix the lines in "
+                    "'syntax' and retry, or pass validate=false to override."
+                ),
+                "path": rel,
+                "syntax": issues,
+            }
         summaries.append(
             {
                 "path": rel,
@@ -5888,9 +10219,12 @@ async def _batch_edit_files(params: dict[str, Any]) -> dict[str, Any]:
         return {"files": [], "replacements": 0, "error": "batch_edit_files accepts at most 100 edits."}
 
     dry_run = bool(params.get("dry_run", False))
+    validate = bool(params.get("validate", True))
     prepared_by_path: dict[Path, str] = {}
     original_by_path: dict[Path, str] = {}
+    bom_by_path: dict[Path, bool] = {}
     replacements_by_path: Counter[Path] = Counter()
+    strategy_by_path: dict[Path, str] = {}
 
     for index, item in enumerate(raw_edits):
         if not isinstance(item, dict):
@@ -5910,47 +10244,91 @@ async def _batch_edit_files(params: dict[str, Any]) -> dict[str, Any]:
         if not resolved.is_file():
             return {"files": [], "replacements": 0, "error": f"Path is not a regular file: {requested}"}
         if resolved not in prepared_by_path:
-            text, _, read_error = _read_text_limited(resolved, max_bytes=5_000_000)
-            if read_error:
-                return {"files": [], "replacements": 0, "error": f"{requested}: {read_error}"}
+            try:
+                text, had_bom = read_text_exact(resolved, max_bytes=5_000_000)
+            except (OSError, UnicodeDecodeError, ValueError) as exc:
+                return {"files": [], "replacements": 0, "error": f"{requested}: {exc}"}
             prepared_by_path[resolved] = text
             original_by_path[resolved] = text
+            bom_by_path[resolved] = had_bom
 
         content = prepared_by_path[resolved]
-        occurrences = content.count(old_text)
-        if occurrences == 0:
-            return {
-                "files": [],
-                "replacements": 0,
-                "error": f"edits[{index}] old_text was not found in {requested}. No files were changed.",
-            }
+        item_mode = str(item.get("mode") or "auto").strip().lower()
+        threshold = 1.0 if item_mode == "exact" else EDIT_MATCH_THRESHOLD
+        match = locate_snippet(content, old_text, threshold=threshold)
+        if not match.found:
+            payload = _edit_failure(
+                content,
+                old_text,
+                f"edits[{index}] {match.reason or 'old_text was not found'}. No files were changed.",
+                match=match,
+            )
+            payload["files"] = []
+            payload["edit_index"] = index
+            payload["path"] = requested
+            return payload
         replace_all = bool(item.get("replace_all", False))
-        if occurrences > 1 and not replace_all:
+        if match.candidates > 1 and not replace_all:
             return {
                 "files": [],
                 "replacements": 0,
                 "error": (
-                    f"edits[{index}] old_text occurs {occurrences} times in {requested}; "
+                    f"edits[{index}] old_text occurs {match.candidates} times in {requested}; "
                     "use a larger snippet or replace_all=true."
                 ),
-                "occurrences": occurrences,
+                "occurrences": match.candidates,
+                "edit_index": index,
+                "close_matches": closest_regions(content, old_text, limit=2),
             }
-        count = occurrences if replace_all else 1
-        prepared_by_path[resolved] = (
-            content.replace(old_text, new_text) if replace_all else content.replace(old_text, new_text, 1)
+        updated, match, count = apply_text_edit(
+            content,
+            old_text,
+            new_text,
+            replace_all=replace_all,
+            threshold=threshold,
+            match=match,
         )
+        if updated == content:
+            return {
+                "files": [],
+                "replacements": 0,
+                "error": (
+                    f"edits[{index}] produced no change in {requested}; " "new_text equals the matched text."
+                ),
+                "edit_index": index,
+            }
+        prepared_by_path[resolved] = updated
         replacements_by_path[resolved] += count
+        strategy_by_path[resolved] = match.strategy
 
     prepared = list(prepared_by_path.items())
+
+    if validate:
+        for path, new_content in prepared:
+            issues = _syntax_gate(path, original_by_path[path], new_content)
+            if issues:
+                relative = _relative_workspace_path(path)
+                return {
+                    "files": [],
+                    "replacements": 0,
+                    "error": (
+                        f"Refusing to edit {relative}: the result would not parse. Fix the lines "
+                        "in 'syntax' and retry, or pass validate=false to override."
+                    ),
+                    "path": relative,
+                    "syntax": issues,
+                }
+
     file_summaries = [
         {
             "path": _relative_workspace_path(path),
             "replacements": replacements_by_path[path],
-            "diff": _unified_diff(
-                _relative_workspace_path(path), original_by_path[path], new_content
-            )
-            if dry_run
-            else "",
+            "strategy": strategy_by_path.get(path, "none"),
+            "diff": (
+                _unified_diff(_relative_workspace_path(path), original_by_path[path], new_content)
+                if dry_run
+                else ""
+            ),
             "bytes_written": len(new_content.encode("utf-8")),
         }
         for path, new_content in prepared
@@ -5966,7 +10344,7 @@ async def _batch_edit_files(params: dict[str, Any]) -> dict[str, Any]:
             return {**approval_error, "files": [], "replacements": 0}
 
     try:
-        _write_prepared_files(prepared)
+        _write_prepared_files(prepared, bom_by_path=bom_by_path)
     except OSError as exc:
         return {
             "files": [],
@@ -6018,7 +10396,7 @@ async def _move_path(params: dict[str, Any]) -> dict[str, Any]:
     source, source_err = resolve_confined_path(params.get("source", ""), must_exist=True)
     if not source:
         return {"moved": False, "error": source_err}
-    destination, dest_err = resolve_confined_path(params.get("destination", ""), must_exist=False)
+    destination, dest_err = resolve_workspace_path(params.get("destination"), must_exist=False)
     if not destination:
         return {"moved": False, "error": dest_err}
     if source == destination:
@@ -6071,7 +10449,7 @@ async def _copy_path(params: dict[str, Any]) -> dict[str, Any]:
     source, source_err = resolve_confined_path(params.get("source", ""), must_exist=True)
     if not source:
         return {"copied": False, "error": source_err}
-    destination, dest_err = resolve_confined_path(params.get("destination", ""), must_exist=False)
+    destination, dest_err = resolve_workspace_path(params.get("destination"), must_exist=False)
     if not destination:
         return {"copied": False, "error": dest_err}
     if source == destination:
@@ -6149,11 +10527,14 @@ async def _delete_directory(params: dict[str, Any]) -> dict[str, Any]:
             "deleted": False,
             "error": "delete_directory requires confirm=true after an explicit deletion request.",
         }
-    resolved, err = resolve_confined_path(params.get("path", ""), must_exist=True)
+    resolved, err = resolve_workspace_path(params.get("path"), must_exist=True)
     if not resolved:
         return {"deleted": False, "error": err}
     if not resolved.is_dir():
-        return {"deleted": False, "error": "delete_directory only deletes directories; use delete_file for files."}
+        return {
+            "deleted": False,
+            "error": "delete_directory only deletes directories; use delete_file for files.",
+        }
 
     workspace = get_workspace_root()
     temp_root = Path("/tmp").resolve()
@@ -6230,31 +10611,58 @@ _REPOSITORY_TEMPLATE_DETAILS: dict[str, dict[str, Any]] = {
         "label": "React frontend design system",
         "languages": ["typescript", "html5", "css"],
         "recommended_checks": ["frontend_quality", "npm_typecheck", "npm_build"],
-        "highlights": ["design tokens", "accessible components", "dark mode", "responsive app shell", "form/error/empty states"],
+        "highlights": [
+            "design tokens",
+            "accessible components",
+            "dark mode",
+            "responsive app shell",
+            "form/error/empty states",
+        ],
     },
     "html5-clean-ui": {
         "label": "Semantic HTML5 clean UI",
         "languages": ["html5", "css", "javascript"],
         "recommended_checks": ["frontend_quality"],
-        "highlights": ["semantic landmarks", "accessible form", "responsive tokenized CSS", "progressive enhancement", "reduced motion"],
+        "highlights": [
+            "semantic landmarks",
+            "accessible form",
+            "responsive tokenized CSS",
+            "progressive enhancement",
+            "reduced motion",
+        ],
     },
     "c-cmake": {
         "label": "C17 library and CLI with CMake + Make",
         "languages": ["c"],
         "recommended_checks": ["c_syntax", "make_test", "cmake_build", "ctest"],
-        "highlights": ["checked arithmetic", "warning-clean build", "CTest and Make test", "sanitizer option"],
+        "highlights": [
+            "checked arithmetic",
+            "warning-clean build",
+            "CTest and Make test",
+            "sanitizer option",
+        ],
     },
     "cpp-cmake": {
         "label": "C++20 library and CLI with CMake + Make",
         "languages": ["cpp"],
         "recommended_checks": ["cpp_syntax", "make_test", "cmake_build", "ctest"],
-        "highlights": ["RAII/value semantics", "std::optional errors", "warning-clean build", "CTest and Make test"],
+        "highlights": [
+            "RAII/value semantics",
+            "std::optional errors",
+            "warning-clean build",
+            "CTest and Make test",
+        ],
     },
     "rust-cli": {
         "label": "Rust CLI with Cargo",
         "languages": ["rust"],
         "recommended_checks": ["cargo_fmt", "cargo_check", "cargo_clippy", "cargo_test"],
-        "highlights": ["Result-based errors", "no unwrap in library code", "unit and CLI tests", "rustfmt/Clippy CI"],
+        "highlights": [
+            "Result-based errors",
+            "no unwrap in library code",
+            "unit and CLI tests",
+            "rustfmt/Clippy CI",
+        ],
     },
     "python-fastapi": {
         "label": "Python FastAPI service",
@@ -6284,7 +10692,13 @@ _REPOSITORY_TEMPLATE_DETAILS: dict[str, dict[str, Any]] = {
         "label": "Secure PHP 8.2 web starter",
         "languages": ["php", "html5", "css"],
         "recommended_checks": ["php_lint", "composer_validate", "composer_test", "frontend_quality"],
-        "highlights": ["strict types", "CSRF protection", "escaped output", "accessible form", "Composer tests"],
+        "highlights": [
+            "strict types",
+            "CSRF protection",
+            "escaped output",
+            "accessible form",
+            "Composer tests",
+        ],
     },
     "ruby-cli": {
         "label": "Ruby CLI and library",
@@ -6339,7 +10753,12 @@ _REPOSITORY_RUN_COMMANDS: dict[str, list[str]] = {
         "cmake --build build",
         "ctest --test-dir build --output-on-failure",
     ],
-    "rust-cli": ["cargo fmt --all -- --check", "cargo clippy --all-targets -- -D warnings", "cargo test", "cargo run -- 2 3"],
+    "rust-cli": [
+        "cargo fmt --all -- --check",
+        "cargo clippy --all-targets -- -D warnings",
+        "cargo test",
+        "cargo run -- 2 3",
+    ],
     "python-fastapi": [
         "python -m venv .venv",
         "source .venv/bin/activate  # Windows: .venv\\Scripts\\activate",
@@ -6379,7 +10798,14 @@ def _normalize_repository_name(value: Any) -> str:
     raw = str(value or "").strip().lower()
     normalized = re.sub(r"[^a-z0-9._-]+", "-", raw)
     normalized = re.sub(r"-+", "-", normalized).strip("-._")[:100].strip("-._")
-    reserved = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
+    reserved = {
+        "con",
+        "prn",
+        "aux",
+        "nul",
+        *(f"com{i}" for i in range(1, 10)),
+        *(f"lpt{i}" for i in range(1, 10)),
+    }
     if not normalized or normalized in reserved:
         return ""
     return normalized
@@ -7703,7 +12129,9 @@ mod tests {
         );
     }
 }
-""".replace("__NAME__", name),
+""".replace(
+                    "__NAME__", name
+                ),
                 "src/main.rs": f"""use std::process::ExitCode;
 
 use {package}::add_from_args;
@@ -7726,7 +12154,7 @@ fn main() -> ExitCode {{
 
 #[test]
 fn cli_prints_sum() {
-    let output = Command::new(env!("CARGO_BIN_EXE___PACKAGE__"))
+    let output = Command::new(env!("CARGO_BIN_EXE___NAME__"))
         .args(["40", "2"])
         .output()
         .expect("CLI should run");
@@ -7737,14 +12165,21 @@ fn cli_prints_sum() {
 
 #[test]
 fn cli_rejects_missing_arguments() {
-    let output = Command::new(env!("CARGO_BIN_EXE___PACKAGE__"))
+    let output = Command::new(env!("CARGO_BIN_EXE___NAME__"))
         .output()
         .expect("CLI should run");
 
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("usage:"));
 }
-""".replace("__PACKAGE__", package),
+""".replace(
+                    # Cargo names the variable after the binary target, which is
+                    # the package name verbatim ("demo-tool"), not the crate
+                    # name ("demo_tool"). Using the crate name here made every
+                    # generated rust-cli project fail its own cargo test.
+                    "__NAME__",
+                    name,
+                ),
             }
         )
     elif template == "php-web":
@@ -7853,7 +12288,11 @@ function e(string $value): string
     </main>
 </body>
 </html>
-""".replace("__SAFE_TITLE__", safe_title).replace("__SAFE_DESCRIPTION__", safe_description),
+""".replace(
+                    "__SAFE_TITLE__", safe_title
+                ).replace(
+                    "__SAFE_DESCRIPTION__", safe_description
+                ),
                 "public/styles.css": """:root {
   color-scheme: light;
   --bg: #f7f4ee;
@@ -8135,7 +12574,7 @@ end
   </xsl:template>
 </xsl:stylesheet>
 """,
-                "src/xml_toolkit.py": '''# Safe, standard-library XML catalog reader.
+                "src/xml_toolkit.py": """# Safe, standard-library XML catalog reader.
 from __future__ import annotations
 
 import argparse
@@ -8230,8 +12669,8 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-''',
-                "tests/test_xml_toolkit.py": '''from __future__ import annotations
+""",
+                "tests/test_xml_toolkit.py": """from __future__ import annotations
 
 import sys
 from pathlib import Path
@@ -8260,7 +12699,7 @@ def test_rejects_dtd(tmp_path: Path) -> None:
     )
     with pytest.raises(XmlToolkitError, match="DTD"):
         parse_catalog(unsafe)
-''',
+""",
                 "pyproject.toml": f"""[build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
@@ -8289,21 +12728,21 @@ testpaths = ["tests"]
             {
                 "pyproject.toml": (
                     "[build-system]\n"
-                    "requires = [\"hatchling\"]\n"
-                    "build-backend = \"hatchling.build\"\n\n"
+                    'requires = ["hatchling"]\n'
+                    'build-backend = "hatchling.build"\n\n'
                     "[project]\n"
                     f"name = {json.dumps(name)}\n"
-                    "version = \"0.1.0\"\n"
+                    'version = "0.1.0"\n'
                     f"description = {json.dumps(description)}\n"
-                    "readme = \"README.md\"\n"
-                    "requires-python = \">=3.11\"\n"
-                    "dependencies = [\"fastapi>=0.115\", \"uvicorn[standard]>=0.30\"]\n\n"
+                    'readme = "README.md"\n'
+                    'requires-python = ">=3.11"\n'
+                    'dependencies = ["fastapi>=0.115", "uvicorn[standard]>=0.30"]\n\n'
                     "[project.optional-dependencies]\n"
-                    "dev = [\"pytest>=8\", \"httpx>=0.27\"]\n\n"
+                    'dev = ["pytest>=8", "httpx>=0.27"]\n\n'
                     "[tool.hatch.build.targets.wheel]\n"
-                    "packages = [\"app\"]\n\n"
+                    'packages = ["app"]\n\n'
                     "[tool.pytest.ini_options]\n"
-                    "testpaths = [\"tests\"]\n"
+                    'testpaths = ["tests"]\n'
                 ),
                 "app/__init__.py": f'"""{title} API package."""\n',
                 "app/main.py": (
@@ -8368,7 +12807,7 @@ testpaths = ["tests"]
                     "COPY app ./app\n"
                     "RUN pip install --no-cache-dir .\n"
                     "EXPOSE 8000\n"
-                    "CMD [\"uvicorn\", \"app.main:app\", \"--host\", \"0.0.0.0\", \"--port\", \"8000\"]\n"
+                    'CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]\n'
                 ),
             }
         )
@@ -8397,13 +12836,13 @@ testpaths = ["tests"]
             {
                 "package.json": json.dumps(package_json, indent=2) + "\n",
                 "index.html": (
-                    "<!doctype html>\n<html lang=\"en\">\n  <head>\n"
-                    "    <meta charset=\"UTF-8\" />\n"
-                    "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n"
-                    f"    <meta name=\"description\" content=\"{safe_description}\" />\n"
+                    '<!doctype html>\n<html lang="en">\n  <head>\n'
+                    '    <meta charset="UTF-8" />\n'
+                    '    <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n'
+                    f'    <meta name="description" content="{safe_description}" />\n'
                     f"    <title>{safe_title}</title>\n  </head>\n  <body>\n"
-                    "    <div id=\"root\"></div>\n"
-                    "    <script type=\"module\" src=\"/src/main.tsx\"></script>\n"
+                    '    <div id="root"></div>\n'
+                    '    <script type="module" src="/src/main.tsx"></script>\n'
                     "  </body>\n</html>\n"
                 ),
                 "vite.config.ts": (
@@ -8463,21 +12902,21 @@ testpaths = ["tests"]
                     "    setDraft('');\n"
                     "  }\n\n"
                     "  return (\n"
-                    "    <main className=\"shell\">\n"
-                    "      <section className=\"hero\">\n"
-                    "        <p className=\"eyebrow\">Nexus starter</p>\n"
+                    '    <main className="shell">\n'
+                    '      <section className="hero">\n'
+                    '        <p className="eyebrow">Nexus starter</p>\n'
                     f"        <h1>{safe_title}</h1>\n"
                     f"        <p>{safe_description}</p>\n"
-                    "        <div className=\"progress\"><span style={{ width: `${tasks.length ? (done / tasks.length) * 100 : 0}%` }} /></div>\n"
-                    "        <p className=\"muted\" aria-live=\"polite\">{done} of {tasks.length} starter tasks complete</p>\n"
+                    '        <div className="progress"><span style={{ width: `${tasks.length ? (done / tasks.length) * 100 : 0}%` }} /></div>\n'
+                    '        <p className="muted" aria-live="polite">{done} of {tasks.length} starter tasks complete</p>\n'
                     "      </section>\n"
-                    "      <section className=\"card\">\n"
-                    "        <form onSubmit={addTask} className=\"task-form\">\n"
-                    "          <label className=\"sr-only\" htmlFor=\"new-starter-task\">New starter task</label>\n"
-                    "          <input id=\"new-starter-task\" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder=\"Add the next build task\" />\n"
-                    "          <button type=\"submit\">Add</button>\n"
+                    '      <section className="card">\n'
+                    '        <form onSubmit={addTask} className="task-form">\n'
+                    '          <label className="sr-only" htmlFor="new-starter-task">New starter task</label>\n'
+                    '          <input id="new-starter-task" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Add the next build task" />\n'
+                    '          <button type="submit">Add</button>\n'
                     "        </form>\n"
-                    "        <ul className=\"tasks\">\n"
+                    '        <ul className="tasks">\n'
                     "          {tasks.map((task) => (\n"
                     "            <li key={task.id}>\n"
                     "              <input id={`starter-task-${task.id}`} type=\"checkbox\" checked={task.done} aria-label={`Mark ${task.title} as ${task.done ? 'open' : 'done'}`} onChange={() => setTasks((current) => current.map((item) => item.id === task.id ? { ...item, done: !item.done } : item))} /> <label htmlFor={`starter-task-${task.id}`} className={task.done ? 'done' : ''}>{task.title}</label>\n"
@@ -8514,7 +12953,11 @@ testpaths = ["tests"]
             "version": "0.1.0",
             "private": True,
             "type": "module",
-            "scripts": {"dev": "node --watch src/index.js", "start": "node src/index.js", "test": "node --test"},
+            "scripts": {
+                "dev": "node --watch src/index.js",
+                "start": "node src/index.js",
+                "test": "node --test",
+            },
         }
         files.update(
             {
@@ -8570,15 +13013,15 @@ testpaths = ["tests"]
         files.update(
             {
                 "pyproject.toml": (
-                    "[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n\n"
+                    '[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n\n'
                     "[project]\n"
-                    f"name = {json.dumps(name)}\nversion = \"0.1.0\"\n"
-                    f"description = {json.dumps(description)}\nreadme = \"README.md\"\nrequires-python = \">=3.11\"\ndependencies = []\n\n"
-                    "[project.optional-dependencies]\ndev = [\"pytest>=8\"]\n\n"
+                    f'name = {json.dumps(name)}\nversion = "0.1.0"\n'
+                    f'description = {json.dumps(description)}\nreadme = "README.md"\nrequires-python = ">=3.11"\ndependencies = []\n\n'
+                    '[project.optional-dependencies]\ndev = ["pytest>=8"]\n\n'
                     "[project.scripts]\n"
-                    f"{name} = \"{package}.cli:main\"\n\n"
+                    f'{name} = "{package}.cli:main"\n\n'
                     "[tool.hatch.build.targets.wheel]\npackages = ['src/" + package + "']\n\n"
-                    "[tool.pytest.ini_options]\ntestpaths = [\"tests\"]\npythonpath = [\"src\"]\n"
+                    '[tool.pytest.ini_options]\ntestpaths = ["tests"]\npythonpath = ["src"]\n'
                 ),
                 f"src/{package}/__init__.py": f'"""{title} command-line package."""\n\n__version__ = "0.1.0"\n',
                 f"src/{package}/cli.py": (
@@ -8609,20 +13052,20 @@ testpaths = ["tests"]
         files.update(
             {
                 "index.html": (
-                    "<!doctype html>\n<html lang=\"en\">\n<head>\n"
-                    "  <meta charset=\"utf-8\" />\n"
-                    "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n"
-                    f"  <meta name=\"description\" content=\"{safe_description}\" />\n"
+                    '<!doctype html>\n<html lang="en">\n<head>\n'
+                    '  <meta charset="utf-8" />\n'
+                    '  <meta name="viewport" content="width=device-width, initial-scale=1" />\n'
+                    f'  <meta name="description" content="{safe_description}" />\n'
                     f"  <title>{safe_title}</title>\n"
-                    "  <link rel=\"stylesheet\" href=\"styles.css\" />\n</head>\n<body>\n"
-                    "  <a class=\"skip-link\" href=\"#main\">Skip to main content</a>\n"
-                    "  <header class=\"site-header\"><nav aria-label=\"Primary\"><a href=\"#main\" aria-current=\"page\">Home</a></nav></header>\n"
-                    "  <main id=\"main\" class=\"shell\">\n"
-                    "    <p class=\"eyebrow\">Nexus starter</p>\n"
-                    f"    <h1>{safe_title}</h1>\n    <p class=\"lede\">{safe_description}</p>\n"
-                    "    <button id=\"action\" type=\"button\">Start building</button>\n"
-                    "    <p id=\"status\" aria-live=\"polite\"></p>\n"
-                    "  </main>\n  <footer class=\"site-footer\"><p>Created with Nexus.</p></footer>\n  <script src=\"script.js\" defer></script>\n</body>\n</html>\n"
+                    '  <link rel="stylesheet" href="styles.css" />\n</head>\n<body>\n'
+                    '  <a class="skip-link" href="#main">Skip to main content</a>\n'
+                    '  <header class="site-header"><nav aria-label="Primary"><a href="#main" aria-current="page">Home</a></nav></header>\n'
+                    '  <main id="main" class="shell">\n'
+                    '    <p class="eyebrow">Nexus starter</p>\n'
+                    f'    <h1>{safe_title}</h1>\n    <p class="lede">{safe_description}</p>\n'
+                    '    <button id="action" type="button">Start building</button>\n'
+                    '    <p id="status" aria-live="polite"></p>\n'
+                    '  </main>\n  <footer class="site-footer"><p>Created with Nexus.</p></footer>\n  <script src="script.js" defer></script>\n</body>\n</html>\n'
                 ),
                 "script.js": (
                     "const button = document.querySelector('#action');\n"
@@ -8639,21 +13082,21 @@ testpaths = ["tests"]
                     "@media (max-width: 560px) { .shell { margin: 20px auto; } button { width: 100%; } }\n"
                     "@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }\n"
                 ),
-                "404.html": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Not found</title></head><body><main><h1>Page not found</h1><p><a href=\"/\">Return home</a></p></main></body></html>\n",
+                "404.html": '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Not found</title></head><body><main><h1>Page not found</h1><p><a href="/">Return home</a></p></main></body></html>\n',
             }
         )
 
     detail = _REPOSITORY_TEMPLATE_DETAILS.get(template, {})
     highlights = detail.get("highlights") if isinstance(detail.get("highlights"), list) else []
-    recommended_checks = detail.get("recommended_checks") if isinstance(detail.get("recommended_checks"), list) else []
+    recommended_checks = (
+        detail.get("recommended_checks") if isinstance(detail.get("recommended_checks"), list) else []
+    )
     if highlights or recommended_checks:
         files["README.md"] += "\n## Template highlights\n\n"
         files["README.md"] += "".join(f"- {item}\n" for item in highlights)
         if recommended_checks:
             files["README.md"] += (
-                "\nRecommended Nexus checks: "
-                + ", ".join(f"`{item}`" for item in recommended_checks)
-                + ".\n"
+                "\nRecommended Nexus checks: " + ", ".join(f"`{item}`" for item in recommended_checks) + ".\n"
             )
 
     if include_ci and template != "empty":
@@ -8814,7 +13257,10 @@ async def _create_repository(params: dict[str, Any]) -> dict[str, Any]:
     if not target:
         return {"created": False, "error": err}
     if target in get_allowed_roots():
-        return {"created": False, "error": "Choose a project subfolder; Nexus will not scaffold into an allowed root."}
+        return {
+            "created": False,
+            "error": "Choose a project subfolder; Nexus will not scaffold into an allowed root.",
+        }
 
     workspace = get_workspace_root()
     try:
@@ -8950,7 +13396,9 @@ async def _create_repository(params: dict[str, Any]) -> dict[str, Any]:
                     add_remote = await _run_repository_git(target, "remote", "add", "origin", github_remote)
                     git_result["remote_configured"] = add_remote["returncode"] == 0
                     if add_remote["returncode"] != 0:
-                        git_result["notes"].append(add_remote["stderr"] or "Could not configure origin remote.")
+                        git_result["notes"].append(
+                            add_remote["stderr"] or "Could not configure origin remote."
+                        )
 
             if initial_commit:
                 add = await _run_repository_git(target, "add", ".")
@@ -8967,7 +13415,9 @@ async def _create_repository(params: dict[str, Any]) -> dict[str, Any]:
                         if commit["returncode"] == 0:
                             git_result["committed"] = True
                         else:
-                            git_result["notes"].append(commit["stderr"] or commit["stdout"] or "Initial commit failed.")
+                            git_result["notes"].append(
+                                commit["stderr"] or commit["stdout"] or "Initial commit failed."
+                            )
                     else:
                         git_result["committed"] = True
                         git_result["notes"].append("No changes needed a new commit.")
@@ -8991,7 +13441,9 @@ async def _create_repository(params: dict[str, Any]) -> dict[str, Any]:
         notes.append("Initial commit was skipped because initialize_git=false.")
 
     if existing_entries and overwrite:
-        notes.append(f"Preserved {preserved_unknown_files} existing non-template file(s); Nexus never deletes unknown files during scaffolding.")
+        notes.append(
+            f"Preserved {preserved_unknown_files} existing non-template file(s); Nexus never deletes unknown files during scaffolding."
+        )
 
     try:
         display_path = target.relative_to(workspace).as_posix()
@@ -9012,7 +13464,9 @@ async def _create_repository(params: dict[str, Any]) -> dict[str, Any]:
         "title": _repository_title(repo_name),
         "template": template,
         "template_detail": _REPOSITORY_TEMPLATE_DETAILS.get(template, {}),
-        "recommended_checks": list(_REPOSITORY_TEMPLATE_DETAILS.get(template, {}).get("recommended_checks", [])),
+        "recommended_checks": list(
+            _REPOSITORY_TEMPLATE_DETAILS.get(template, {}).get("recommended_checks", [])
+        ),
         "description": description,
         "path": str(target),
         "relative_path": display_path,
@@ -9042,9 +13496,7 @@ def _parse_json_path(key_path: str) -> list[str | int]:
     """Parse dot/bracket paths such as ``users[-1]['full.name']``."""
 
     tokens: list[str | int] = []
-    pattern = re.compile(
-        r"(?:^|\.)([^\.\[\]]+)|\[(-?\d+)\]|\[(?:'([^']*)'|\"([^\"]*)\")\]"
-    )
+    pattern = re.compile(r"(?:^|\.)([^\.\[\]]+)|\[(-?\d+)\]|\[(?:'([^']*)'|\"([^\"]*)\")\]")
     position = 0
     for match in pattern.finditer(key_path):
         if match.start() != position:
@@ -9072,9 +13524,17 @@ async def _json_query(params: dict[str, Any]) -> dict[str, Any]:
         try:
             data: Any = json.loads(raw)
         except json.JSONDecodeError as exc:
-            return {"result": None if default is missing else default, "found": False, "error": f"Invalid JSON: {exc}"}
+            return {
+                "result": None if default is missing else default,
+                "found": False,
+                "error": f"Invalid JSON: {exc}",
+            }
     elif raw is None:
-        return {"result": None if default is missing else default, "found": False, "error": "json_str is required"}
+        return {
+            "result": None if default is missing else default,
+            "found": False,
+            "error": "json_str is required",
+        }
     else:
         # Direct tool callers may already have a parsed structure; preserve it
         # instead of forcing a lossy string round-trip.
@@ -9273,32 +13733,38 @@ async def _git_info(params: dict[str, Any]) -> dict[str, Any]:
             "error": str(inside.get("stderr") or inside.get("output") or "Not a Git work tree").strip(),
         }
 
-    branch_result, commit_result, status_result, upstream_result, remotes_result, root_result = await asyncio.gather(
-        _run_confined_command(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=resolved, timeout=10, max_chars=2000),
-        _run_confined_command(
-            ["git", "log", "-1", "--format=%H%x09%s%x09%aI%x09%an"],
-            cwd=resolved,
-            timeout=10,
-            max_chars=4000,
-        ),
-        _run_confined_command(["git", "status", "--porcelain=v1"], cwd=resolved, timeout=10, max_chars=20000),
-        _run_confined_command(
-            ["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
-            cwd=resolved,
-            timeout=10,
-            max_chars=2000,
-        ),
-        _run_confined_command(["git", "remote"], cwd=resolved, timeout=10, max_chars=4000),
-        _run_confined_command(["git", "rev-parse", "--show-toplevel"], cwd=resolved, timeout=10, max_chars=2000),
+    branch_result, commit_result, status_result, upstream_result, remotes_result, root_result = (
+        await asyncio.gather(
+            _run_confined_command(
+                ["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=resolved, timeout=10, max_chars=2000
+            ),
+            _run_confined_command(
+                ["git", "log", "-1", "--format=%H%x09%s%x09%aI%x09%an"],
+                cwd=resolved,
+                timeout=10,
+                max_chars=4000,
+            ),
+            _run_confined_command(
+                ["git", "status", "--porcelain=v1"], cwd=resolved, timeout=10, max_chars=20000
+            ),
+            _run_confined_command(
+                ["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
+                cwd=resolved,
+                timeout=10,
+                max_chars=2000,
+            ),
+            _run_confined_command(["git", "remote"], cwd=resolved, timeout=10, max_chars=4000),
+            _run_confined_command(
+                ["git", "rev-parse", "--show-toplevel"], cwd=resolved, timeout=10, max_chars=2000
+            ),
+        )
     )
 
     status_text = str(status_result.get("stdout") or "")
     status_lines = [line for line in status_text.splitlines() if line]
     staged = sum(1 for line in status_lines if len(line) > 1 and line[0] not in {" ", "?"})
     unstaged = sum(
-        1
-        for line in status_lines
-        if len(line) > 1 and not line.startswith("??") and line[1] != " "
+        1 for line in status_lines if len(line) > 1 and not line.startswith("??") and line[1] != " "
     )
     untracked = sum(1 for line in status_lines if line.startswith("??"))
 
@@ -9326,8 +13792,115 @@ async def _git_info(params: dict[str, Any]) -> dict[str, Any]:
         "unstaged_count": unstaged,
         "untracked_count": untracked,
         "is_clean": len(status_lines) == 0,
-        "remotes": [line.strip() for line in str(remotes_result.get("stdout") or "").splitlines() if line.strip()],
+        "remotes": [
+            line.strip() for line in str(remotes_result.get("stdout") or "").splitlines() if line.strip()
+        ],
         "truncated": bool(status_result.get("truncated")) or len(status_lines) > 200,
+    }
+
+
+async def _git_commit(params: dict[str, Any]) -> dict[str, Any]:
+    """Commit staged changes in a Git repository (approval required)."""
+    repo_path_raw = params.get("repo_path", ".")
+    message = str(params.get("message") or "").strip()
+    if not message:
+        return {"committed": False, "error": "commit message is required"}
+    resolved, err = resolve_confined_path(repo_path_raw, must_exist=True)
+    if not resolved:
+        return {"committed": False, "error": err}
+    if not resolved.is_dir():
+        return {"error": f"Git repo path is not a directory: {repo_path_raw}"}
+
+    approval_error = await _require_file_tool_approval("git_commit", resolved)
+    if approval_error is not None:
+        return {**approval_error, "committed": False}
+
+    # Stage all changes first
+    add_result = await _run_confined_command(["git", "add", "-A"], cwd=resolved, timeout=30, max_chars=5000)
+    if not add_result.get("passed"):
+        return {
+            "committed": False,
+            "error": f"git add failed: {add_result.get('stderr') or add_result.get('output')}",
+        }
+
+    commit_result = await _run_confined_command(
+        ["git", "commit", "-m", message], cwd=resolved, timeout=30, max_chars=5000
+    )
+    if not commit_result.get("passed"):
+        return {
+            "committed": False,
+            "error": f"git commit failed: {commit_result.get('stderr') or commit_result.get('output')}",
+        }
+    return {
+        "committed": True,
+        "message": message,
+        "output": str(commit_result.get("stdout") or "").strip(),
+    }
+
+
+async def _git_push(params: dict[str, Any]) -> dict[str, Any]:
+    """Push committed changes to a remote (approval required)."""
+    repo_path_raw = params.get("repo_path", ".")
+    remote = str(params.get("remote") or "origin").strip()
+    branch = str(params.get("branch") or "").strip()
+    resolved, err = resolve_confined_path(repo_path_raw, must_exist=True)
+    if not resolved:
+        return {"pushed": False, "error": err}
+    if not resolved.is_dir():
+        return {"error": f"Git repo path is not a directory: {repo_path_raw}"}
+
+    approval_error = await _require_file_tool_approval("git_push", resolved)
+    if approval_error is not None:
+        return {**approval_error, "pushed": False}
+
+    cmd = ["git", "push", remote]
+    if branch:
+        cmd.append(branch)
+    result = await _run_confined_command(cmd, cwd=resolved, timeout=60, max_chars=5000)
+    if not result.get("passed"):
+        return {
+            "pushed": False,
+            "error": f"git push failed: {result.get('stderr') or result.get('output')}",
+        }
+    return {
+        "pushed": True,
+        "remote": remote,
+        "branch": branch or "current",
+        "output": str(result.get("stdout") or "").strip(),
+    }
+
+
+async def _git_pull(params: dict[str, Any]) -> dict[str, Any]:
+    """Pull changes from a remote into the local repository (approval required)."""
+    repo_path_raw = params.get("repo_path", ".")
+    remote = str(params.get("remote") or "origin").strip()
+    branch = str(params.get("branch") or "").strip()
+    resolved, err = resolve_confined_path(repo_path_raw, must_exist=True)
+    if not resolved:
+        return {"pulled": False, "error": err}
+    if not resolved.is_dir():
+        return {"error": f"Git repo path is not a directory: {repo_path_raw}"}
+
+    # A pull rewrites the working tree, so it needs the same approval as the
+    # other git writes. This was the one git mutation with no gate.
+    approval_error = await _require_file_tool_approval("git_pull", resolved)
+    if approval_error is not None:
+        return {**approval_error, "pulled": False}
+
+    cmd = ["git", "pull", remote]
+    if branch:
+        cmd.append(branch)
+    result = await _run_confined_command(cmd, cwd=resolved, timeout=60, max_chars=5000)
+    if not result.get("passed"):
+        return {
+            "pulled": False,
+            "error": f"git pull failed: {result.get('stderr') or result.get('output')}",
+        }
+    return {
+        "pulled": True,
+        "remote": remote,
+        "branch": branch or "current",
+        "output": str(result.get("stdout") or "").strip(),
     }
 
 
@@ -9798,7 +14371,7 @@ async def _process_multimodal_media(params: dict[str, Any]) -> dict[str, Any]:
             filename = source.split("/")[-1] or "media"
     else:
         # Local file path
-        path_candidate, err = resolve_confined_path(source, must_exist=False)
+        path_candidate, err = resolve_workspace_path(source, must_exist=False)
         if path_candidate and path_candidate.is_file():
             try:
                 raw_bytes = path_candidate.read_bytes()
@@ -9858,7 +14431,6 @@ async def _process_multimodal_media(params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _pytest_runner(params: dict[str, Any]) -> dict[str, Any]:
-    import shlex
 
     target = str(params.get("target") or "tests/")
     options = str(params.get("options") or "-q --tb=short")
@@ -9871,7 +14443,7 @@ async def _pytest_runner(params: dict[str, Any]) -> dict[str, Any]:
         # A host subprocess sandbox must use the interpreter that actually has
         # pytest installed; a container sandbox uses its image's ``python``.
         python_command = (
-            shlex.quote(sys.executable)
+            _quote_shell_path(sys.executable)
             if sandbox.__class__.__name__ == "SubprocessSandbox"
             else "python"
         )
@@ -9887,7 +14459,7 @@ async def _pytest_runner(params: dict[str, Any]) -> dict[str, Any]:
             sub_sandbox = SubprocessSandbox()
             res = await sub_sandbox.run_project(
                 files,
-                test_command=f"{shlex.quote(sys.executable)} -m pytest {target} {options}",
+                test_command=f"{_quote_shell_path(sys.executable)} -m pytest {target} {options}",
                 timeout=timeout,
             )
         raw_output = (res.get("output", "") + "\n" + res.get("error", "")).strip()
@@ -9903,7 +14475,9 @@ async def _pytest_runner(params: dict[str, Any]) -> dict[str, Any]:
                 "skipped": 0,
                 "total_failed": 1,
                 "returncode": -1,
-                "failures": [{"file": target, "name": "invalid_arguments", "node": target, "error": str(exc)}],
+                "failures": [
+                    {"file": target, "name": "invalid_arguments", "node": target, "error": str(exc)}
+                ],
                 "summary": f"Invalid pytest arguments: {exc}",
                 "output": "",
             }
@@ -9969,7 +14543,9 @@ async def _pytest_runner(params: dict[str, Any]) -> dict[str, Any]:
                 "file": target,
                 "name": "pytest_failure",
                 "node": target,
-                "error": (error_match.group(1).strip() if error_match else raw_output[-500:] or "Pytest failed"),
+                "error": (
+                    error_match.group(1).strip() if error_match else raw_output[-500:] or "Pytest failed"
+                ),
             }
         )
 
@@ -10129,6 +14705,66 @@ async def _memory_graph_query(params: dict[str, Any]) -> dict[str, Any]:
                 }
             )
 
+    from nexus.infrastructure.adapters.search.native_hybrid_kernel import (
+        NativeHybridKernel,
+        build_csr,
+    )
+
+    all_nodes = [
+        {"id": concept.id, "properties": concept.properties or {}},
+        *[{"id": n["id"], "properties": n.get("properties") or {}} for n in neighbors],
+    ]
+    id_to_idx = {node["id"]: idx for idx, node in enumerate(all_nodes)}
+    csr_edges: list[tuple[int, int, float]] = []
+    for conn in collected_connections:
+        src_i = id_to_idx.get(conn["source_id"])
+        dst_i = id_to_idx.get(conn["target_id"])
+        if src_i is not None and dst_i is not None:
+            weight = float(conn.get("weight", 1.0))
+            csr_edges.append((src_i, dst_i, weight))
+            csr_edges.append((dst_i, src_i, weight))
+
+    graph = build_csr(len(all_nodes), csr_edges)
+    raw_qvec = params.get("query_vector")
+    query_vec: list[float] | None = None
+    node_vecs: list[list[float]] | None = None
+    vector_weight = 0.0
+    if isinstance(raw_qvec, list) and raw_qvec:
+        try:
+            q_floats = [float(x) for x in raw_qvec]
+            dim = len(q_floats)
+            vecs: list[list[float]] = []
+            for node in all_nodes:
+                emb = node["properties"].get("embedding") if isinstance(node["properties"], dict) else None
+                if isinstance(emb, list) and len(emb) == dim:
+                    vecs.append([float(x) for x in emb])
+                else:
+                    vecs.append([0.0] * dim)
+            query_vec = q_floats
+            node_vecs = vecs
+            raw_vw = params.get("vector_weight", 0.6)
+            vector_weight = float(raw_vw)
+        except (TypeError, ValueError):
+            query_vec = None
+            node_vecs = None
+            vector_weight = 0.0
+
+    kernel = NativeHybridKernel()
+    ranked = kernel.hybrid_graph_rank(
+        query_vec,
+        node_vecs,
+        graph,
+        seed_indices=[0],
+        max_hops=depth,
+        decay=0.5,
+        vector_weight=vector_weight,
+        limit=len(all_nodes),
+    )
+    scores_by_id = {all_nodes[idx]["id"]: round(score, 6) for idx, score in ranked}
+    for n_dict in neighbors:
+        n_dict["hybrid_score"] = scores_by_id.get(n_dict["id"], 0.0)
+    neighbors.sort(key=lambda item: (-item["hybrid_score"], item["id"]))
+
     return {
         "concept": {
             "id": concept.id,
@@ -10139,6 +14775,7 @@ async def _memory_graph_query(params: dict[str, Any]) -> dict[str, Any]:
         "neighbors": neighbors,
         "connections": collected_connections,
         "memories": memories,
+        "ranker": kernel.describe(),
     }
 
 
@@ -10188,8 +14825,21 @@ async def _code_search_semantic(params: dict[str, Any]) -> dict[str, Any]:
     alpha = _clamp_float(params.get("alpha"), 0.7, 0.0, 1.0)
     max_files = _clamp_int(params.get("max_files"), 1000, 1, 5000)
     default_extensions = {
-        ".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".md", ".json",
-        ".txt", ".toml", ".yaml", ".yml", ".html", ".css",
+        ".py",
+        ".js",
+        ".jsx",
+        ".ts",
+        ".tsx",
+        ".mjs",
+        ".cjs",
+        ".md",
+        ".json",
+        ".txt",
+        ".toml",
+        ".yaml",
+        ".yml",
+        ".html",
+        ".css",
     }
     extensions = _normalize_extensions(params.get("extensions")) or default_extensions
 
@@ -10199,7 +14849,12 @@ async def _code_search_semantic(params: dict[str, Any]) -> dict[str, Any]:
 
     q_tokens = _semantic_tokens(query)
     if not q_tokens:
-        return {"results": [], "total_matches": 0, "files_scanned": 0, "error": "query contains no searchable tokens"}
+        return {
+            "results": [],
+            "total_matches": 0,
+            "files_scanned": 0,
+            "error": "query contains no searchable tokens",
+        }
 
     candidates: list[Path] = []
     scan_truncated = False
@@ -10278,11 +14933,7 @@ async def _code_search_semantic(params: dict[str, Any]) -> dict[str, Any]:
 
     q_vec = {t: tf * _idf(t) for t, tf in q_tf.items()}
     q_norm = sum(v * v for v in q_vec.values()) ** 0.5 or 1.0
-    exact_identifiers = {
-        raw.lower()
-        for raw in re.findall(r"[A-Za-z][A-Za-z0-9_]*", query)
-        if len(raw) >= 3
-    }
+    exact_identifiers = {raw.lower() for raw in re.findall(r"[A-Za-z][A-Za-z0-9_]*", query) if len(raw) >= 3}
 
     lexical: list[dict[str, Any]] = []
     for chunk in chunks:
@@ -10290,9 +14941,7 @@ async def _code_search_semantic(params: dict[str, Any]) -> dict[str, Any]:
         chunk_len = len(chunk["tokens"]) or 1
         # Use the full TF-IDF chunk norm. Normalizing only by matched terms
         # makes a chunk containing one common word look artificially perfect.
-        chunk_norm = sum(
-            ((count / chunk_len) * _idf(token)) ** 2 for token, count in counts.items()
-        ) ** 0.5
+        chunk_norm = sum(((count / chunk_len) * _idf(token)) ** 2 for token, count in counts.items()) ** 0.5
         dot = sum(
             q_vec[token] * ((counts[token] / chunk_len) * _idf(token))
             for token in q_vec.keys() & counts.keys()
@@ -10383,9 +15032,7 @@ async def _code_search_semantic(params: dict[str, Any]) -> dict[str, Any]:
     for item in final_items:
         tfidf_score = float(item["tfidf"])
         semantic_score = float(item["semantic"])
-        final_score = (
-            alpha * semantic_score + (1.0 - alpha) * tfidf_score if query_embedding else tfidf_score
-        )
+        final_score = alpha * semantic_score + (1.0 - alpha) * tfidf_score if query_embedding else tfidf_score
         if final_score <= 0.0:
             continue
         chunk = item["chunk"]
@@ -10415,6 +15062,277 @@ async def _code_search_semantic(params: dict[str, Any]) -> dict[str, Any]:
         "alpha": alpha if query_embedding else 0.0,
         "extensions": sorted(extensions),
         "truncated": scan_truncated,
+    }
+
+
+# ── Native-ready retrieval: repo search, graph index, memory scoring ───────
+#
+# The three tools below are thin on purpose. They collect the data the agent
+# is allowed to see and hand it to an application service that talks to a
+# port; the ranking itself lives behind that port, so a compiled or hosted
+# core can be swapped in without the agent noticing.
+
+_RETRIEVAL_EXTENSIONS = frozenset(
+    {
+        ".py",
+        ".js",
+        ".jsx",
+        ".ts",
+        ".tsx",
+        ".mjs",
+        ".cjs",
+        ".md",
+        ".json",
+        ".txt",
+        ".toml",
+        ".yaml",
+        ".yml",
+        ".html",
+        ".css",
+        ".sh",
+        ".ps1",
+        ".sql",
+        ".cfg",
+        ".ini",
+    }
+)
+
+
+def _retrieval_extensions(value: Any) -> set[str]:
+    """The file types the retrieval tools read, or the default set.
+
+    A model that writes ``"None"`` (as a string) means "no filter", not
+    "only files ending in .none". The sentinel is honoured rather than
+    silently producing an empty corpus and a confident "0 matches".
+    """
+    if isinstance(value, str):
+        sentinel = value.strip().lower()
+        if sentinel in {"", "none", "null", "nil", "all", "any", "*"}:
+            return set(_RETRIEVAL_EXTENSIONS)
+    return _normalize_extensions(value) or set(_RETRIEVAL_EXTENSIONS)
+
+
+def _collect_retrieval_corpus(
+    root: Path,
+    *,
+    max_files: int,
+    max_documents: int,
+    extensions: set[str],
+    chunk_lines: int | None = 40,
+) -> tuple[list[tuple[str, str, int, str]], int, bool]:
+    """Read the text files under ``root`` into blocks the ports can rank.
+
+    Returns ``(blocks, files_scanned, truncated)`` where a block is
+    ``(path, language, line, text)``. Files are cut into blocks so a search
+    hit can point at a line and not just at a file; ``chunk_lines=None``
+    keeps whole files instead (the graph index wants whole documents).
+    """
+    blocks: list[tuple[str, str, int, str]] = []
+    files_scanned = 0
+    truncated = False
+
+    for candidate in _iter_workspace_files(root, max_files=20_000):
+        if candidate.suffix.lower() not in extensions:
+            continue
+        if _safe_file_size(candidate) > 1_000_000:
+            continue
+        if files_scanned >= max_files:
+            truncated = True
+            break
+        content, _, read_error = _read_text_limited(candidate, max_bytes=1_000_000, errors="strict")
+        if read_error:
+            continue
+        files_scanned += 1
+        relative = _relative_workspace_path(candidate)
+        language = candidate.suffix.lstrip(".").lower()
+        lines = content.splitlines()
+
+        if chunk_lines is None:
+            text = content
+            if text.strip() and len(blocks) < max_documents:
+                blocks.append((relative, language, 1, text))
+            elif text.strip():
+                truncated = True
+                break
+            continue
+
+        for start in range(0, max(1, len(lines)), chunk_lines):
+            block = lines[start : start + chunk_lines]
+            if not block:
+                continue
+            text = "\n".join(block)
+            if not text.strip():
+                continue
+            if len(blocks) >= max_documents:
+                truncated = True
+                break
+            blocks.append((relative, language, start + 1, text))
+        if truncated:
+            break
+
+    return blocks, files_scanned, truncated
+
+
+async def _repo_search(params: dict[str, Any]) -> dict[str, Any]:
+    """Search the workspace for the passages that answer a question.
+
+    The ranking lives behind the repo-search port: this handler only
+    collects the corpus (which files the agent may read) and hands the text
+    over. The implementation can be swapped without the agent noticing.
+    """
+    service = get_repo_search_service()
+    if service is None:
+        return {
+            "results": [],
+            "total_matches": 0,
+            "error": "repository search is not configured on this host",
+        }
+
+    query = str(params.get("query") or "").strip()
+    if not query:
+        return {"results": [], "total_matches": 0, "error": "Missing required parameter: query"}
+
+    root, err = resolve_confined_path(str(params.get("path") or "."), must_exist=True)
+    if not root:
+        return {"results": [], "total_matches": 0, "error": err}
+
+    limit = _clamp_int(params.get("limit", params.get("k")), 5, 1, 50)
+    max_files = _clamp_int(params.get("max_files"), 500, 1, 5000)
+    max_documents = _clamp_int(params.get("max_documents"), 5000, 1, 50_000)
+    extensions = _retrieval_extensions(params.get("extensions"))
+
+    corpus, files_scanned, truncated = _collect_retrieval_corpus(
+        root,
+        max_files=max_files,
+        max_documents=max_documents,
+        extensions=extensions,
+    )
+
+    from nexus.domain.value_objects.repo_search import RepoDocument
+
+    documents = tuple(
+        RepoDocument(
+            document_id=f"{path}:{line}",
+            text=text,
+            path=path,
+            line=line,
+            language=language,
+        )
+        for path, language, line, text in corpus
+    )
+    response = await service.search(query, documents, limit=limit)
+    return {
+        "query": query,
+        "path": _relative_workspace_path(root),
+        "results": [hit.to_dict() for hit in response.hits],
+        "total_matches": response.total_matches,
+        "documents_scored": response.documents_scored,
+        "files_scanned": files_scanned,
+        "truncated": truncated,
+        "implementation": service.describe(),
+    }
+
+
+async def _graph_index(params: dict[str, Any]) -> dict[str, Any]:
+    """Index the workspace into a term graph and ask it a question."""
+    service = get_graph_index_service()
+    if service is None:
+        return {"hits": [], "error": "graph indexing is not configured on this host"}
+
+    label = str(params.get("label") or "").strip()
+    root, err = resolve_confined_path(str(params.get("path") or "."), must_exist=True)
+    if not root:
+        return {"hits": [], "error": err}
+
+    depth = _clamp_int(params.get("depth"), 1, 0, 3)
+    limit = _clamp_int(params.get("limit", params.get("k")), 20, 1, 200)
+    max_files = _clamp_int(params.get("max_files"), 500, 1, 5000)
+    max_documents = _clamp_int(params.get("max_documents"), 5000, 1, 50_000)
+    extensions = _retrieval_extensions(params.get("extensions"))
+
+    corpus, files_scanned, truncated = _collect_retrieval_corpus(
+        root,
+        max_files=max_files,
+        max_documents=max_documents,
+        extensions=extensions,
+        chunk_lines=None,
+    )
+
+    from nexus.domain.value_objects.graph_index import GraphDocument
+
+    documents = tuple(
+        GraphDocument(document_id=path, text=text, path=path) for path, _language, _line, text in corpus
+    )
+    report = await service.index(documents)
+
+    payload: dict[str, Any] = {
+        "path": _relative_workspace_path(root),
+        "indexed_documents": report.indexed_documents,
+        "node_count": len(report.nodes),
+        "edge_count": len(report.edges),
+        "files_scanned": files_scanned,
+        "truncated": truncated,
+        "implementation": service.describe(),
+    }
+    if not label:
+        payload["hits"] = []
+        payload["nodes"] = [node.to_dict() for node in report.nodes[:limit]]
+        return payload
+
+    response = await service.query(label, depth=depth, limit=limit)
+    payload["label"] = label
+    payload["hits"] = [hit.to_dict() for hit in response.hits]
+    return payload
+
+
+async def _memory_score(params: dict[str, Any]) -> dict[str, Any]:
+    """Rank candidate memories against a question."""
+    service = get_memory_scoring_service()
+    if service is None:
+        return {"scored": [], "error": "memory scoring is not configured on this host"}
+
+    query = str(params.get("query") or "").strip()
+    if not query:
+        return {"scored": [], "error": "Missing required parameter: query"}
+
+    raw = params.get("candidates")
+    if raw is None:
+        raw = params.get("memories")
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, (list, tuple)):
+        raw = []
+
+    pairs: list[tuple[str, str]] = []
+    for index, item in enumerate(raw):
+        if isinstance(item, dict):
+            text = str(item.get("text") or item.get("content") or "").strip()
+            memory_id = str(item.get("id") or item.get("memory_id") or "").strip()
+        else:
+            text = str(item or "").strip()
+            memory_id = ""
+        if not text:
+            continue
+        pairs.append((memory_id or f"candidate-{index + 1}", text))
+
+    if not pairs:
+        return {
+            "query": query,
+            "scored": [],
+            "total_matches": 0,
+            "error": "no candidates to score - pass candidates=[...] with the texts to rank",
+        }
+
+    limit = _clamp_int(params.get("limit", params.get("k")), 10, 1, 100)
+    alpha = _clamp_float(params.get("alpha"), 0.0, 0.0, 1.0)
+
+    response = await service.score_texts(query, pairs, limit=limit, alpha=alpha)
+    return {
+        "query": query,
+        "scored": [item.to_dict() for item in response.scored],
+        "total_matches": response.total_matches,
+        "candidates_scored": response.candidates_scored,
+        "implementation": service.describe(),
     }
 
 
@@ -10570,9 +15488,7 @@ async def _dependency_audit(params: dict[str, Any]) -> dict[str, Any]:
         py_files = [src_dir] if src_dir.suffix.lower() == ".py" else []
     else:
         py_files = [
-            path
-            for path in _iter_workspace_files(src_dir, max_files=5000)
-            if path.suffix.lower() == ".py"
+            path for path in _iter_workspace_files(src_dir, max_files=5000) if path.suffix.lower() == ".py"
         ]
 
     local_modules: set[str] = set()
@@ -10762,11 +15678,2125 @@ async def _regex_extract(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# ── Blender integration handlers ──────────────────────────────────────────────
+
+
+def _find_blender_exe() -> str | None:
+    """Find the Blender executable, checking PATH first then common Windows
+    install locations (including the Microsoft Store sandbox package folder)."""
+    import os
+    import shutil
+
+    # 1. Check PATH first (blender.org installer adds blender.exe to PATH)
+    blender = shutil.which("blender")
+    if blender:
+        return blender
+
+    # 2. Microsoft Store package folder (sandboxed install)
+    ms_store_paths = [
+        r"C:\Users\%USERNAME%\AppData\Local\Packages\BlenderFoundation.Blender_ppwjx1n5r4v9t\LocalCache\Local\blender.exe",
+        r"C:\Program Files\WindowsApps\BlenderFoundation.Blender_ppwjx1n5r4v9t*\LocalCache\Local\blender.exe",
+        r"C:\Program Files\Blender Foundation\Blender\blender.exe",
+        r"C:\Program Files (x86)\Blender Foundation\Blender\blender.exe",
+    ]
+    for p in ms_store_paths:
+        expanded = os.path.expandvars(p)
+        if "*" in expanded:
+            import glob as _glob
+
+            matches = _glob.glob(expanded)
+            if matches:
+                return matches[0]
+        elif os.path.isfile(expanded):
+            return expanded
+
+    return None
+
+
+def _blender_available() -> bool:
+    """Check if Blender is installed anywhere on the system."""
+    return _find_blender_exe() is not None
+
+
+async def _run_blender_script(script: str, timeout: float = 60.0) -> dict[str, Any]:
+    """Write a Python script to a temp file and run it with `blender --background --python`.
+
+    Returns a dict with `ok`, `stdout`, `stderr`, `returncode`.  Blender must be
+    installed; if it is not, a helpful error is returned.
+    """
+    import tempfile
+
+    blender_exe = _find_blender_exe()
+    if not blender_exe:
+        return {
+            "ok": False,
+            "error": (
+                "Blender is not installed or not on PATH. "
+                "Install Blender from https://www.blender.org/download/ "
+                "(avoid the Microsoft Store version, which is sandboxed and "
+                "cannot write output files)."
+            ),
+            "stderr": "",
+            "returncode": -1,
+        }
+
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False, encoding="utf-8") as f:
+            f.write(script)
+            script_path = f.name
+
+        proc = await asyncio.create_subprocess_exec(
+            blender_exe,
+            "--background",
+            "--python",
+            script_path,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            return {
+                "ok": False,
+                "error": f"Blender script timed out after {timeout:.0f}s",
+                "stderr": "",
+                "returncode": -1,
+            }
+        finally:
+            with contextlib.suppress(Exception):
+                os.unlink(script_path)
+
+        stdout_text = stdout.decode("utf-8", errors="replace") if stdout else ""
+        stderr_text = stderr.decode("utf-8", errors="replace") if stderr else ""
+
+        return {
+            "ok": proc.returncode == 0,
+            "stdout": stdout_text,
+            "stderr": stderr_text,
+            "returncode": proc.returncode,
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "ok": False,
+            "error": f"Failed to run Blender script: {exc}",
+            "stderr": "",
+            "returncode": -1,
+        }
+
+
+def _blender_parse_json_output(stdout: str) -> dict[str, Any] | None:
+    """Extract the last JSON object printed to stdout by a Blender script."""
+    import json as _json
+
+    lines = stdout.strip().splitlines()
+    for line in reversed(lines):
+        line = line.strip()
+        if line.startswith("{") and line.endswith("}"):
+            try:
+                return _json.loads(line)
+            except _json.JSONDecodeError:
+                continue
+    return None
+
+
+async def _blender_create_object(params: dict[str, Any]) -> dict[str, Any]:
+    object_type = str(params.get("object_type", "cube"))
+    name = str(params.get("name", object_type.capitalize()))
+    location = params.get("location", [0, 0, 0])
+    rotation = params.get("rotation", [0, 0, 0])
+    scale = params.get("scale", [1, 1, 1])
+    size = float(params.get("size", 1.0))
+
+    script = f"""
+import bpy
+import json
+import sys
+
+bpy.ops.object.select_all(action='DESELECT')
+
+obj_type = "{object_type}"
+name = "{name}"
+location = {list(location)}
+rotation = {list(rotation)}
+scale = {list(scale)}
+size = {size}
+
+if obj_type == "cube":
+    bpy.ops.mesh.primitive_cube_add(size=size, location=location, rotation=rotation)
+elif obj_type == "sphere":
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=size, location=location, rotation=rotation)
+elif obj_type == "cylinder":
+    bpy.ops.mesh.primitive_cylinder_add(radius=size, depth=size*2, location=location, rotation=rotation)
+elif obj_type == "cone":
+    bpy.ops.mesh.primitive_cone_add(radius1=size, depth=size*2, location=location, rotation=rotation)
+elif obj_type == "torus":
+    bpy.ops.mesh.primitive_torus_add(major_radius=size, minor_radius=size*0.25, location=location, rotation=rotation)
+elif obj_type == "monkey":
+    bpy.ops.mesh.primitive_monkey_add(size=size, location=location, rotation=rotation)
+elif obj_type == "plane":
+    bpy.ops.mesh.primitive_plane_add(size=size, location=location, rotation=rotation)
+elif obj_type == "circle":
+    bpy.ops.mesh.primitive_circle_add(radius=size, location=location, rotation=rotation)
+elif obj_type == "ico_sphere":
+    bpy.ops.mesh.primitive_ico_sphere_add(radius=size, location=location, rotation=rotation)
+elif obj_type == "empty":
+    bpy.ops.object.empty_add(type="PLAIN_AXES", location=location, rotation=rotation)
+
+obj = bpy.context.active_object
+obj.name = name
+obj.scale = scale
+
+print(json.dumps({{
+    "object_name": obj.name,
+    "object_type": obj_type,
+    "location": list(obj.location),
+    "rotation": list(obj.rotation_euler),
+    "scale": list(obj.scale),
+    "status": "created",
+}}))
+"""
+
+    result = await _run_blender_script(script)
+    if not result["ok"]:
+        return {
+            "object_name": name,
+            "object_type": object_type,
+            "status": "error",
+            "error": result.get("error", result.get("stderr", "Unknown error")),
+        }
+    parsed = _blender_parse_json_output(result["stdout"])
+    if parsed:
+        return parsed
+    return {
+        "object_name": name,
+        "object_type": object_type,
+        "status": "error",
+        "error": "Blender ran but produced no parseable output.",
+        "stdout": result.get("stdout", ""),
+    }
+
+
+async def _blender_set_transform(params: dict[str, Any]) -> dict[str, Any]:
+    object_name = str(params.get("object_name", ""))
+    location = params.get("location")
+    rotation = params.get("rotation")
+    scale = params.get("scale")
+
+    script = f"""
+import bpy
+import json
+
+name = "{object_name}"
+obj = bpy.data.objects.get(name)
+if obj is None:
+    print(json.dumps({{"object_name": name, "status": "error", "error": "object not found"}}))
+    sys.exit(1)
+
+location = {list(location) if location else None}
+rotation = {list(rotation) if rotation else None}
+scale = {list(scale) if scale else None}
+
+if location is not None:
+    obj.location = location
+if rotation is not None:
+    obj.rotation_euler = rotation
+if scale is not None:
+    obj.scale = scale
+
+print(json.dumps({{
+    "object_name": obj.name,
+    "location": list(obj.location),
+    "rotation": list(obj.rotation_euler),
+    "scale": list(obj.scale),
+    "status": "transform_set",
+}}))
+"""
+
+    result = await _run_blender_script(script)
+    if not result["ok"]:
+        return {
+            "object_name": object_name,
+            "status": "error",
+            "error": result.get("error", result.get("stderr", "Unknown error")),
+        }
+    parsed = _blender_parse_json_output(result["stdout"])
+    if parsed:
+        return parsed
+    return {
+        "object_name": object_name,
+        "status": "error",
+        "error": "Blender ran but produced no parseable output.",
+    }
+
+
+async def _blender_set_material(params: dict[str, Any]) -> dict[str, Any]:
+    object_name = str(params.get("object_name", ""))
+    material_name = str(params.get("material_name", "Material"))
+    color = params.get("color", [0.8, 0.8, 0.8, 1.0])
+    roughness = float(params.get("roughness", 0.5))
+    metallic = float(params.get("metallic", 0.0))
+
+    script = f"""
+import bpy
+import json
+
+obj_name = "{object_name}"
+mat_name = "{material_name}"
+color = {list(color)}
+roughness = {roughness}
+metallic = {metallic}
+
+obj = bpy.data.objects.get(obj_name)
+if obj is None:
+    print(json.dumps({{"object_name": obj_name, "status": "error", "error": "object not found"}}))
+    sys.exit(1)
+
+mat = bpy.data.materials.new(name=mat_name)
+mat.use_nodes = True
+bsdf = mat.node_tree.nodes.get("Principled BSDF")
+if bsdf:
+    bsdf.inputs["Base Color"].default_value = tuple(color)
+    bsdf.inputs["Roughness"].default_value = roughness
+    bsdf.inputs["Metallic"].default_value = metallic
+
+if obj.data.materials:
+    obj.data.materials[0] = mat
+else:
+    obj.data.materials.append(mat)
+
+print(json.dumps({{
+    "object_name": obj.name,
+    "material_name": mat.name,
+    "color": list(color),
+    "roughness": roughness,
+    "metallic": metallic,
+    "status": "material_set",
+}}))
+"""
+
+    result = await _run_blender_script(script)
+    if not result["ok"]:
+        return {
+            "object_name": object_name,
+            "status": "error",
+            "error": result.get("error", result.get("stderr", "Unknown error")),
+        }
+    parsed = _blender_parse_json_output(result["stdout"])
+    if parsed:
+        return parsed
+    return {
+        "object_name": object_name,
+        "status": "error",
+        "error": "Blender ran but produced no parseable output.",
+    }
+
+
+async def _blender_physics_sim(params: dict[str, Any]) -> dict[str, Any]:
+    object_name = str(params.get("object_name", ""))
+    physics_type = str(params.get("physics_type", "rigid_body"))
+    frame_start = int(params.get("frame_start", 1))
+    frame_end = int(params.get("frame_end", 250))
+    mass = float(params.get("mass", 1.0))
+    bounciness = float(params.get("bounciness", 0.5))
+    friction = float(params.get("friction", 0.5))
+
+    script = f"""
+import bpy
+import json
+
+name = "{object_name}"
+phys_type = "{physics_type}"
+frame_start = {frame_start}
+frame_end = {frame_end}
+mass = {mass}
+bounciness = {bounciness}
+friction = {friction}
+
+obj = bpy.data.objects.get(name)
+if obj is None:
+    print(json.dumps({{"object_name": name, "status": "error", "error": "object not found"}}))
+    sys.exit(1)
+
+if phys_type == "rigid_body":
+    bpy.ops.rigidbody.object_add()
+    obj.rigid_body.mass = mass
+    obj.rigid_body.restitution = bounciness
+    obj.rigid_body.friction = friction
+elif phys_type == "soft_body":
+    bpy.ops.object.modifier_add(type="SOFT_BODY")
+    obj.soft_body.mass = mass
+elif phys_type == "cloth":
+    bpy.ops.object.modifier_add(type="CLOTH")
+elif phys_type == "collision":
+    bpy.ops.object.modifier_add(type="COLLISION")
+
+bpy.context.scene.frame_start = frame_start
+bpy.context.scene.frame_end = frame_end
+
+print(json.dumps({{
+    "object_name": obj.name,
+    "physics_type": phys_type,
+    "frame_start": frame_start,
+    "frame_end": frame_end,
+    "status": "physics_added",
+}}))
+"""
+
+    result = await _run_blender_script(script)
+    if not result["ok"]:
+        return {
+            "object_name": object_name,
+            "status": "error",
+            "error": result.get("error", result.get("stderr", "Unknown error")),
+        }
+    parsed = _blender_parse_json_output(result["stdout"])
+    if parsed:
+        return parsed
+    return {
+        "object_name": object_name,
+        "status": "error",
+        "error": "Blender ran but produced no parseable output.",
+    }
+
+
+async def _blender_render_scene(params: dict[str, Any]) -> dict[str, Any]:
+    output_path = str(params.get("output_path", "/tmp/blender_render.png"))
+    resolution_x = int(params.get("resolution_x", 1920))
+    resolution_y = int(params.get("resolution_y", 1080))
+    samples = int(params.get("samples", 128))
+    engine = str(params.get("engine", "EEVEE"))
+
+    script = f"""
+import bpy
+import json
+import os
+
+output_path = "{output_path}"
+res_x = {resolution_x}
+res_y = {resolution_y}
+samples = {samples}
+engine = "{engine}"
+
+scene = bpy.context.scene
+scene.render.engine = engine
+scene.render.resolution_x = res_x
+scene.render.resolution_y = res_y
+scene.render.filepath = output_path
+
+if engine == "CYCLES":
+    scene.cycles.samples = samples
+
+os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
+
+bpy.ops.render.render(write_still=True)
+
+print(json.dumps({{
+    "output_path": output_path,
+    "resolution_x": res_x,
+    "resolution_y": res_y,
+    "engine": engine,
+    "status": "rendered",
+}}))
+"""
+
+    result = await _run_blender_script(script)
+    if not result["ok"]:
+        return {
+            "output_path": output_path,
+            "status": "error",
+            "error": result.get("error", result.get("stderr", "Unknown error")),
+        }
+    parsed = _blender_parse_json_output(result["stdout"])
+    if parsed:
+        return parsed
+    return {
+        "output_path": output_path,
+        "status": "error",
+        "error": "Blender ran but produced no parseable output.",
+    }
+
+
+async def _blender_inspect_blend(params: dict[str, Any]) -> dict[str, Any]:
+    blend_path = str(params.get("blend_path", ""))
+
+    script = f"""
+import bpy
+import json
+import os
+
+blend_path = "{blend_path}"
+
+if not os.path.exists(blend_path):
+    print(json.dumps({{"blend_path": blend_path, "status": "error", "error": "file not found"}}))
+    sys.exit(1)
+
+bpy.ops.wm.open_mainfile(filepath=blend_path)
+
+objects = []
+for obj in bpy.data.objects:
+    objects.append({{
+        "name": obj.name,
+        "type": obj.type,
+        "location": list(obj.location),
+        "rotation": list(obj.rotation_euler),
+        "scale": list(obj.scale),
+    }})
+
+materials = []
+for mat in bpy.data.materials:
+    materials.append({{
+        "name": mat.name,
+        "use_nodes": mat.use_nodes,
+    }})
+
+meshes = []
+for mesh in bpy.data.meshes:
+    meshes.append({{
+        "name": mesh.name,
+        "vertices": len(mesh.vertices),
+        "polygons": len(mesh.polygons),
+    }})
+
+cameras = []
+for cam in bpy.data.cameras:
+    cameras.append({{
+        "name": cam.name,
+        "type": cam.type,
+    }})
+
+lights = []
+for light in bpy.data.lights:
+    lights.append({{
+        "name": light.name,
+        "type": light.type,
+    }})
+
+print(json.dumps({{
+    "blend_path": blend_path,
+    "objects": objects,
+    "materials": materials,
+    "meshes": meshes,
+    "cameras": cameras,
+    "lights": lights,
+    "scene_count": len(bpy.data.scenes),
+    "status": "inspected",
+}}))
+"""
+
+    result = await _run_blender_script(script)
+    if not result["ok"]:
+        return {
+            "blend_path": blend_path,
+            "status": "error",
+            "error": result.get("error", result.get("stderr", "Unknown error")),
+        }
+    parsed = _blender_parse_json_output(result["stdout"])
+    if parsed:
+        return parsed
+    return {
+        "blend_path": blend_path,
+        "status": "error",
+        "error": "Blender ran but produced no parseable output.",
+    }
+
+
+# Math Engine Handlers
+
+
+def _plain(value: Any) -> Any:
+    """Convert numpy scalars/arrays into JSON-serialisable Python values."""
+    if isinstance(value, dict):
+        return {str(key): _plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    return value
+
+
+async def _math_symbolic(params: dict[str, Any]) -> dict[str, Any]:
+    """Symbolic math operations: simplify, expand, factor, solve, differentiate, integrate, series, limits."""
+    from nexus.math import SymbolicEngine
+
+    operation = str(params.get("operation", "simplify"))
+    expr = str(params.get("expression", ""))
+
+    if not expr:
+        return {"error": "expression is required"}
+
+    engine = SymbolicEngine()
+
+    def symbol(value: Any) -> Any:
+        if value in (None, ""):
+            return None
+        from sympy import Symbol
+
+        return Symbol(str(value))
+
+    def limits(value: Any) -> Any:
+        return tuple(value) if isinstance(value, (list, tuple)) else value
+
+    try:
+        if operation == "simplify":
+            result = engine.simplify(expr)
+        elif operation == "expand":
+            result = engine.expand(expr)
+        elif operation == "factor":
+            result = engine.factor(expr)
+        elif operation == "solve":
+            result = engine.solve(expr, symbol(params.get("variable")))
+        elif operation == "differentiate":
+            result = engine.differentiate(expr, symbol(params.get("variable")), int(params.get("order", 1)))
+        elif operation == "integrate":
+            result = engine.integrate(expr, symbol(params.get("variable")), limits(params.get("limits")))
+        elif operation == "series":
+            result = engine.series(expr, params.get("point", 0), int(params.get("order", 6)))
+        elif operation == "limit":
+            result = engine.limit(expr, params.get("point", 0), str(params.get("dir") or "+"))
+        elif operation == "fourier":
+            result = engine.fourier_transform(expr)
+        elif operation == "laplace":
+            result = engine.laplace_transform(expr)
+        else:
+            return {"error": f"Unknown operation: {operation}"}
+
+        return {
+            "result": str(result.expression) if hasattr(result, "expression") else str(result),
+            "steps": list(getattr(result, "steps", []) or []),
+        }
+    except Exception as e:
+        return {"error": str(e)}
+
+
+async def _math_numeric(params: dict[str, Any]) -> dict[str, Any]:
+    """Numeric computation: integration, differentiation, optimization, linear algebra."""
+    from nexus.math import NumericEngine
+
+    operation = str(params.get("operation", "integrate"))
+    engine = NumericEngine()
+
+    function = str(params.get("function") or params.get("expression") or "").strip()
+
+    def compiled(x):
+        if not function:
+            raise ValueError("function is required, e.g. 'x**2' or 'np.sum(x**2)'")
+        return eval(function, {"__builtins__": {}}, {"x": x, "np": np, "math": math})
+
+    try:
+        if operation == "integrate":
+            a = float(params.get("a", 0))
+            b = float(params.get("b", 1))
+            method = str(params.get("method", "quad"))
+            result = engine.integrate(compiled, a, b, method)
+            # "error" here is the quadrature error ESTIMATE, not a failure.
+            return {
+                "result": _plain(result.value),
+                "error_estimate": result.error,
+                "converged": result.converged,
+            }
+
+        elif operation == "differentiate":
+            x = float(params.get("x", 0))
+            order = int(params.get("order", 1))
+            result = engine.differentiate(compiled, x, order)
+            return {
+                "result": _plain(result.value),
+                "error_estimate": result.error,
+                "converged": result.converged,
+            }
+
+        elif operation in ("optimize", "minimize"):
+            x0_arr = np.array(params.get("x0", [0.0]), dtype=float)
+            method = str(params.get("method", "BFGS"))
+            result = engine.minimize(compiled, x0_arr, method)
+            return {
+                "result": _plain(result.value),
+                "converged": result.converged,
+                "iterations": result.iterations,
+            }
+
+        elif operation == "root_find":
+            x0_arr = np.array(params.get("x0", [0.0]), dtype=float)
+            method = str(params.get("method", "hybr"))
+            result = engine.root_find(compiled, x0_arr, method)
+            return {"result": _plain(result.value), "converged": result.converged}
+
+        elif operation == "linear_algebra":
+            # The operation selector for the matrix routine; "operation" is
+            # already taken by the outer branch, so it is named "routine".
+            routine = str(params.get("routine") or "eig")
+            matrix = np.array(params.get("matrix", [[1, 0], [0, 1]]), dtype=float)
+
+            if routine == "eig":
+                result = engine.eig(matrix)
+            elif routine == "svd":
+                result = engine.svd(matrix, bool(params.get("full_matrices", True)))
+            elif routine == "qr":
+                result = engine.qr(matrix, str(params.get("mode", "reduced")))
+            elif routine == "solve":
+                b = np.array(params.get("b", [1, 0]), dtype=float)
+                result = engine.solve(matrix, b)
+            elif routine == "lstsq":
+                b = np.array(params.get("b", [1, 0]), dtype=float)
+                result = engine.lstsq(matrix, b)
+            else:
+                return {
+                    "error": f"Unknown routine: {routine}",
+                    "routines": ["eig", "svd", "qr", "solve", "lstsq"],
+                }
+            return {"result": _plain(result.value), "converged": result.converged}
+
+        else:
+            return {
+                "error": f"Unknown operation: {operation}",
+                "operations": ["integrate", "differentiate", "optimize", "root_find", "linear_algebra"],
+            }
+    except Exception as e:
+        return {"error": str(e)}
+
+
+async def _math_geometry(params: dict[str, Any]) -> dict[str, Any]:
+    """Geometric algebra operations: vectors, rotors, rotations, norms, distances."""
+    from nexus.math.geometry import rotate_vector, rotor_3d, vector
+
+    operation = str(params.get("operation", "vector"))
+
+    def as_vector(value: Any, label: str) -> np.ndarray:
+        array = np.asarray(value, dtype=float).ravel()
+        if array.size == 0:
+            raise ValueError(f"{label} is required")
+        return array
+
+    try:
+        if operation == "vector":
+            components = params.get("components", [0, 0, 0])
+            v = vector(*[float(c) for c in as_vector(components, "components")])
+            return {"vector": v.vector.tolist(), "scalar": v.scalar}
+
+        elif operation == "rotor":
+            angle = float(params.get("angle", 0))
+            axis = as_vector(params.get("axis", [0, 0, 1]), "axis")
+            rotor = rotor_3d(angle, axis)
+            return {"scalar": rotor.scalar, "bivector": rotor.bivector.tolist()}
+
+        elif operation == "rotate":
+            angle = float(params.get("angle", 0))
+            axis = as_vector(params.get("axis", [0, 0, 1]), "axis")
+            v = as_vector(params.get("vector", [1, 0, 0]), "vector")
+            rotor = rotor_3d(angle, axis)
+            return {"rotated": rotate_vector(v, rotor).tolist()}
+
+        elif operation == "norm":
+            v = as_vector(params.get("vector") or params.get("components"), "vector")
+            return {"norm": float(np.linalg.norm(v))}
+
+        elif operation == "distance":
+            a = as_vector(params.get("a"), "a")
+            b = as_vector(params.get("b"), "b")
+            if a.shape != b.shape:
+                return {"error": "a and b must have the same length"}
+            return {"distance": float(np.linalg.norm(a - b))}
+
+        else:
+            return {
+                "error": f"Unknown operation: {operation}",
+                "operations": ["vector", "rotor", "rotate", "norm", "distance"],
+            }
+    except Exception as e:
+        return {"error": str(e)}
+
+
+async def _math_theorem(params: dict[str, Any]) -> dict[str, Any]:
+    """Theorem proving with Lean 4, Z3, or Coq backends."""
+    from nexus.math import TheoremProver
+
+    theorem_stmt = str(params.get("theorem", ""))
+    tactics = params.get("tactics")
+
+    if not theorem_stmt:
+        return {"error": "theorem statement is required"}
+
+    try:
+        prover = TheoremProver()
+        result = prover.prove(theorem_stmt, tactics=tactics)
+        return {
+            "success": result.success,
+            "proof": result.proof,
+            "error": result.error,
+            "time_elapsed": result.time_elapsed,
+        }
+    except Exception as e:
+        return {"error": str(e)}
+
+
+async def _math_autodiff(params: dict[str, Any]) -> dict[str, Any]:
+    """Automatic differentiation: grad, jacobian, hessian, vmap, value_and_grad, jit."""
+    from nexus.math import AutoDiff
+
+    operation = str(params.get("operation", "grad"))
+    func_str = str(params.get("function", ""))
+
+    if not func_str:
+        return {"error": "function is required"}
+
+    try:
+        ad = AutoDiff()
+
+        def compiled(x):
+            return eval(func_str, {"__builtins__": {}}, {"x": x, "np": np})
+
+        if operation in ("grad", "gradient"):
+            x = np.array(params.get("x", [1.0]), dtype=float)
+            grad_val = ad.grad(compiled, argnum=int(params.get("argnum", 0)))(x)
+            return {"gradient": np.asarray(grad_val).tolist()}
+
+        elif operation == "value_and_grad":
+            x = np.array(params.get("x", [1.0]), dtype=float)
+            value, grad_val = ad.value_and_grad(compiled)(x)
+            return {"value": float(np.asarray(value)), "gradient": np.asarray(grad_val).tolist()}
+
+        elif operation == "jacobian":
+            x = np.array(params.get("x", [1.0]), dtype=float)
+            jac = ad.jacobian(compiled)(x)
+            return {"jacobian": np.asarray(jac).tolist()}
+
+        elif operation == "hessian":
+            x = np.array(params.get("x", [1.0]), dtype=float)
+            hess = ad.hessian(compiled)(x)
+            return {"hessian": np.asarray(hess).tolist()}
+
+        elif operation == "vmap":
+            xs = np.array(params.get("xs", [[1.0], [2.0]]), dtype=float)
+            results = ad.vmap(compiled)(xs)
+            return {"results": np.asarray(results).tolist()}
+
+        elif operation == "jit":
+            # jit compiles the function; evaluation is the observable behaviour.
+            x = np.array(params.get("x", [1.0]), dtype=float)
+            return {"result": np.asarray(ad.jit(compiled)(x)).tolist()}
+
+        else:
+            return {
+                "error": f"Unknown operation: {operation}",
+                "operations": ["grad", "value_and_grad", "jacobian", "hessian", "vmap", "jit"],
+            }
+    except Exception as e:
+        hint = ""
+        if "implicitly created" in str(e):
+            hint = " grad needs a scalar function; use a reduction such as " "(x**2).sum() rather than x**2."
+        return {"error": f"{e}.{hint}" if hint else str(e)}
+
+
+async def _math_optimize(params: dict[str, Any]) -> dict[str, Any]:
+    """Optimization: gradient descent, BFGS, L-BFGS, Adam, global optimization."""
+    from nexus.math import Optimizer
+
+    operation = str(params.get("operation", "minimize"))
+
+    try:
+        optimizer = Optimizer()
+
+        def compiled(x):
+            return eval(
+                str(params.get("function", "np.sum(x**2)")),
+                {"__builtins__": {}},
+                {"x": x, "np": np},
+            )
+
+        if operation == "minimize":
+            x0 = np.array(params.get("x0", [0.0]), dtype=float)
+            method = params.get("method")
+            result = optimizer.minimize(
+                compiled,
+                x0,
+                method=str(method) if method else None,
+                bounds=params.get("bounds"),
+                constraints=params.get("constraints"),
+            )
+            return {
+                "x": np.asarray(result.x).tolist(),
+                "fun": float(result.fun),
+                "success": bool(result.success),
+                "message": result.message,
+                "iterations": int(getattr(result, "nit", 0) or 0),
+            }
+
+        elif operation == "root_find":
+            from nexus.math import root_find
+
+            x0 = np.array(params.get("x0", [0.0]), dtype=float)
+            result = root_find(compiled, x0, str(params.get("method", "hybr")))
+            return {"x": np.asarray(result.x).tolist(), "success": bool(result.success)}
+
+        else:
+            return {
+                "error": f"Unknown operation: {operation}",
+                "operations": ["minimize", "root_find"],
+            }
+    except Exception as e:
+        return {"error": str(e)}
+
+
+# =============================================================================
+# Physics Engine Handlers
+# =============================================================================
+
+
+async def _physics_classical(params: dict[str, Any]) -> dict[str, Any]:
+    """Classical mechanics: simulate a harmonic oscillator or Kepler orbit."""
+    from nexus.physics import State, harmonic_oscillator
+    from nexus.physics.classical import kepler_problem
+
+    operation = str(params.get("operation") or "harmonic_oscillator").strip().lower()
+
+    try:
+        dt = float(params.get("dt", 0.1))
+        steps = int(params.get("steps", 100))
+        if steps < 1:
+            return {"error": "steps must be >= 1"}
+
+        if operation == "harmonic_oscillator":
+            system = harmonic_oscillator(k=float(params.get("k", 1.0)), m=float(params.get("m", 1.0)))
+            default_q, default_p = [1.0], [0.0]
+        elif operation == "kepler":
+            system = kepler_problem(GM=float(params.get("GM", 1.0)), m=float(params.get("m", 1.0)))
+            default_q, default_p = [1.0, 0.0], [0.0, 1.0]
+        elif operation == "double_pendulum":
+            # Withdrawn rather than approximated: the engine only supports
+            # separable H(q,p) = T(p) + V(q), and a double pendulum's kinetic
+            # energy depends on the angles.
+            return {
+                "error": (
+                    "double_pendulum is unavailable: its Hamiltonian is "
+                    "non-separable, which this engine does not support"
+                ),
+                "operations": ["harmonic_oscillator", "kepler"],
+            }
+        else:
+            return {
+                "error": f"Unknown operation: {operation}",
+                "operations": ["harmonic_oscillator", "kepler"],
+            }
+
+        q0 = np.array(params.get("q0", default_q), dtype=float)
+        p0 = np.array(params.get("p0", default_p), dtype=float)
+        if q0.shape != p0.shape:
+            return {
+                "error": "q0 and p0 must have the same length",
+                "q0_shape": list(q0.shape),
+                "p0_shape": list(p0.shape),
+            }
+
+        trajectory = system.simulate(State(q=q0, p=p0), dt=dt, steps=steps)
+        total = len(trajectory.states)
+        # Keep the payload bounded: sample at most 200 points from the run.
+        stride = max(1, total // 200)
+        indices = list(range(0, total, stride))
+        return {
+            "operation": operation,
+            "positions": [_plain(trajectory.states[i].q) for i in indices],
+            "momenta": [_plain(trajectory.states[i].p) for i in indices],
+            "times": [float(trajectory.times[i]) for i in indices],
+            "states": total,
+            "stride": stride,
+        }
+    except Exception as e:
+        return {"error": str(e)}
+
+
+async def _physics_integrate(params: dict[str, Any]) -> dict[str, Any]:
+    """Symplectic integrators: Verlet, Leapfrog, RK4, RK45, Symplectic RK."""
+    from nexus.physics.integrators import (
+        IntegratorFactory,
+    )
+
+    method = str(params.get("method", "leapfrog"))
+    dt = float(params.get("dt", 0.01))
+
+    def system(q, p):
+        local_vars = {"q": q, "p": p, "np": np}
+        dqdt = eval(params.get("dqdt", "p"), {"__builtins__": {}}, local_vars)
+        dpdt = eval(params.get("dpdt", "-q"), {"__builtins__": {}}, local_vars)
+        return dqdt, dpdt
+
+    try:
+        integrator = IntegratorFactory.create(method, system, dt)
+        initial = np.array(params.get("initial", [1.0, 0.0]))
+        steps = int(params.get("steps", 100))
+
+        trajectory = integrator.integrate(initial, 0.0, steps)
+        return {"trajectory": [s.tolist() for s in trajectory]}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+async def _physics_rigid_body(params: dict[str, Any]) -> dict[str, Any]:
+    """Rigid body dynamics: create a body and report its mass and inertia tensor."""
+    from nexus.physics.rigid_body import InertiaTensor, RigidBody
+
+    operation = str(params.get("operation", "create"))
+
+    try:
+        if operation == "create":
+            mass = float(params.get("mass", 1.0))
+            shape = str(params.get("shape", "sphere"))
+
+            body = RigidBody(mass=mass)
+            if shape == "sphere":
+                radius = float(params.get("radius", 1.0))
+                body.inertia = InertiaTensor.sphere(mass, radius)
+                geometry = {"radius": radius}
+            elif shape == "box":
+                extents = [float(x) for x in params.get("extents", [1, 1, 1])]
+                if len(extents) != 3:
+                    return {"error": "extents must have exactly 3 components"}
+                body.inertia = InertiaTensor.box(mass, *extents)
+                geometry = {"extents": extents}
+            else:
+                return {
+                    "error": f"Unknown shape: {shape}",
+                    "shapes": ["sphere", "box"],
+                }
+
+            tensor = body.inertia
+            return {
+                "mass": mass,
+                "shape": shape,
+                **geometry,
+                # A python object id was returned here before; it changes on
+                # every call and tells a caller nothing. The tensor does.
+                "inertia": {
+                    "Ixx": tensor.Ixx,
+                    "Iyy": tensor.Iyy,
+                    "Izz": tensor.Izz,
+                    "Ixy": tensor.Ixy,
+                    "Ixz": tensor.Ixz,
+                    "Iyz": tensor.Iyz,
+                },
+            }
+
+        else:
+            return {
+                "error": f"Unknown operation: {operation}",
+                "operations": ["create"],
+            }
+    except Exception as e:
+        return {"error": str(e)}
+
+
+async def _physics_diff(params: dict[str, Any]) -> dict[str, Any]:
+    """Differentiable physics: DiffSim, trajectory optimization, inverse dynamics."""
+    from nexus.physics import DiffSim
+
+    operation = str(params.get("operation", "simulate"))
+
+    try:
+        if operation == "simulate":
+            q0 = np.array(params.get("q0", [0.0]), dtype=float)
+            v0 = np.array(params.get("v0", [0.0]), dtype=float)
+            if v0.shape != q0.shape:
+                return {
+                    "error": "q0 and v0 must have the same shape",
+                    "q0_shape": list(q0.shape),
+                    "v0_shape": list(v0.shape),
+                }
+            steps = max(1, int(params.get("steps", 100)))
+            dt = float(params.get("dt", 0.01))
+            k = float(params.get("k", 1.0))
+            c = float(params.get("c", 0.1))
+            m = float(params.get("m", 1.0))
+
+            def system(q, v):
+                # Shapes must match q0/v0 exactly; wrapping a in [..] produced a
+                # (1, 1) step against a (1,) state, which numpy refused to
+                # broadcast.
+                acceleration = -k / m * q - c / m * v
+                return acceleration, np.zeros_like(q)
+
+            sim = DiffSim(system, dt=dt)
+            result = sim.simulate(q0, v0, steps)
+            return {
+                "trajectory": [
+                    {"q": np.asarray(q).tolist(), "v": np.asarray(v).tolist()} for q, v in result.trajectory
+                ],
+                "final_state": {
+                    "q": np.asarray(result.final_state[0]).tolist(),
+                    "v": np.asarray(result.final_state[1]).tolist(),
+                },
+            }
+
+        elif operation == "optimize":
+            q0 = np.array(params.get("q0", [0.0]), dtype=float)
+            v0 = np.array(params.get("v0", [0.0]), dtype=float)
+            target = np.array(params.get("target", [0.0]), dtype=float)
+            if v0.shape != q0.shape or target.shape != q0.shape:
+                return {"error": "q0, v0 and target must have the same shape"}
+            dt = float(params.get("dt", 0.01))
+            steps = max(1, int(params.get("steps", 10)))
+            k = float(params.get("k", 1.0))
+            c = float(params.get("c", 0.1))
+            m = float(params.get("m", 1.0))
+
+            def system(q, v):
+                return -k / m * q - c / m * v, np.zeros_like(q)
+
+            sim = DiffSim(system, dt=dt)
+            result = sim.optimize_trajectory(
+                q0=q0,
+                v0=v0,
+                target=target,
+                steps=steps,
+                dt=dt,
+                lr=float(params.get("lr", 0.01)),
+                iterations=int(params.get("iterations", 100)),
+            )
+            return {
+                "optimized_trajectory": [
+                    {"q": np.asarray(q).tolist(), "v": np.asarray(v).tolist()} for q, v in result.trajectory
+                ],
+            }
+
+        elif operation == "inverse_dynamics":
+            q = np.array(params.get("q", [0.0]), dtype=float)
+            v = np.array(params.get("v", [0.0]), dtype=float)
+            a = np.array(params.get("a", [0.0]), dtype=float)
+            if not (q.shape == v.shape == a.shape):
+                return {"error": "q, v and a must have the same shape"}
+            sim = DiffSim(lambda qq, vv: (np.zeros_like(qq), np.zeros_like(qq)), dt=0.01)
+            forces = sim.inverse_dynamics(q, v, a)
+            return {"forces": np.asarray(forces).tolist()}
+
+        else:
+            return {
+                "error": f"Unknown operation: {operation}",
+                "operations": ["simulate", "optimize", "inverse_dynamics"],
+            }
+    except Exception as e:
+        return {"error": str(e)}
+
+
+# =============================================================================
+# Reasoning Engine Handlers
+# =============================================================================
+
+
+async def _reasoning_logic(params: dict[str, Any]) -> dict[str, Any]:
+    """Formal logic: Lean 4, Z3, Coq backends with tactic automation."""
+    from nexus.reasoning import LogicEngine, Proof, Theorem
+    from nexus.reasoning.logic import ProofStatus
+
+    operation = str(params.get("operation", "prove"))
+
+    def status_text(status: Any) -> str:
+        # ProofStatus is an Enum, not a str enum: comparing it to "proved" is
+        # always False, which silently reported every verification as failed.
+        return str(getattr(status, "value", status))
+
+    try:
+        if operation == "prove":
+            theorem_stmt = str(params.get("theorem", ""))
+            if not theorem_stmt:
+                return {"error": "theorem statement is required"}
+
+            backend = str(params.get("backend", "lean4"))
+            tactics = params.get("tactics")
+            theorem = Theorem(name="auto", statement=theorem_stmt)
+            result = LogicEngine(primary_backend=backend).prove(theorem, tactics=tactics)
+
+            payload: dict[str, Any] = {
+                "status": status_text(result.status),
+                "proof": result.proof_script,
+                "tactics_used": result.tactics_used,
+                "time_elapsed": result.time_elapsed,
+            }
+            # Only surface an error key when there is one: a null under "error"
+            # reads as a failed call even when the proof succeeded.
+            if result.error_message:
+                payload["error"] = result.error_message
+            return payload
+
+        elif operation == "verify":
+            theorem_stmt = str(params.get("theorem", ""))
+            if not theorem_stmt:
+                return {"error": "theorem statement is required"}
+
+            # Proof.theorem is a Theorem object, not a statement string, and
+            # ProofStatus was never imported here at all (NameError on this path).
+            theorem = Theorem(name="verify", statement=theorem_stmt)
+            proof = Proof(
+                theorem=theorem,
+                status=ProofStatus.PROVED,
+                proof_script=str(params.get("proof") or "") or None,
+            )
+            result = LogicEngine().verify(proof, theorem)
+            return {
+                "verified": result.status == ProofStatus.PROVED,
+                "status": status_text(result.status),
+                "error": result.error_message,
+            }
+
+        else:
+            return {
+                "error": f"Unknown operation: {operation}",
+                "operations": ["prove", "verify"],
+            }
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def _bn_topological_order(nodes: dict[str, Any], edges: list[tuple[str, str]]) -> list[str]:
+    """Kahn's algorithm; raises on cycles so a bad graph fails loudly."""
+    incoming = {name: 0 for name in nodes}
+    for parent, child in edges:
+        if child in incoming:
+            incoming[child] += 1
+        if parent not in incoming:
+            incoming[parent] = 0
+    queue = [name for name, degree in incoming.items() if degree == 0]
+    order: list[str] = []
+    while queue:
+        node = queue.pop(0)
+        order.append(node)
+        for parent, child in edges:
+            if parent != node:
+                continue
+            incoming[child] -= 1
+            if incoming[child] == 0:
+                queue.append(child)
+    if len(order) != len(incoming):
+        raise ValueError("causal graph has a cycle; Bayesian networks must be acyclic")
+    return order
+
+
+def _bn_condition_key(parents: list[str], assignment: dict[str, bool]) -> str:
+    return ",".join("true" if assignment[parent] else "false" for parent in parents)
+
+
+def _bn_sample_once(
+    nodes: dict[str, Any],
+    edges: list[tuple[str, str]],
+    order: list[str],
+    rng: Any,
+) -> dict[str, bool]:
+    """Draw one full assignment from the prior.
+
+    Evidence is deliberately *not* applied here. Forcing an observed node to its
+    observed value while still drawing its ancestors from the prior is clamping,
+    not conditioning: it yields P(rain) = 0.2 when asked for P(rain | wet).
+    Evidence is handled after generation by discarding non-matching draws.
+    """
+    assignment: dict[str, bool] = {}
+    for node in order:
+        spec = nodes[node] if isinstance(nodes.get(node), dict) else {}
+        parents = [str(p) for p in spec.get("parents", [])] or [
+            parent for parent, child in edges if child == node
+        ]
+        probs = spec.get("probs", [0.5, 0.5])
+        if parents:
+            key = _bn_condition_key(parents, assignment)
+            table = probs.get(key) if isinstance(probs, dict) else None
+            if table is None:
+                raise ValueError(f"node '{node}' needs probs['{key}'] for parents {parents}")
+            p_true = float(table[1])
+        else:
+            if isinstance(probs, dict):
+                raise ValueError(f"root node '{node}' needs probs as [p_false, p_true]")
+            p_true = float(probs[1])
+        assignment[node] = bool(rng.random() < p_true)
+    return assignment
+
+
+async def _reasoning_probabilistic(params: dict[str, Any]) -> dict[str, Any]:
+    """Discrete Bayesian networks: forward sampling and evidence-conditioned queries.
+
+    ``nodes`` maps a name to ``{"probs": [p_false, p_true]}`` for roots, or
+    ``{"parents": [...], "probs": {"true,false": [p_false, p_true], ...}}``.
+    Probabilities are returned as P(node = true); ``counts`` keeps the sample.
+    """
+    import random
+
+    operation = str(params.get("operation", "sample"))
+    nodes = params.get("nodes") or {}
+    edges_raw = params.get("edges") or []
+    edges = [(str(a), str(b)) for a, b in edges_raw]
+
+    if not isinstance(nodes, dict) or not nodes:
+        return {
+            "error": "nodes is required",
+            "example": {
+                "nodes": {
+                    "rain": {"probs": [0.8, 0.2]},
+                    "wet": {"parents": ["rain"], "probs": {"false": [0.9, 0.1], "true": [0.3, 0.7]}},
+                },
+                "edges": [["rain", "wet"]],
+            },
+        }
+
+    evidence_raw = params.get("evidence") or {}
+    if not isinstance(evidence_raw, dict):
+        return {"error": "evidence must be an object of node -> boolean"}
+    evidence = {str(k): bool(v) for k, v in evidence_raw.items()}
+    unknown = [node for node in evidence if node not in nodes]
+    if unknown:
+        return {"error": f"evidence names unknown nodes: {unknown}", "nodes": sorted(nodes)}
+
+    if operation == "create_network":
+        try:
+            order = _bn_topological_order(nodes, edges)
+        except ValueError as exc:
+            return {"error": str(exc)}
+        return {
+            "network_created": True,
+            "nodes": list(nodes),
+            "edges": [list(e) for e in edges],
+            "order": order,
+        }
+
+    if operation not in ("sample", "infer", "query"):
+        return {
+            "error": f"Unknown operation: {operation}",
+            "operations": ["create_network", "sample", "infer"],
+        }
+
+    try:
+        order = _bn_topological_order(nodes, edges)
+    except ValueError as exc:
+        return {"error": str(exc)}
+
+    n = int(params.get("num_samples", params.get("n", 1000)))
+    n = max(1, min(n, 200_000))
+    seed = params.get("seed")
+    rng = random.Random(int(seed)) if seed is not None else random.Random()
+
+    generated: list[dict[str, bool]] = []
+    try:
+        for _ in range(n):
+            generated.append(_bn_sample_once(nodes, edges, order, rng))
+    except ValueError as exc:
+        return {"error": str(exc)}
+
+    # Rejection sampling: keep the draws consistent with the evidence.
+    retained = generated
+    if evidence:
+        retained = [
+            row for row in generated if all(row.get(node) == value for node, value in evidence.items())
+        ]
+        if not retained:
+            return {
+                "error": "no samples matched the evidence; raise num_samples",
+                "samples": n,
+                "evidence": evidence,
+            }
+
+    total = len(retained)
+    totals = {node: sum(1 for row in retained if row[node]) for node in order}
+    probabilities = {node: totals[node] / total for node in order}
+    payload: dict[str, Any] = {
+        "operation": operation,
+        "samples": n,
+        "evidence": evidence,
+        # P(node = true), conditioned on the evidence when any was supplied.
+        "probabilities": probabilities,
+        "counts": {node: {"true": totals[node], "false": total - totals[node]} for node in order},
+        "seed": seed,
+    }
+
+    query = str(params.get("query") or "")
+    if operation in ("infer", "query") and query:
+        if query not in nodes:
+            return {"error": f"query names an unknown node: {query}", "nodes": sorted(nodes)}
+        true_count = totals[query]
+        payload["query"] = query
+        payload["posterior"] = {
+            "p_true": true_count / total,
+            "p_false": 1 - true_count / total,
+            "matching_samples": total,
+            "method": "rejection-sampling",
+        }
+
+    return payload
+
+
+_CAUSAL_ENGINE: Any = None
+
+
+def _causal_engine() -> Any:
+    """One engine per process so create_model then intervene works across calls."""
+    global _CAUSAL_ENGINE
+    if _CAUSAL_ENGINE is None:
+        from nexus.reasoning import CausalEngine
+
+        _CAUSAL_ENGINE = CausalEngine()
+    return _CAUSAL_ENGINE
+
+
+def _causal_equation(expression: str) -> Any:
+    if not expression:
+        raise ValueError("equation expression is required")
+    code = compile(expression, "<causal-equation>", "eval")
+
+    def equation(parents: dict[str, Any], noise: Any) -> Any:
+        namespace = {"np": np, "noise": noise, **parents}
+        return np.asarray(eval(code, {"__builtins__": {}}, namespace), dtype=float)
+
+    return equation
+
+
+def _causal_noise(spec: Any) -> Any:
+    std = 0.0
+    if isinstance(spec, dict):
+        std = float(spec.get("std", 0.0))
+    elif isinstance(spec, (int, float)):
+        std = float(spec)
+    if std <= 0:
+        return lambda n: np.zeros(n, dtype=float)
+    return lambda n: np.random.normal(0.0, std, n)
+
+
+def _summarize_samples(samples: dict[str, Any]) -> dict[str, Any]:
+    summary: dict[str, Any] = {}
+    for node, values in samples.items():
+        array = np.asarray(values, dtype=float).ravel()
+        summary[node] = {
+            "mean": float(array.mean()) if array.size else 0.0,
+            "std": float(array.std()) if array.size else 0.0,
+        }
+    return summary
+
+
+async def _reasoning_causal(params: dict[str, Any]) -> dict[str, Any]:
+    """Causal reasoning: build structural models, then intervene or mediate."""
+    operation = str(params.get("operation", "create_model"))
+
+    try:
+        engine = _causal_engine()
+        graph_name = str(params.get("graph") or params.get("name") or "default")
+        model_name = str(params.get("model") or params.get("name") or "default")
+
+        if operation == "create_graph":
+            nodes = [str(n) for n in params.get("nodes", [])]
+            edges = [(str(a), str(b)) for a, b in params.get("edges", [])]
+            if not nodes:
+                return {"error": "nodes is required"}
+            graph = engine.create_graph(graph_name, nodes, edges)
+            return {"graph": graph_name, "nodes": list(graph.nodes), "edges": [list(e) for e in graph.edges]}
+
+        elif operation == "create_model":
+            nodes = [str(n) for n in params.get("nodes", [])]
+            edges = [(str(a), str(b)) for a, b in params.get("edges", [])]
+            equations_raw = params.get("equations") or {}
+            if not isinstance(equations_raw, dict) or not equations_raw:
+                return {
+                    "error": "equations is required",
+                    "example": {"equations": {"y": "2*x + noise"}, "noise": {"y": {"std": 1.0}}},
+                }
+
+            graph = engine.create_graph(graph_name, nodes or list(equations_raw), edges)
+            noise_raw = params.get("noise") or {}
+            equations = {str(node): _causal_equation(str(expr)) for node, expr in equations_raw.items()}
+            noise = {str(node): _causal_noise(noise_raw.get(node, {})) for node in equations}
+            engine.create_model(model_name, graph, equations, noise)
+            return {
+                "model": model_name,
+                "nodes": list(graph.nodes),
+                "equations": [str(n) for n in equations],
+            }
+
+        elif operation == "intervene":
+            interventions = params.get("interventions") or {}
+            if not isinstance(interventions, dict) or not interventions:
+                return {"error": "interventions is required", "example": {"interventions": {"x": 1.0}}}
+            samples = engine.intervene(model_name, interventions)
+            return {
+                "model": model_name,
+                "interventions": interventions,
+                "summary": _summarize_samples(samples),
+            }
+
+        elif operation == "sample":
+            model = engine.models.get(model_name)
+            if model is None:
+                return {"error": f"Unknown model: {model_name}", "models": sorted(engine.models)}
+            n = max(1, int(params.get("n", 100)))
+            return {"model": model_name, "n": n, "summary": _summarize_samples(model.sample(n=n))}
+
+        elif operation == "mediate":
+            return {
+                "model": model_name,
+                **engine.mediate(
+                    model_name,
+                    str(params.get("treatment", "")),
+                    str(params.get("outcome", "")),
+                    str(params.get("mediator", "")),
+                ),
+            }
+
+        elif operation == "counterfactual":
+            model = engine.models.get(model_name)
+            if model is None:
+                return {"error": f"Unknown model: {model_name}", "models": sorted(engine.models)}
+            intervention = params.get("intervention") or {}
+            target = str(params.get("target", ""))
+            if not target:
+                return {"error": "target is required"}
+            n = max(1, int(params.get("n", 500)))
+            samples = model.sample(n=n, interventions=intervention or None)
+            if target not in samples:
+                return {"error": f"Unknown target: {target}", "nodes": sorted(samples)}
+            array = np.asarray(samples[target], dtype=float).ravel()
+            # The engine's counterfactual() returns a hardcoded 0.0, so this
+            # reports an interventional mean and says so rather than inventing
+            # a unit-level counterfactual it cannot compute.
+            return {
+                "target": target,
+                "intervention": intervention,
+                "expected_value": float(array.mean()),
+                "method": "interventional-sampling",
+                "limitation": "no noise abduction; E[target | do(intervention)], not a unit-level counterfactual",
+                "n": n,
+            }
+
+        else:
+            return {
+                "error": f"Unknown operation: {operation}",
+                "operations": [
+                    "create_graph",
+                    "create_model",
+                    "intervene",
+                    "sample",
+                    "mediate",
+                    "counterfactual",
+                ],
+            }
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def _chain_payload(chain: Any) -> dict[str, Any]:
+    """Render a ReasoningChain as its steps plus the final expression."""
+    steps = list(getattr(chain, "steps", []) or [])
+    rendered = [
+        {"step": str(step[0]), "expression": str(step[1]), "rule": str(step[2])}
+        for step in steps
+        if len(step) >= 3
+    ]
+    final = str(steps[-1][1]) if steps else ""
+    return {"result": final, "steps": rendered}
+
+
+async def _reasoning_symbolic(params: dict[str, Any]) -> dict[str, Any]:
+    """Symbolic reasoning: rule-driven rewriting with an inspectable step trace."""
+    from nexus.reasoning import SymbolicReasoner
+
+    operation = str(params.get("operation", "simplify"))
+
+    try:
+        reasoner = SymbolicReasoner()
+
+        if operation == "simplify":
+            expr = str(params.get("expression", ""))
+            if not expr:
+                return {"error": "expression is required"}
+            return _chain_payload(reasoner.simplify(expr, max_steps=int(params.get("max_steps", 100))))
+
+        elif operation == "solve":
+            equation = str(params.get("equation") or params.get("expression") or "")
+            if not equation:
+                return {"error": "equation is required"}
+            variable = params.get("variable")
+            solutions = reasoner.solve(equation, variable)
+            return {"solutions": [str(s) for s in solutions]}
+
+        elif operation == "solve_system":
+            equations = params.get("equations") or []
+            variables = params.get("variables") or []
+            if not equations:
+                return {"error": "equations is required"}
+            solutions = reasoner.solve_system(equations, variables)
+            return {"solutions": [{str(k): str(v) for k, v in solution.items()} for solution in solutions]}
+
+        elif operation == "differentiate":
+            expr = str(params.get("expression", ""))
+            if not expr:
+                return {"error": "expression is required"}
+            chain = reasoner.differentiate(expr, params.get("variable"), int(params.get("order", 1)))
+            return _chain_payload(chain)
+
+        elif operation == "integrate":
+            expr = str(params.get("expression", ""))
+            if not expr:
+                return {"error": "expression is required"}
+            limits = params.get("limits")
+            chain = reasoner.integrate(expr, params.get("variable"), tuple(limits) if limits else None)
+            return _chain_payload(chain)
+
+        elif operation == "prove_identity":
+            lhs = str(params.get("lhs", ""))
+            rhs = str(params.get("rhs", ""))
+            if not lhs or not rhs:
+                return {"error": "lhs and rhs are required"}
+            payload = _chain_payload(reasoner.prove_identity(lhs, rhs))
+            difference = payload.get("result", "")
+            payload["proved"] = difference.strip() in {"0", "0.0", "True", "true"}
+            return payload
+
+        elif operation in ("expand", "factor"):
+            expr = str(params.get("expression", ""))
+            if not expr:
+                return {"error": "expression is required"}
+            return _chain_payload(getattr(reasoner, operation)(expr))
+
+        else:
+            return {
+                "error": f"Unknown operation: {operation}",
+                "operations": [
+                    "simplify",
+                    "expand",
+                    "factor",
+                    "differentiate",
+                    "integrate",
+                    "solve",
+                    "solve_system",
+                    "prove_identity",
+                ],
+            }
+    except Exception as e:
+        return {"error": str(e)}
+
+
+# ── Trust, ledger and coupling tools (reliability layer) ────────────────
+
+
+def _trust_signer() -> Any:
+    """Workspace-local HMAC signer.
+
+    The key is a 32-byte secret generated once and stored in the workspace
+    ledger's ``sink_meta``.  It is never derived from anything the model can
+    influence, and it does not create a second untracked artifact next to the
+    database.  A certificate signed with it can be re-verified later by anyone
+    holding that database -- and by nobody else.
+    """
+
+    from nexus.domain.value_objects.trust_certificate import HmacSigner
+    from nexus.infrastructure.adapters.persistence.sqlite_cold_sink import SqliteColdSink
+
+    db_path, err = _ledger_db_path(None)
+    if err:  # pragma: no cover - the default path is always confined
+        raise RuntimeError(err)
+    with SqliteColdSink(db_path) as sink:
+        return HmacSigner(sink.secret("trust_key"))
+
+
+def _ledger_db_path(raw: Any) -> tuple[Path, str]:
+    """Resolve the ledger database, confined to the workspace.
+
+    ``.db`` is denylisted for *reads* (it may hold credentials), but the ledger
+    is a database the agent is supposed to write, so confinement is the check
+    that matters here: the path must stay inside the workspace and look like a
+    database.
+    """
+
+    root = get_workspace_root()
+    text = str(raw or "").strip()
+    if not text:
+        return root / ".nexus" / "ledger.db", ""
+    candidate = Path(text)
+    target = (candidate if candidate.is_absolute() else root / candidate).resolve()
+    if target == root or root not in target.parents:
+        return target, f"Access denied: ledger path escapes workspace root '{root}'"
+    if target.suffix.lower() not in {".db", ".sqlite", ".sqlite3"}:
+        return target, "ledger path must end in .db, .sqlite or .sqlite3"
+    return target, ""
+
+
+async def _git_head_source(relative_path: str) -> str | None:
+    """The committed version of a file, or None when it is not in HEAD."""
+
+    result = await _run_confined_command(
+        ["git", "show", f"HEAD:{relative_path}"],
+        cwd=get_workspace_root(),
+        timeout=30,
+        max_chars=400_000,
+    )
+    if int(result.get("returncode") or 0) != 0:
+        return None
+    return str(result.get("output") or "")
+
+
+async def _trust_gate(params: dict[str, Any]) -> dict[str, Any]:
+    from nexus.domain.value_objects.cheat_filter import build_change_certificate, scan_changes
+    from nexus.domain.value_objects.trust_certificate import (
+        can_commit,
+        sign_certificate,
+        verify_signed_certificate,
+    )
+
+    envelope = params.get("signed")
+    if envelope:
+        payload = envelope if isinstance(envelope, str) else json.dumps(envelope)
+        cert = verify_signed_certificate(payload.encode("utf-8"), _trust_signer())
+        if cert is None:
+            return {
+                "verified": False,
+                "committable": False,
+                "error": (
+                    "signature, key id or digest does not verify against the workspace key "
+                    "stored in the workspace ledger (.nexus/ledger.db)"
+                ),
+            }
+        return {
+            "verified": True,
+            "committable": can_commit(cert),
+            "status": cert.status.value,
+            "digest": cert.digest,
+            "certificate": cert.as_dict(),
+            "summary": f"verified {cert.status.value} certificate {cert.digest[:10]}",
+        }
+
+    raw_path = str(params.get("path") or "").strip()
+    if not raw_path:
+        return {"error": "path is required"}
+    path, err = resolve_confined_path(raw_path, must_exist=False)
+    if err:
+        return {"error": err}
+    assert path is not None
+    relative = _relative_workspace_path(path)
+
+    after = params.get("after")
+    if after is None:
+        if not path.is_file():
+            return {"error": f"file not found: {raw_path}"}
+        after = await asyncio.to_thread(path.read_text, encoding="utf-8", errors="replace")
+    after = str(after)
+
+    before = params.get("before")
+    if before is None:
+        before = await _git_head_source(relative)
+        if before is None:
+            before = ""
+    before = str(before)
+
+    scan = scan_changes({relative: (before, after)})
+
+    smt_report: Any = None
+    smt_obligations: tuple[Any, ...] = ()
+    if bool(params.get("prove", True)):
+        from nexus.application.analysis.smt import obligations_from, prove_source
+
+        smt_report = await asyncio.to_thread(prove_source, relative, after)
+        smt_obligations = obligations_from(smt_report)
+
+    pytest_result: dict[str, Any] | None = None
+    tests: dict[str, Any] = {}
+    if bool(params.get("run_tests")):
+        target = str(params.get("test_targets") or "tests/").strip() or "tests/"
+        result = await _pytest_runner({"target": target, "options": "-q --tb=short", "timeout": 900})
+        passed = int(result.get("failed") or 0) == 0 and int(result.get("returncode") or 0) == 0
+        pytest_result = {
+            "passed": passed,
+            "returncode": result.get("returncode"),
+            "stdout": str(result.get("output") or ""),
+            "targets": [target],
+        }
+        tests = {
+            "targets": [target],
+            "passed": passed,
+            "passed_count": result.get("passed"),
+            "failed_count": result.get("failed"),
+            "summary": result.get("summary"),
+        }
+
+    certificate = build_change_certificate(
+        scan,
+        pytest_result=pytest_result,
+        smt_obligations=smt_obligations,
+        subject=relative,
+    )
+    committable = can_commit(certificate)
+    proved_smt = len(smt_report.proved) if smt_report is not None else 0
+
+    if scan.findings:
+        verdict = "REFUTED: " + ", ".join(scan.kinds)
+    elif pytest_result is not None and committable:
+        verdict = "PROVED by V0 static scan + V6 pytest_full"
+        if proved_smt:
+            verdict += f" (+{proved_smt} arithmetic obligation(s) discharged by smt)"
+    elif pytest_result is not None:
+        verdict = "REFUTED: pytest_full did not pass"
+    else:
+        verdict = "UNKNOWN: V0 clean, no test evidence attached (pass run_tests=true to prove it)"
+        if proved_smt:
+            verdict += f"; {proved_smt} arithmetic obligation(s) discharged by smt"
+
+    response: dict[str, Any] = {
+        "path": relative,
+        "status": certificate.status.value,
+        "committable": committable,
+        "digest": certificate.digest,
+        "findings": [finding.as_dict() for finding in scan.findings],
+        "obligations": [obligation.as_dict() for obligation in certificate.obligations],
+        "certificate": certificate.as_dict(),
+        "summary": f"{relative}: {verdict} (digest {certificate.digest[:10]})",
+    }
+    if tests:
+        response["tests"] = tests
+    if smt_report is not None:
+        response["smt"] = smt_report.as_dict()
+
+    # The host's verdict pins the actor it is about: a REFUTED or UNKNOWN
+    # result cannot be overturned by the actor, by a learner, or by evidence.
+    actor = str(params.get("actor") or params.get("plugin_id") or "").strip()
+    if actor:
+        boundary = get_trust_boundary()
+        if boundary is None:
+            response["trust"] = {
+                "actor": actor,
+                "recorded": False,
+                "reason": "no trust boundary is configured",
+            }
+        else:
+            try:
+                decision = boundary.record_verdict(
+                    actor,
+                    certificate.status.value,
+                    f"{relative} ({certificate.digest[:10]})",
+                )
+                response["trust"] = {"recorded": True, "actor": actor, **decision.to_dict()}
+            except Exception as exc:
+                response["trust"] = {
+                    "actor": actor,
+                    "recorded": False,
+                    "reason": str(exc),
+                }
+
+    if bool(params.get("sign")):
+        response["signed"] = sign_certificate(certificate, _trust_signer()).as_dict()
+    return response
+
+
+async def _ledger_append(params: dict[str, Any]) -> dict[str, Any]:
+    from nexus.infrastructure.adapters.persistence.sqlite_cold_sink import LedgerError, SqliteColdSink
+
+    kind = str(params.get("kind") or "").strip()
+    if not kind:
+        return {"error": "kind is required"}
+    db_path, err = _ledger_db_path(params.get("db_path"))
+    if err:
+        return {"error": err}
+
+    payload = params.get("payload")
+    if payload is None:
+        payload = {}
+    if not isinstance(payload, dict):
+        return {"error": "payload must be a JSON object"}
+
+    scope = {key: params[key] for key in ("run_id", "agent_id", "branch_id") if params.get(key)}
+    parent = params.get("parent_hash")
+    parent_hash = str(parent) if parent else None
+    scale = _clamp_int(params.get("scale"), 0, 0, 1_000_000)
+    raw_eta = params.get("eta_cog")
+    try:
+        eta_cog = None if raw_eta is None else float(raw_eta)
+    except (TypeError, ValueError):
+        return {"error": f"eta_cog must be a number, got {raw_eta!r}"}
+
+    def _write() -> tuple[str, int, int, int, str, str, str | None]:
+        from nexus.application.analysis.smt_wal_gate import DEFAULT_CODE_KINDS, append_with_smt_proof
+        from nexus.domain.cognitive_wal import CognitiveWal
+
+        wal_path = db_path.with_suffix(db_path.suffix + ".wal.jsonl")
+        if wal_path.is_file():
+            wal = CognitiveWal.from_jsonl(wal_path.read_text(encoding="utf-8"))
+        else:
+            wal = CognitiveWal()
+
+        verify_smt = bool(params.get("verify_smt", False))
+        wal_kind = kind
+        if verify_smt and wal_kind not in DEFAULT_CODE_KINDS:
+            wal_kind = "code_patch"
+        wal_payload = dict(payload)
+        tenant_id = str(get_execution_context().get("tenant_id") or "default")
+        wal_entry, _report = append_with_smt_proof(
+            wal,
+            wal_kind,
+            wal_payload,
+            tenant_id=tenant_id,
+            code_kinds=DEFAULT_CODE_KINDS if (verify_smt or "code" in payload) else frozenset(),
+        )
+        with SqliteColdSink(db_path) as sink:
+            before = sink.count()
+            digest = sink.put(
+                kind,
+                payload,
+                scale=scale,
+                parent_hash=parent_hash,
+                eta_cog=eta_cog,
+                scope=scope or None,
+            )
+            total_count = sink.count()
+        wal_path.parent.mkdir(parents=True, exist_ok=True)
+        wal_path.write_text(wal.to_jsonl() + "\n", encoding="utf-8")
+        return (
+            digest,
+            total_count,
+            before,
+            wal_entry.seq,
+            wal.merkle_root(),
+            wal_entry.proof_status,
+            wal_entry.proof_digest,
+        )
+
+    from nexus.domain.cognitive_wal import InvariantRejectedError, WalIntegrityError
+
+    try:
+        (
+            digest,
+            total,
+            previous,
+            wal_seq,
+            wal_root,
+            proof_status,
+            proof_digest,
+        ) = await asyncio.to_thread(_write)
+    except InvariantRejectedError as exc:
+        return {"error": str(exc), "smt_rejected": True}
+    except (LedgerError, WalIntegrityError) as exc:
+        return {"error": str(exc)}
+    return {
+        "hash": digest,
+        "short": digest[:10],
+        "deduplicated": total == previous,
+        "records": total,
+        "kind": kind,
+        "parent_hash": parent_hash,
+        "wal_seq": wal_seq,
+        "wal_merkle_root": wal_root,
+        "proof_status": proof_status,
+        "proof_digest": proof_digest,
+        "db_path": _relative_workspace_path(db_path),
+    }
+
+
+async def _ledger_recall(params: dict[str, Any]) -> dict[str, Any]:
+    from nexus.infrastructure.adapters.persistence.sqlite_cold_sink import LedgerError, SqliteColdSink
+
+    db_path, err = _ledger_db_path(params.get("db_path"))
+    if err:
+        return {"error": err}
+    mode = str(params.get("mode") or "recall").strip().lower()
+    if mode == "wal_verify":
+        from nexus.domain.cognitive_wal import CognitiveWal, WalIntegrityError
+
+        wal_path = db_path.with_suffix(db_path.suffix + ".wal.jsonl")
+        if not wal_path.is_file():
+            return {
+                "mode": "wal_verify",
+                "valid": True,
+                "count": 0,
+                "merkle_root": "0" * 64,
+                "head_hash": "0" * 64,
+                "db_path": _relative_workspace_path(db_path),
+            }
+        try:
+            wal = await asyncio.to_thread(
+                lambda: CognitiveWal.from_jsonl(wal_path.read_text(encoding="utf-8"))
+            )
+        except WalIntegrityError as exc:
+            return {
+                "mode": "wal_verify",
+                "valid": False,
+                "error": str(exc),
+                "db_path": _relative_workspace_path(db_path),
+            }
+        out: dict[str, Any] = {
+            "mode": "wal_verify",
+            "valid": True,
+            "count": len(wal),
+            "merkle_root": wal.merkle_root(),
+            "head_hash": wal.head_hash,
+            "db_path": _relative_workspace_path(db_path),
+        }
+        raw_seq = params.get("proof_for_seq")
+        if raw_seq is not None:
+            try:
+                seq = int(raw_seq)
+                out["proof_for_seq"] = seq
+                out["entry_hash"] = wal.entries[seq].entry_hash
+                out["merkle_proof"] = [list(step) for step in wal.proof_for(seq)]
+            except (TypeError, ValueError, IndexError) as exc:
+                out["proof_error"] = str(exc)
+        return out
+
+    if not db_path.is_file():
+        return {
+            "mode": mode,
+            "records": [],
+            "lineage": [],
+            "count": 0,
+            "hint": f"no ledger at {_relative_workspace_path(db_path)} yet; append a state first",
+        }
+
+    limit = _clamp_int(params.get("limit"), 10, 1, 200)
+    scope = {key: params[key] for key in ("run_id", "agent_id", "branch_id") if params.get(key)}
+    raw_scale = params.get("scale")
+    scale = None if raw_scale is None else _clamp_int(raw_scale, 0, 0, 1_000_000)
+    raw_min_eta = params.get("min_eta")
+    try:
+        min_eta = None if raw_min_eta is None else float(raw_min_eta)
+    except (TypeError, ValueError):
+        return {"error": f"min_eta must be a number, got {raw_min_eta!r}"}
+
+    def _read() -> dict[str, Any]:
+        with SqliteColdSink(db_path) as sink:
+            if mode == "stats":
+                return {"mode": "stats", "stats": sink.stats(), "count": sink.count()}
+            if mode == "lineage":
+                digest = str(params.get("hash") or "").strip()
+                if not digest:
+                    return {"mode": "lineage", "error": "hash is required for mode=lineage"}
+                chain = sink.lineage(digest, limit=limit)
+                return {
+                    "mode": "lineage",
+                    "lineage": [record.as_dict() for record in chain],
+                    "count": len(chain),
+                }
+            if mode == "run":
+                trace = sink.trace(str(params.get("run_id") or "") or None, limit=limit)
+                return {"mode": "run", "trace": trace, "count": len(trace.get("events", []))}
+            kind = str(params.get("kind") or "state").strip() or "state"
+            records = sink.recall(
+                kind,
+                limit=limit,
+                min_eta=min_eta,
+                scale=scale,
+                scope=scope or None,
+            )
+            return {
+                "mode": "recall",
+                "records": [record.as_dict() for record in records],
+                "count": len(records),
+            }
+
+    try:
+        result = await asyncio.to_thread(_read)
+    except LedgerError as exc:
+        return {"mode": mode, "error": str(exc)}
+    except KeyError as exc:
+        return {"mode": mode, "error": f"run not found: {exc}"}
+    result["db_path"] = _relative_workspace_path(db_path)
+    return result
+
+
+async def _repo_coupling(params: dict[str, Any]) -> dict[str, Any]:
+    from nexus.application.analysis.spectral import Constraint, RepoScanner
+
+    raw_root = str(params.get("root") or ".").strip() or "."
+    root, err = resolve_confined_path(raw_root, must_exist=True)
+    if err:
+        return {"error": err}
+    assert root is not None
+    if not root.is_dir():
+        return {"error": f"not a directory: {raw_root}"}
+
+    chi_max = _clamp_int(params.get("chi_max"), 4, 1, 64)
+    max_files = _clamp_int(params.get("max_files"), 200, 1, 2000)
+    max_entities = _clamp_int(params.get("max_entities"), 500, 1, 5000)
+    try:
+        tau = float(params.get("tau") if params.get("tau") is not None else 0.15)
+    except (TypeError, ValueError):
+        return {"error": f"tau must be a number, got {params.get('tau')!r}"}
+
+    constraints: list[Any] = []
+    for item in params.get("constraints") or []:
+        if isinstance(item, str) and item.strip():
+            constraints.append(Constraint(id=item.strip(), paths=(item.strip(),)))
+        elif isinstance(item, dict):
+            paths = tuple(str(part) for part in item.get("paths") or () if str(part).strip())
+            entities = tuple(str(part) for part in item.get("entities") or () if str(part).strip())
+            identifier = str(item.get("id") or (paths[0] if paths else "constraint"))
+            constraints.append(
+                Constraint(
+                    id=identifier,
+                    paths=paths,
+                    entities=entities,
+                    description=str(item.get("description") or ""),
+                )
+            )
+
+    def _analyze() -> Any:
+        graph = RepoScanner(root, max_files=max_files, max_entities=max_entities).scan()
+        return graph, graph.coupling(constraints)
+
+    try:
+        graph, matrix = await asyncio.to_thread(_analyze)
+    except (OSError, ValueError) as exc:
+        return {"error": f"cannot analyse {raw_root}: {exc}"}
+
+    data = matrix.as_dict(chi_max=chi_max, tau=tau)
+    meta = data["meta"]
+    return {
+        "root": _relative_workspace_path(root),
+        "summary": matrix.summary(chi_max=chi_max, tau=tau),
+        "shape": data["shape"],
+        "density": data["density"],
+        "fingerprint": data["fingerprint"],
+        "entanglement": data["entanglement"],
+        "top_rows": [{"entity": name, "weight": round(weight, 3)} for name, weight in matrix.top_rows(k=8)],
+        "top_cols": [
+            {"constraint": name, "weight": round(weight, 3)} for name, weight in matrix.top_cols(k=8)
+        ],
+        "files": meta.get("files", 0),
+        "dependencies": meta.get("dependencies", 0),
+        "syntax_errors": meta.get("syntax_errors", []),
+        "truncated": meta.get("truncated", False),
+        "constraints": list(matrix.cols),
+    }
+
+
+async def _use_skill(params: dict[str, Any]) -> dict[str, Any]:
+    """Return one skill body; missing names also return the valid choices."""
+    from nexus.application.skills.skill_service import SkillNotFoundError
+
+    service = _SKILL_SERVICE
+    if service is None:
+        return {"error": "skill support is not configured"}
+    name = str(params.get("name") or "").strip()
+    try:
+        skill = service.load(name)
+    except SkillNotFoundError:
+        return {
+            "error": f"Unknown skill {name!r}",
+            "available_skills": [item.name for item in service.list_skills()],
+        }
+    return skill.as_dict()
+
+
 EXTENDED_HANDLERS: dict[str, Any] = {
+    "use_skill": _use_skill,
     "web_search": _web_search,
     "web_fetch": _web_fetch,
+    "web_markdown": _web_markdown,
+    "deep_research": _deep_research,
+    "todo_write": _todo_write,
+    "todo_read": _todo_read,
+    "git_log": _git_log,
+    "hash_file": _hash_file,
+    "trust_gate": _trust_gate,
+    "ledger_append": _ledger_append,
+    "ledger_recall": _ledger_recall,
+    "repo_coupling": _repo_coupling,
+    "port_check": _port_check,
+    "archive_list": _archive_list,
+    "env_inspect": _env_inspect,
+    "inspect_local_web": inspect_local_web,
     "calculator": _calculator,
     "run_python": _run_python,
+    "run_tool_script": _run_tool_script,
+    "run_nexus_script": _run_nexus_script,
     "run_shell": _run_shell,
     "read_file": _read_file,
     "write_file": _write_file,
@@ -10774,6 +17804,10 @@ EXTENDED_HANDLERS: dict[str, Any] = {
     "edit_file": _edit_file,
     "delete_file": _delete_file,
     "create_directory": _create_directory,
+    "screenshot": _screenshot,
+    "mouse_click": _mouse_click,
+    "keyboard_type": _keyboard_type,
+    "computer_use": _computer_use,
     "create_repository": _create_repository,
     "project_scan": _project_scan,
     "find_files": _find_files,
@@ -10782,7 +17816,6 @@ EXTENDED_HANDLERS: dict[str, Any] = {
     "file_outline": _file_outline,
     "find_symbol": _find_symbol,
     "code_diagnostics": _code_diagnostics,
-    "git_diff": _git_diff,
     "project_checks": _project_checks,
     "secret_scan": _secret_scan,
     "release_readiness": _release_readiness,
@@ -10799,6 +17832,10 @@ EXTENDED_HANDLERS: dict[str, Any] = {
     "hash_text": _hash_text,
     "base64_encode": _base64_encode,
     "git_info": _git_info,
+    "git_commit": _git_commit,
+    "git_push": _git_push,
+    "git_pull": _git_pull,
+    "git_diff": _git_diff,
     "http_request": _http_request,
     "grep": _grep,
     "system_info": _system_info,
@@ -10809,6 +17846,47 @@ EXTENDED_HANDLERS: dict[str, Any] = {
     "csv_query": _csv_query,
     "memory_graph_query": _memory_graph_query,
     "code_search_semantic": _code_search_semantic,
+    "repo_search": _repo_search,
+    "graph_index": _graph_index,
+    "memory_score": _memory_score,
     "dependency_audit": _dependency_audit,
     "regex_extract": _regex_extract,
+    "blender_create_object": _blender_create_object,
+    "blender_set_transform": _blender_set_transform,
+    "blender_set_material": _blender_set_material,
+    "blender_physics_sim": _blender_physics_sim,
+    "blender_render_scene": _blender_render_scene,
+    "blender_inspect_blend": _blender_inspect_blend,
+    # Process Supervisor
+    "supervisor_health": _supervisor_health,
+    "supervisor_spawn": _supervisor_spawn,
+    "supervisor_list": _supervisor_list,
+    "supervisor_get": _supervisor_get,
+    "supervisor_logs": _supervisor_logs,
+    "supervisor_terminate": _supervisor_terminate,
+    "supervisor_reap_session": _supervisor_reap_session,
+    "supervisor_reap_all": _supervisor_reap_all,
+    "supervisor_session_info": _supervisor_session_info,
+    # Math Engine
+    "math_symbolic": _math_symbolic,
+    "math_numeric": _math_numeric,
+    "math_geometry": _math_geometry,
+    "math_theorem": _math_theorem,
+    "math_autodiff": _math_autodiff,
+    "math_optimize": _math_optimize,
+    # Physics Engine
+    "physics_classical": _physics_classical,
+    "physics_integrate": _physics_integrate,
+    "physics_rigid_body": _physics_rigid_body,
+    "physics_diff": _physics_diff,
+    # Reasoning Engine
+    "reasoning_logic": _reasoning_logic,
+    "reasoning_probabilistic": _reasoning_probabilistic,
+    "reasoning_causal": _reasoning_causal,
+    "reasoning_symbolic": _reasoning_symbolic,
+    # REA + reusable blueprint memory
+    "rea": rea_tool,
+    "rea_mcp": rea_mcp_tool,
+    "blueprint_save": blueprint_save,
+    "blueprint_query": blueprint_query,
 }

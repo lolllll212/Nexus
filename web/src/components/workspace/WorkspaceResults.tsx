@@ -95,6 +95,7 @@ export type WorkspaceResult =
       durationSeconds: number;
       notesRendered: number;
       renderMs: number;
+      seed?: number;
     }
   | {
       kind: 'search';
@@ -186,7 +187,7 @@ export const WorkspaceResults: React.FC<WorkspaceResultsProps> = ({ result, onCl
           </span>
           <div className="min-w-0">
             <h3 className="text-[15px] font-bold text-slate-900 leading-tight">{KIND_TITLE[result.kind]}</h3>
-            <p className="text-[12px] text-slate-400 truncate mt-0.5">“{result.query}”</p>
+            <p className="text-[12px] text-slate-400 truncate mt-0.5">“{result.kind === 'image' || result.kind === 'music' ? result.prompt : result.query}”</p>
           </div>
         </div>
         <button
@@ -359,7 +360,7 @@ export const WorkspaceResults: React.FC<WorkspaceResultsProps> = ({ result, onCl
                     key={i}
                     className="flex-1 rounded-sm bg-gradient-to-t from-cyan-500/70 to-violet-400/70"
                     style={{
-                      height: `${18 + 75 * Math.abs(Math.sin(i * 0.37 + result.seed % 7))}%`,
+                      height: `${18 + 75 * Math.abs(Math.sin(i * 0.37 + ((result.seed ?? 0) % 7)))}%`,
                       opacity: 0.35 + 0.55 * Math.abs(Math.cos(i * 0.21)),
                     }}
                   />
@@ -372,7 +373,7 @@ export const WorkspaceResults: React.FC<WorkspaceResultsProps> = ({ result, onCl
             <div className="flex flex-wrap gap-2">
               <Meta icon={Music}>{result.notesRendered} notes rendered</Meta>
               <Meta icon={Clock}>{result.durationSeconds.toFixed(0)}s · 22.05 kHz WAV</Meta>
-              <Meta icon={Sparkles}>seed {result.seed}</Meta>
+              {result.seed !== undefined && <Meta icon={Sparkles}>seed {result.seed}</Meta>}
             </div>
           </div>
         )}

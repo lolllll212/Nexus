@@ -11,9 +11,10 @@ from __future__ import annotations
 import base64
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 
+from nexus.application.tools.media_facts import MediaFactsExtractor
 from nexus.application.tools.multimodal_perception import MultimodalPerceptionBridge
 from nexus.infrastructure.api.dependencies import get_container, require_identity
 from nexus.infrastructure.di.container import Container
@@ -146,6 +147,32 @@ async def process_media_upload(
         decomposition=decomp,
         prompt_injection_block=prompt_block,
         answer=answer,
+    )
+
+
+MAX_FACTS_BYTES = 25 * 1024 * 1024
+
+
+@router.post("/facts")
+async def media_facts_upload(file: UploadFile = File(...)) -> dict[str, Any]:
+    """Return measured facts about one uploaded file.
+
+    Everything in the response is computed from the bytes (Pillow pixel stats,
+    MP4 container headers, UTF-8 decode, SHA-256).  Fields that cannot be
+    measured are omitted and explained in ``notes`` — never invented.
+    """
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=422, detail="Uploaded file is empty")
+    if len(data) > MAX_FACTS_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File exceeds the {MAX_FACTS_BYTES // (1024 * 1024)} MB limit",
+        )
+    return MediaFactsExtractor.extract(
+        data,
+        file.filename or "upload",
+        file.content_type or "",
     )
 
 

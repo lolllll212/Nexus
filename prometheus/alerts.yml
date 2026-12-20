@@ -1,0 +1,284 @@
+groups:
+  - name: nexus.rules
+    interval: 30s
+    rules:
+      # High-level alerts
+      - alert: InstanceDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Instance {{ $labels.instance }} down"
+          description: "{{ $labels.instance }} of job {{ $labels.job }} has been down for more than 1 minute."
+
+      # Resource alerts
+      - alert: HighMemoryUsage
+        expr: (container_memory_usage_bytes / container_spec_memory_limit_bytes) > 0.9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High memory usage on {{ $labels.name }}"
+          description: "Container {{ $labels.name }} memory usage is above 90%"
+
+      - alert: HighCPUUsage
+        expr: (rate(container_cpu_usage_seconds_total[5m]) / container_spec_cpu_quota / container_spec_cpu_period * 100) > 90
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High CPU usage on {{ $labels.name }}"
+          description: "Container {{ $labels.name }} CPU usage is above 90%"
+
+      - alert: DiskSpaceLow
+        expr: (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} * 100) < 10
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Disk space low on {{ $labels.instance }}"
+          description: "Disk space is below 10% on {{ $labels.instance }}"
+
+      - alert: HighMemoryUsageHost
+        expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 90
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High memory usage on host {{ $labels.instance }}"
+          description: "Memory usage is above 90% on {{ $labels.instance }}"
+
+      # Training-specific alerts
+      - alert: TrainingJobFailed
+        expr: training_job_status == 2
+        for: 1m
+        labels:
+          severity: critical
+          service: training
+        annotations:
+          summary: "Training job failed"
+          description: "Training job {{ $labels.job_id }} has failed"
+
+      - alert: TrainingJobStalled
+        expr: time() - training_job_last_update_timestamp > 3600
+        for: 5m
+        labels:
+          severity: warning
+          service: training
+        annotations:
+          summary: "Training job stalled"
+          description: "Training job {{ $labels.job_id }} has not updated in over 1 hour"
+
+      - alert: TrainingLossNotDecreasing
+        expr: training_loss > training_loss_1h_ago
+        for: 30m
+        labels:
+          severity: warning
+          service: training
+        annotations:
+          summary: "Training loss not decreasing"
+          description: "Training loss has not decreased in 30 minutes"
+
+      - alert: HighTrainingLoss
+        expr: training_loss > 10
+        for: 5m
+        labels:
+          severity: warning
+          service: training
+        annotations:
+          summary: "High training loss"
+          description: "Training loss is above 10"
+
+      - alert: LowGPUUtilization
+        expr: avg(DCGM_FI_DEV_GPU_UTIL) < 20
+        for: 10m
+        labels:
+          severity: info
+          service: training
+        annotations:
+          summary: "Low GPU utilization"
+          description: "Average GPU utilization is below 20%"
+
+      - alert: HighGPUMemoryUsage
+        expr: (DCGM_FI_DEV_FB_USED / DCGM_FI_DEV_FB_TOTAL * 100) > 95
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High GPU memory usage"
+          description: "GPU memory usage is above 95%"
+
+      # Database alerts
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PostgreSQL down"
+          description: "PostgreSQL instance is down"
+
+      - alert: PostgresHighConnections
+        expr: pg_stat_database_numbackends / pg_settings_max_connections * 100 > 80
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High PostgreSQL connections"
+          description: "PostgreSQL connection usage is above 80%"
+
+      # Redis alerts
+      - alert: RedisDown
+        expr: redis_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Redis down"
+          description: "Redis instance is down"
+
+      - alert: RedisHighMemory
+        expr: redis_memory_used_bytes / redis_memory_max_bytes * 100 > 90
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Redis memory usage high"
+          description: "Redis memory usage is above 90%"
+
+      # Redis alerts
+      - alert: RedisHighConnections
+        expr: redis_connected_clients / redis_config_maxclients * 100 > 80
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High Redis connections"
+          description: "Redis connection usage is above 80%"
+
+      # MinIO alerts
+      - alert: MinIODown
+        expr: minio_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "MinIO down"
+          description: "MinIO instance is down"
+
+      - alert: MinIODiskSpaceLow
+        expr: minio_disk_free_bytes / minio_disk_total_bytes * 100 < 10
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "MinIO disk space low"
+          description: "MinIO disk space is below 10%"
+
+      # Model Registry alerts
+      - alert: ModelRegistryDown
+        expr: mlflow_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "MLflow model registry down"
+          description: "MLflow model registry is down"
+
+      # Training worker alerts
+      - alert: TrainingWorkerDown
+        expr: training_worker_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: training
+        annotations:
+          summary: "Training worker down"
+          description: "Training worker {{ $labels.instance }} is down"
+
+      - alert: TrainingWorkerHighMemory
+        expr: (container_memory_usage_bytes / container_spec_memory_limit_bytes) > 0.9
+        for: 5m
+        labels:
+          severity: warning
+          service: training
+        annotations:
+          summary: "Training worker high memory"
+          description: "Training worker {{ $labels.name }} memory usage above 90%"
+
+      - alert: TrainingWorkerHighCPU
+        expr: (rate(container_cpu_usage_seconds_total[5m]) / container_spec_cpu_quota / container_spec_cpu_period * 100) > 90
+        for: 5m
+        labels:
+          severity: warning
+          service: training
+        annotations:
+          summary: "Training worker high CPU"
+          description: "Training worker {{ $labels.name }} CPU usage above 90%"
+
+      # Safety alerts
+      - alert: SafetyViolationCritical
+        expr: safety_violations_total{severity="critical"} > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Critical safety violation"
+          description: "Critical safety violation detected: {{ $labels.violation_type }}"
+
+      - alert: SafetyViolationWarning
+        expr: safety_violations_total{severity="warning"} > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Multiple safety warnings"
+          description: "Multiple safety warnings detected in the last 5 minutes"
+
+      # Resource alerts
+      - alert: HighMemoryUsage
+        expr: (container_memory_usage_bytes / container_spec_memory_limit_bytes) > 0.95
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Critical memory usage"
+          description: "Container {{ $labels.name }} memory usage above 95%"
+
+      - alert: ContainerOOMKilled
+        expr: container_oom_killed_total > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Container OOM killed"
+          description: "Container {{ $labels.name }} was OOM killed"
+
+      # API alerts
+      - alert: HighErrorRate
+        expr: rate(http_requests_total{status=~"5.."}[5m]) / rate(http_requests_total[5m]) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High error rate"
+          description: "Error rate is above 5%"
+
+      - alert: HighLatency
+        expr: histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m])) > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High latency"
+          description: "95th percentile latency is above 5 seconds"
+
+      - alert: HighRequestLatency
+        expr: histogram_quantile(0.99, rate(http_request_duration_seconds_bucket[5m])) > 10
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Very high latency"
+          description: "99th percentile latency is above 10 seconds"

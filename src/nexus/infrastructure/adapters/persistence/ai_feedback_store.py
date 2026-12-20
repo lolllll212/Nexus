@@ -171,9 +171,7 @@ class AIFeedbackStore:
             self._records = {
                 record_id: record
                 for record_id, record in self._records.items()
-                if not (
-                    record.tenant_id == tenant_id and (user_id is None or record.user_id == user_id)
-                )
+                if not (record.tenant_id == tenant_id and (user_id is None or record.user_id == user_id))
             }
             deleted = before - len(self._records)
             self._flush_locked()

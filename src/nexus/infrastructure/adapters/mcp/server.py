@@ -58,6 +58,18 @@ class MCPServerAdapter:
                 "mimeType": "application/json",
             },
             {
+                "name": "agent-card",
+                "uri": "a2a://agent-card",
+                "description": "This agent's A2A agent card (what peers discover)",
+                "mimeType": "application/json",
+            },
+            {
+                "name": "skills",
+                "uri": "skills://catalog",
+                "description": "Names and descriptions of the installed skill packages",
+                "mimeType": "application/json",
+            },
+            {
                 "name": "consensus",
                 "uri": "consensus://status",
                 "description": "Consensus review state",
@@ -76,6 +88,42 @@ class MCPServerAdapter:
                 "mimeType": "text/plain",
             },
         ]
+
+    async def read_resource(self, uri: str) -> dict[str, Any]:
+        """Serve the documents advertised in :meth:`list_resources`."""
+        if uri == "a2a://agent-card":
+            service = getattr(self.container, "agent_card_service", None)
+            if service is None:
+                return {"error": "no agent card service is configured"}
+            return service.card().to_dict()
+        if uri == "skills://catalog":
+            service = getattr(self.container, "skill_service", None)
+            if service is None:
+                return {"skills": []}
+            return {"skills": [skill.summary() for skill in service.list_skills()]}
+        if uri == "memory://agent-memory":
+            # The memory resource exposes the recent tail of the coordination
+            # store - a query needs a query, a resource does not.
+            chunks = self.memory_store.latest(n=20)
+            return {
+                "chunks": [
+                    {
+                        "id": chunk.id,
+                        "agent": chunk.agent,
+                        "kind": chunk.kind,
+                        "text": chunk.text,
+                        "tags": chunk.tags,
+                    }
+                    for chunk in chunks
+                ]
+            }
+        if uri == "consensus://status":
+            return await self.get_consensus_status()
+        if uri == "tasks://queue":
+            return await self.get_task_queue()
+        if uri == "telemetry://counters":
+            return await self.get_telemetry()
+        raise KeyError(f"Unknown MCP resource: {uri}")
 
     async def query_memory(self, query: str, limit: int = 5, kind: str | None = None) -> list[dict[str, Any]]:
         if not query:
@@ -186,6 +234,8 @@ class MCPServerAdapter:
                 result = await self.list_tools()
             elif method == "resources/list":
                 result = await self.list_resources()
+            elif method == "resources/read":
+                result = await self.read_resource(str(params.get("uri") or ""))
             elif method == "memory/query":
                 result = await self.query_memory(
                     str(params.get("query", "")), int(params.get("limit", 5)), params.get("kind")

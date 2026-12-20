@@ -126,6 +126,10 @@ export interface ConversationalMessage {
   coding?: ChatCodingMetadata;
   /** Lifecycle marker used to label partial/stopped streamed answers honestly. */
   status?: 'streaming' | 'complete' | 'stopped' | 'error';
+  /** Tokens the provider reported for this turn. Absent when unknown. */
+  tokens?: number;
+  /** Wall-clock seconds this turn took. Absent for turns restored from disk. */
+  elapsedSeconds?: number;
 }
 
 // ── Model changer + Claude-style capabilities ──────────────────────────────
@@ -180,9 +184,10 @@ export interface ChatCapabilities {
   memory: boolean;
   effort: ChatEffort;
   codingFocus: CodingFocus;
+  toolChoice: "auto" | "required" | "none" | "any";
 }
 
-export type ChatCapabilityToggleKey = Exclude<keyof ChatCapabilities, 'effort' | 'codingFocus'>;
+export type ChatCapabilityToggleKey = Exclude<keyof ChatCapabilities, 'effort' | 'codingFocus' | 'toolChoice'>;
 
 // ── Tool registry (Claude-style chat workspace Tools/Code panel) ───────────
 export interface NexusToolSchema {
@@ -486,6 +491,8 @@ export type HubCategory = 'Skill Suites' | 'Local Businesses' | 'AI Workshop' | 
 
 export interface GraphNode {
   id: string;
+  label?: string;
+  color?: string;
   group: NodeGroup;
   val: number;
   hub: HubCategory;
@@ -499,8 +506,8 @@ export interface GraphNode {
 }
 
 export interface GraphLink {
-  source: string;
-  target: string;
+  source: string | GraphNode;
+  target: string | GraphNode;
   value?: number;
 }
 
@@ -514,6 +521,8 @@ export interface ForceSettings {
   distance: number;
   center: number;
   collision: number;
+  linkLength?: number;
+  repel?: number;
 }
 
 export interface SystemStates {
@@ -553,4 +562,9 @@ export interface NimStatus {
   base_url: string;
   has_key: boolean;
   models: NimModel[];
+  active_model?: string | null;
+  status?: string;
+  has_api_key?: boolean;
+  masked_key?: string | null;
+  supported_models?: NimModel[];
 }

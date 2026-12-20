@@ -1,60 +1,30 @@
-import React, { Component, ErrorInfo, ReactNode } from 'react';
+/**
+ * Workplace OS entry point.
+ *
+ * `App.css` is imported here only — it used to be imported by both `main.tsx`
+ * and `App.tsx`, which duplicated the base layer and made cascade order depend
+ * on module evaluation.
+ */
+
+import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { App } from './App';
-import './index.css';
+import App from './App';
+import './App.css';
 
-interface Props {
-  children: ReactNode;
+// Explicit theme only: never follow the OS preference implicitly, otherwise
+// the shell and the chat surface disagree on dark-mode machines.
+try {
+  const stored = localStorage.getItem('nexus_theme');
+  document.documentElement.dataset.theme = stored === 'dark' ? 'dark' : 'light';
+} catch {
+  document.documentElement.dataset.theme = 'light';
 }
 
-interface State {
-  hasError: boolean;
-  error: Error | null;
-}
+const rootElement = document.getElementById('root');
+if (!rootElement) throw new Error('Root element #root is missing from index.html');
 
-class ErrorBoundary extends Component<Props, State> {
-  declare props: Props;
-  public state: State = {
-    hasError: false,
-    error: null,
-  };
-
-  public static getDerivedStateFromError(error: Error): State {
-    return { hasError: true, error };
-  }
-
-  public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error("Uncaught error in AI Workshop OS:", error, errorInfo);
-  }
-
-  public render() {
-    if (this.state.hasError) {
-      return (
-        <div className="flex flex-col items-center justify-center min-h-screen bg-[#020408] text-cyan-300 font-mono p-6">
-          <div className="p-6 rounded-xl border border-cyan-500/30 bg-slate-950/80 max-w-lg text-center shadow-[0_0_30px_rgba(0,240,255,0.2)]">
-            <h1 className="text-xl font-bold text-cyan-400 mb-2">⚡ SYSTEM DIAGNOSTIC ALERT</h1>
-            <p className="text-sm text-slate-300 mb-4">
-              {this.state.error?.message || "An unexpected error occurred while rendering HUD components."}
-            </p>
-            <button
-              onClick={() => window.location.reload()}
-              className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-black font-semibold rounded text-sm transition-all"
-            >
-              Reinitialize System
-            </button>
-          </div>
-        </div>
-      );
-    }
-
-    return this.props.children;
-  }
-}
-
-ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
+ReactDOM.createRoot(rootElement).render(
   <React.StrictMode>
-    <ErrorBoundary>
-      <App />
-    </ErrorBoundary>
+    <App />
   </React.StrictMode>
 );

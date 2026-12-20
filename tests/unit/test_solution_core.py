@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 from nexus.application.cortex.process_message import ProcessMessageUseCase
@@ -24,9 +25,7 @@ def test_classifier_routes_home_failure_to_troubleshooting() -> None:
 
 
 def test_classifier_routes_cloud_kitchen_to_business_plan() -> None:
-    brief = analyze_solution_request(
-        "How do I start a small cloud kitchen in Patna with a low budget?"
-    )
+    brief = analyze_solution_request("How do I start a small cloud kitchen in Patna with a low budget?")
 
     assert brief.intent == "real_world_business"
     assert "target customer" in brief.missing_context
@@ -99,9 +98,7 @@ def test_fridge_fallback_is_appliance_specific() -> None:
 
 
 def test_cloud_kitchen_fallback_includes_india_permissions_and_unit_costs() -> None:
-    fallback = build_practical_fallback(
-        "How do I start a small cloud kitchen in Patna with a low budget?"
-    )
+    fallback = build_practical_fallback("How do I start a small cloud kitchen in Patna with a low budget?")
 
     assert "FSSAI" in fallback
     assert "aggregator commission" in fallback
@@ -122,11 +119,9 @@ def test_process_message_context_injects_solution_brief() -> None:
     conversation = Conversation(session_id="session-1", user_id="user-1")
     conversation.add_message(MessageRole.USER, "My washing machine stopped working")
 
-    context = use_case._build_context(conversation, [])
+    context = asyncio.run(use_case._build_context(conversation, []))
     system_text = "\n".join(
-        str(message.get("content", ""))
-        for message in context
-        if message.get("role") == "system"
+        str(message.get("content", "")) for message in context if message.get("role") == "system"
     )
 
     assert "REAL-WORLD SOLUTION BRIEF" in system_text
@@ -170,7 +165,7 @@ def test_nim_simulation_reports_approval_without_claiming_creation() -> None:
             {
                 "role": "user",
                 "content": (
-                    "<tool_output name=\"create_repository\">"
+                    '<tool_output name="create_repository">'
                     "{'error': 'Approval required', 'approval_required': True}"
                     "</tool_output>"
                 ),
@@ -193,7 +188,7 @@ def test_nim_simulation_summarizes_repository_observation() -> None:
             {
                 "role": "user",
                 "content": (
-                    "<tool_output name=\"create_repository\">"
+                    '<tool_output name="create_repository">'
                     "{'created': True, 'name': 'rent-tracker', "
                     "'path': 'projects/rent-tracker', 'template': 'python-fastapi', "
                     "'git': {'committed': True}}"

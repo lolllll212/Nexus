@@ -11,7 +11,7 @@ import type {
 
 const configuredKey = import.meta.env.VITE_NEXUS_API_KEY as string | undefined;
 const API_KEY_STORAGE_KEY = 'nexus_api_key';
-const DEFAULT_API_KEY = 'sk-local-dev';
+const DEFAULT_API_KEY = import.meta.env.DEV ? 'sk-local-dev' : '';
 
 function getStoredApiKey(): string | null {
   try {
@@ -79,7 +79,14 @@ export async function nexusFetch(input: RequestInfo | URL, init: RequestInit = {
   const fallbackKey = getFallbackApiKey();
   const activeKey = storedKey || fallbackKey;
 
-  let response = await fetchWithApiKey(input, init, activeKey);
+  let response: Response;
+  try {
+    response = await fetchWithApiKey(input, init, activeKey);
+  } catch (err) {
+    throw new Error(
+      `NEXUS connection failed. Is the backend running at http://127.0.0.1:8000? (${err})`
+    );
+  }
 
   // A browser can outlive a sandbox/API-key rotation. If a saved key is stale,
   // clear it and retry once with the deployment-configured/default key so the
@@ -144,11 +151,175 @@ export async function fetchUpgradeSpaces(signal?: AbortSignal): Promise<UpgradeS
   return nexusJson<UpgradeSpacesResponse>('/api/system/upgrade-spaces', { signal });
 }
 
+// ── Computer use: the desktop gate ─────────────────────────────────────────
+//
+// The agent can drive the operator's desktop, but only through the gate:
+// every action waits for a human decision unless the operator allowed that
+// kind of action to run unattended, and one kill switch stops everything.
+// These helpers let the chat surface show the pending actions and pull the
+// brake.
+
+export interface ComputerUseAction {
+  kind: string;
+  x: number;
+  y: number;
+  button: string;
+  text: string;
+  keys: string[];
+  amount: number;
+  window_title: string;
+  reason: string;
+  summary: string;
+}
+
+export interface ComputerUseApproval {
+  request_id: string;
+  action: ComputerUseAction;
+  actor: string;
+  tenant_id: string;
+  created_at: number;
+  expires_at: number;
+  decision: 'approved' | 'denied' | 'expired' | null;
+  decided_by: string;
+  note: string;
+  expired: boolean;
+}
+
+export interface ComputerUseKillSwitch {
+  engaged: boolean;
+  reason: string;
+  engaged_at: number;
+  engaged_by: string;
+}
+
+export interface ComputerUsePolicy {
+  enabled: boolean;
+  auto_approve_kinds: string[];
+  approval_timeout_seconds: number;
+  max_actions_per_request: number;
+}
+
+export interface ComputerUseState {
+  enabled: boolean;
+  policy: ComputerUsePolicy;
+  kill_switch: ComputerUseKillSwitch;
+  pending: ComputerUseApproval[];
+}
+
+export interface ComputerUseApprovals {
+  approvals: ComputerUseApproval[];
+  kill_switch: ComputerUseKillSwitch;
+  enabled: boolean;
+}
+
+export async function fetchComputerUseState(signal?: AbortSignal): Promise<ComputerUseState> {
+  return nexusJson<ComputerUseState>('/v1/computer-use/state', { signal });
+}
+
+export async function fetchComputerUseApprovals(
+  signal?: AbortSignal,
+): Promise<ComputerUseApprovals> {
+  return nexusJson<ComputerUseApprovals>('/v1/computer-use/approvals', { signal });
+}
+
+export async function decideComputerUseApproval(
+  requestId: string,
+  decision: 'approved' | 'denied',
+  note = '',
+): Promise<ComputerUseApproval> {
+  return nexusJson<ComputerUseApproval>(
+    `/v1/computer-use/approvals/${encodeURIComponent(requestId)}`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ decision, note, by: 'operator' }),
+    },
+  );
+}
+
+export async function setComputerUseKillSwitch(
+  engaged: boolean,
+  reason = '',
+): Promise<ComputerUseKillSwitch> {
+  return nexusJson<ComputerUseKillSwitch>('/v1/computer-use/kill-switch', {
+    method: 'POST',
+    body: JSON.stringify({ engaged, reason, by: 'operator' }),
+  });
+}
+
+/** Reinforcement-learning telemetry the chat status bar renders. */
+export interface RlMetrics {
+  window_hours: number;
+  total_outcomes: number;
+  success_rate: number;
+  avg_reward: number;
+  weighted_success_rate: number;
+  weighted_avg_reward: number;
+  improvement_score: number;
+  stage: string;
+  from_timestamp: string | null;
+  to_timestamp: string | null;
+}
+
+export async function fetchRlMetrics(
+  windowHours = 48,
+  signal?: AbortSignal,
+): Promise<RlMetrics> {
+  return nexusJson<RlMetrics>(`/v1/chat/rl/metrics?window_hours=${windowHours}`, { signal });
+}
+
+export type CompactionPhase = 'start' | 'done';
+
+/**
+ * One context-compaction step, mirroring the backend `CompactionReport`.
+ *
+ * The ReAct loop folds old tool observations once its prompt passes the token
+ * trigger. The same shape arrives on the `compaction` SSE frame and from
+ * `GET /v1/chat/compaction`, so a live stream and a late-joining dashboard
+ * render identical numbers.
+ */
+export interface CompactionReport {
+  phase: CompactionPhase;
+  dropped: number;
+  kept: number;
+  total: number;
+  trigger: string;
+  summary_chars: number;
+  used_llm: boolean;
+  elapsed_ms: number;
+  ts: number;
+}
+
+export interface CompactionStatus {
+  active: boolean;
+  current: CompactionReport | null;
+  recent: CompactionReport[];
+}
+
+export async function fetchCompactionStatus(signal?: AbortSignal): Promise<CompactionStatus> {
+  return nexusJson<CompactionStatus>('/v1/chat/compaction', { signal });
+}
+
 export interface ChatStreamEvent {
   type: string;
   content?: string;
   tool_id?: string;
+  tool_name?: string;
   session_id?: string | null;
+  step?: number;
+  target?: string | null;
+  status?: string;
+  summary?: string;
+  ok?: boolean;
+  ts?: number;
+  /** Set on `compaction` frames: `start` while folding, `done` when finished. */
+  phase?: CompactionPhase;
+  dropped?: number;
+  kept?: number;
+  total?: number;
+  trigger?: string;
+  summary_chars?: number;
+  used_llm?: boolean;
+  elapsed_ms?: number;
   model?: string;
   model_source?: string;
   provider_status?: string;
@@ -163,6 +334,24 @@ export interface ChatStreamEvent {
   response_id?: string;
   guardrail?: Record<string, unknown>;
   context_sources?: Array<Record<string, unknown>>;
+  image_urls?: string[];
+  usage?: Array<{
+    prompt_tokens: number;
+    completion_tokens: number;
+    total_tokens: number;
+    cached_tokens: number;
+    model: string;
+    provider: string;
+  }>;
+  artifact?: {
+    id: string;
+    kind: string;
+    title: string;
+    content: string;
+    language: string;
+    metadata: Record<string, unknown>;
+    created_at: number;
+  };
 }
 
 export interface NexusChatOptions {
@@ -178,6 +367,10 @@ export interface NexusChatOptions {
   extendedThinking?: boolean;
   deepResearch?: boolean;
   artifacts?: boolean;
+  /** Tool choice control: auto (default), required, none, or any. */
+  toolChoice?: "auto" | "required" | "none" | "any";
+  /** Image URLs for multimodal vision input */
+  image_urls?: string[];
   /** Aborts the HTTP request and its event-stream reader (Stop generating). */
   signal?: AbortSignal;
 }
@@ -196,6 +389,8 @@ export async function nexusChatStream(
   if (options.extendedThinking !== undefined) payload.extended_thinking = options.extendedThinking;
   if (options.deepResearch !== undefined) payload.deep_research = options.deepResearch;
   if (options.artifacts !== undefined) payload.artifacts = options.artifacts;
+  if (options.toolChoice) payload.tool_choice = options.toolChoice;
+  if (options.image_urls?.length) payload.image_urls = options.image_urls;
 
   const response = await nexusFetch('/v1/chat/stream', {
     method: 'POST',
@@ -264,4 +459,115 @@ export async function nexusChatStream(
   }
 
   if (!completed) throw new Error('NEXUS event stream ended before its done event.');
+}
+
+// ── REA (Reverse Engineering Anything) workbench ──────────────────────────────
+
+export interface ReaTool {
+  name: string;
+  description: string;
+}
+
+export interface ReaToolsResponse {
+  tools: Record<string, string>;
+  ready: boolean;
+}
+
+export interface ReaAnalyzeRequest {
+  tool: string;
+  path: string;
+  extra_args?: Record<string, any>;
+}
+
+export interface ReaAnalyzeResponse {
+  ok: boolean;
+  tool?: string;
+  path?: string;
+  result?: string;
+  error?: string;
+}
+
+export interface Blueprint {
+  id: string;
+  agent: string;
+  tags: string[];
+  text: string;
+}
+
+export interface BlueprintsResponse {
+  blueprints: Blueprint[];
+}
+
+export interface BlueprintSaveRequest {
+  title: string;
+  goal?: string;
+  steps?: string[];
+  files?: string[];
+  verify?: string[];
+  tools?: string[];
+  tags?: string;
+}
+
+export interface BlueprintSaveResponse {
+  ok: boolean;
+  id: string;
+  created: string;
+}
+
+export async function fetchReaTools(): Promise<ReaToolsResponse> {
+  return nexusJson<ReaToolsResponse>('/api/rea/tools');
+}
+
+export async function reaAnalyze(
+  tool: string,
+  path: string,
+  extra_args?: Record<string, any>,
+): Promise<ReaAnalyzeResponse> {
+  return nexusJson<ReaAnalyzeResponse>('/api/rea/analyze', {
+    method: 'POST',
+    body: JSON.stringify({ tool, path, extra_args }),
+  });
+}
+
+export async function fetchBlueprints(q?: string, k?: number): Promise<BlueprintsResponse> {
+  const params = new URLSearchParams();
+  if (q) params.set('q', q);
+  if (k !== undefined) params.set('k', String(k));
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return nexusJson<BlueprintsResponse>(`/api/blueprints${qs}`);
+}
+
+export async function saveBlueprint(req: BlueprintSaveRequest): Promise<BlueprintSaveResponse> {
+  return nexusJson<BlueprintSaveResponse>('/api/blueprints', {
+    method: 'POST',
+    body: JSON.stringify(req),
+  });
+}
+
+export interface UndoResult {
+  ok: boolean;
+  target?: string;
+  tool_name?: string;
+  action?: string;
+  previous_content?: string | null;
+  error?: string;
+}
+
+export async function undoFileOperation(sessionId: string): Promise<UndoResult> {
+  return nexusJson<UndoResult>('/v1/chat/undo', {
+    method: 'POST',
+    body: JSON.stringify({ session_id: sessionId }),
+  });
+}
+
+export interface EditPromptResult {
+  status: string;
+  session_id: string;
+}
+
+export async function editSystemPrompt(sessionId: string, systemPrompt: string): Promise<EditPromptResult> {
+  return nexusJson<EditPromptResult>('/v1/chat/edit-prompt', {
+    method: 'POST',
+    body: JSON.stringify({ session_id: sessionId, system_prompt: systemPrompt }),
+  });
 }

@@ -425,3 +425,105 @@ def test_audit_endpoint(app, client):
     log = client.get("/v1/goals/audit", headers=AUTH_T1).json()
     assert any(e["kind"] == "approved" for e in log)  # created without approval -> activated
     assert client.get("/v1/goals/audit", headers=AUTH_T2).json() == []
+
+
+# --------------------------------------------------------------------------- #
+#  Defect Fix Verifications (Brief §2.3)
+# --------------------------------------------------------------------------- #
+
+
+class _FailingExecutor:
+    async def run_step(self, goal, step, tenant_id):
+        return StepOutcome(
+            completed=False,
+            summary="syntax error in script",
+            success=False,
+            error="Compilation failed at line 14",
+        )
+
+
+class _CrashingExecutor:
+    async def run_step(self, goal, step, tenant_id):
+        raise RuntimeError("Sandbox connection lost")
+
+
+def test_autonomy_loop_handles_step_failure():
+    repo = InMemoryGoalRepository()
+    policy = DefaultAutonomyPolicy(rate_limiter=SlidingWindowRateLimiter(), hourly_budget=0)
+    goal = asyncio.run(CreateGoalUseCase(repo).execute("run tests", "t1", "u1", 5, requires_approval=False))
+    goal.mark_active("u1")
+
+    loop = AutonomyLoopUseCase(repo, policy, _FailingExecutor())
+    result = asyncio.run(loop.run_goal(goal, "t1"))
+
+    assert result.status == GoalStatus.STALLED
+    assert len(result.plan) == 1
+    assert result.plan[0].status.value == "failed"
+    assert result.plan[0].error == "Compilation failed at line 14"
+    assert result.consecutive_stalls == 1
+    assert any(e.kind == "stalled" for e in result.history)
+
+
+def test_autonomy_loop_handles_step_exception():
+    repo = InMemoryGoalRepository()
+    policy = DefaultAutonomyPolicy(rate_limiter=SlidingWindowRateLimiter(), hourly_budget=0)
+    goal = asyncio.run(CreateGoalUseCase(repo).execute("run job", "t1", "u1", 5, requires_approval=False))
+    goal.mark_active("u1")
+
+    loop = AutonomyLoopUseCase(repo, policy, _CrashingExecutor())
+    result = asyncio.run(loop.run_goal(goal, "t1"))
+
+    assert result.status == GoalStatus.STALLED
+    assert result.plan[0].status.value == "failed"
+    assert "Sandbox connection lost" in result.plan[0].error
+
+
+def test_autonomy_loop_enforces_deadline():
+    from datetime import timedelta
+
+    from nexus.domain.value_objects.clock import utc_now
+
+    repo = InMemoryGoalRepository()
+    policy = DefaultAutonomyPolicy(rate_limiter=SlidingWindowRateLimiter(), hourly_budget=0)
+    past = utc_now() - timedelta(hours=2)
+    goal = asyncio.run(
+        CreateGoalUseCase(repo).execute("past task", "t1", "u1", 5, requires_approval=False, deadline=past)
+    )
+    goal.mark_active("u1")
+
+    executor = _CountingExecutor()
+    loop = AutonomyLoopUseCase(repo, policy, executor)
+    result = asyncio.run(loop.run_goal(goal, "t1"))
+
+    assert result.status == GoalStatus.ABANDONED
+    assert executor.calls == 0
+    assert any("Deadline expired" in e.detail for e in result.history)
+
+
+def test_create_goal_respects_max_active_even_with_approval():
+    from nexus.domain.exceptions import QuotaExceededError
+
+    repo = InMemoryGoalRepository()
+    uc = CreateGoalUseCase(repo, max_active=1)
+
+    # First goal active
+    g1 = asyncio.run(uc.execute("g1", "t1", "u1", 3, requires_approval=False))
+    assert g1.status == GoalStatus.ACTIVE
+
+    # Second goal should be blocked by ceiling even if requires_approval=True
+    with pytest.raises(QuotaExceededError):
+        asyncio.run(uc.execute("g2", "t1", "u1", 3, requires_approval=True))
+
+
+def test_approve_goal_respects_max_active():
+    from nexus.domain.exceptions import QuotaExceededError
+
+    repo = InMemoryGoalRepository()
+    create_uc = CreateGoalUseCase(repo, max_active=0)  # no ceiling at creation
+    approve_uc = ApproveGoalUseCase(repo, max_active=1)  # ceiling at approval
+
+    asyncio.run(create_uc.execute("g1", "t1", "u1", 3, requires_approval=False))
+    g2 = asyncio.run(create_uc.execute("g2", "t1", "u1", 3, requires_approval=True))
+
+    with pytest.raises(QuotaExceededError):
+        asyncio.run(approve_uc.execute(g2.id, "t1", "admin"))

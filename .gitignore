@@ -53,6 +53,18 @@ backups/
 *.db
 *.sqlite
 *.sqlite3
+# SQLite sidecars. A database in WAL mode (the NEXUS ledger, .nexus/ledger.db)
+# keeps -wal/-shm next to it while open, and a crashed writer leaves them
+# behind; *.db does not match "ledger.db-wal", so they need their own rules.
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
 *.sql
 *.dump
 
@@ -107,6 +119,10 @@ data/coding_examples_*.json
 # Local chat history contains private conversation transcripts.
 data/chat_history.json
 data/chat_history.json.tmp
+
+# Autonomous run history (dream cycles + tool self-heal reports).
+data/autonomy_history.json
+data/autonomy_history.json.tmp
 py_deps/
 web_vendor/
 
@@ -146,3 +162,9 @@ frontend/dist/
 # Cosmos MPA pipeline (frontend/)
 frontend/node_modules/
 frontend/dist-cosmos/
+
+# Native fast-execution artifacts (built by scripts/build_native.py)
+scripts/native/bin/
+scripts/native/nexus_fast_exec/target/
+scripts/native/nexus_fast_exec/Cargo.lock
+scripts/native/nexus_native_core/target/

@@ -123,21 +123,25 @@ async def test_provider_forwards_base_url_on_complete(fake_openai):
         [{"role": "user", "content": "hi"}], tools=[{"type": "function", "function": {}}]
     )
     assert out == "FINAL ANSWER: ok"
+    # A local endpoint needs a generation budget, not a socket-check budget: a
+    # 2.5s ceiling made every 7-9B local request time out and silently degrade
+    # to the "conscious engine unavailable" template.
+    # max_retries=0: the SDK must not retry on top of the adapter's own ladder.
     assert fake_openai.instances[-1] == {
         "api_key": "sk-x",
         "base_url": "http://localhost:11434/v1",
-        "timeout": 2.5,
-        "max_retries": 1,
+        "timeout": 120.0,
+        "max_retries": 0,
     }
 
 
-async def test_provider_without_base_url_matches_old_behavior(fake_openai):
+async def test_provider_without_base_url_uses_the_remote_timeout(fake_openai):
     provider = OpenAIProvider(api_key="sk-x")
     await provider.complete([{"role": "user", "content": "hi"}])
     assert fake_openai.instances[-1] == {
         "api_key": "sk-x",
         "timeout": 20.0,
-        "max_retries": 2,
+        "max_retries": 0,
     }
 
 
@@ -173,7 +177,14 @@ async def test_embedder_forwards_base_url(fake_openai):
     assert embedder.dimension == 768
     emb = await embedder.embed("hello")
     assert len(emb) == 3
-    assert fake_openai.instances[-1] == {"api_key": "sk-x", "base_url": "http://localhost:11434/v1"}
+    # The embedder is called on every recall: a bounded timeout and no SDK
+    # retries keep one slow embedding from stalling the turn.
+    assert fake_openai.instances[-1] == {
+        "api_key": "sk-x",
+        "base_url": "http://localhost:11434/v1",
+        "timeout": 10.0,
+        "max_retries": 0,
+    }
 
 
 async def test_embedder_forwards_base_url_on_batch(fake_openai):
@@ -183,10 +194,14 @@ async def test_embedder_forwards_base_url_on_batch(fake_openai):
     assert fake_openai.instances[-1]["base_url"] == "http://localhost:1234/v1"
 
 
-async def test_embedder_without_base_url_matches_old_behavior(fake_openai):
+async def test_embedder_without_base_url_uses_a_bounded_timeout(fake_openai):
     embedder = OpenAIEmbedder(api_key="sk-x")
     await embedder.embed("hello")
-    assert fake_openai.instances[-1] == {"api_key": "sk-x"}
+    assert fake_openai.instances[-1] == {
+        "api_key": "sk-x",
+        "timeout": 10.0,
+        "max_retries": 0,
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -214,9 +229,13 @@ def test_config_reads_offline_env(monkeypatch):
     assert cfg.embedding_dimension == 768
 
 
-def test_build_llm_threads_base_url():
+def test_build_llm_threads_base_url(monkeypatch):
+    monkeypatch.setenv("NEXUS_LLM_PROVIDER", "openai")
+    monkeypatch.delenv("NEXUS_MODEL_ROUTING", raising=False)
     container = object.__new__(Container)
     container.config = Config(llm_base_url="http://localhost:11434/v1")
+    container.nim_provider = None
+    container.agent_telemetry = None
     llm = container._build_llm()
     assert llm._base_url == "http://localhost:11434/v1"
 
@@ -274,7 +293,12 @@ def test_build_background_llm_uses_own_key():
     assert llm._api_key == "sk-bg"
 
 
-def test_build_background_llm_falls_back_to_openai_key():
+def test_build_background_llm_falls_back_to_openai_key(monkeypatch):
+    # The point of the test is the fallback, so the background key must be
+    # absent - not merely absent from the developer's shell. `backend/main.py`
+    # loads the project .env on import, so a checkout that configures a
+    # background provider would otherwise leak that key into this test.
+    monkeypatch.delenv("NEXUS_BACKGROUND_LLM_API_KEY", raising=False)
     container = object.__new__(Container)
     container.config = Config(
         background_llm_base_url="http://localhost:11434/v1",

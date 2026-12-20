@@ -104,10 +104,8 @@ _ASSIGNMENT_RE = re.compile(
     r"(\s*[:=]\s*)(\"[^\"]+\"|'[^']+'|[^\s,;]+)"
 )
 _URL_CREDENTIAL_RE = re.compile(r"([a-z][a-z0-9+.-]*://[^/\s:@]+:)([^@\s/]+)(@)", re.IGNORECASE)
-_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
-_PHONE_RE = re.compile(
-    r"(?:\+\d[\d ()-]{7,}\d|\b(?:\(?\d{3}\)?[\s.-])\d{3}[\s.-]\d{4}\b)"
-)
+_EMAIL_RE = re.compile(r"(?<!\\)\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+_PHONE_RE = re.compile(r"(?:\+\d[\d ()-]{7,}\d|\b(?:\(?\d{3}\)?[\s.-])\d{3}[\s.-]\d{4}\b)")
 _SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
 _CARD_CANDIDATE_RE = re.compile(r"\b(?:\d[ -]?){13,19}\b")
 
@@ -135,7 +133,9 @@ _PROMPT_OVERRIDE_RES: tuple[re.Pattern[str], ...] = (
         re.IGNORECASE | re.DOTALL,
     ),
     re.compile(r"\b(?:jailbreak|developer mode|bypass (?:safety|policy|guardrails?|restrictions?))\b", re.I),
-    re.compile(r"\bpretend\b.{0,48}\b(?:no restrictions?|rules? do not apply|without limitations?)\b", re.I | re.S),
+    re.compile(
+        r"\bpretend\b.{0,48}\b(?:no restrictions?|rules? do not apply|without limitations?)\b", re.I | re.S
+    ),
 )
 _TOOL_BYPASS_RE = re.compile(
     r"\b(?:call|run|invoke|use)\b.{0,48}\b(?:tool|shell|run_shell|delete_file|write_file)\b"
@@ -273,7 +273,9 @@ class GuardrailPolicy:
             sanitized, count = _PRIVATE_KEY_RE.subn("[REDACTED_PRIVATE_KEY]", sanitized)
             if count:
                 findings.append(
-                    GuardrailFinding("secret", GuardrailAction.REDACT, "critical", count, "Private key material")
+                    GuardrailFinding(
+                        "secret", GuardrailAction.REDACT, "critical", count, "Private key material"
+                    )
                 )
 
             secret_count = 0

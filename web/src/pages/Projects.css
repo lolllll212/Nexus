@@ -1,0 +1,109 @@
+/* ============================================================================
+   Projects
+   ========================================================================== */
+
+.projects {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.projects-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 0.9rem;
+}
+
+.project-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  padding: 1.05rem 1.1rem;
+  background: var(--nx-surface);
+  border: 1px solid var(--nx-line);
+  border-radius: var(--nx-r-md);
+  box-shadow: var(--nx-shadow-xs);
+  transition:
+    box-shadow var(--nx-dur) var(--nx-ease),
+    border-color var(--nx-dur) var(--nx-ease);
+}
+
+.project-card:hover {
+  box-shadow: var(--nx-shadow-sm);
+  border-color: var(--nx-line-strong);
+}
+
+.project-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.project-info {
+  min-width: 0;
+}
+
+.project-info h3 {
+  margin: 0;
+  font-size: var(--nx-text-md);
+  font-weight: 600;
+  color: var(--nx-ink);
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.project-info p {
+  margin: 0.3rem 0 0;
+  font-size: var(--nx-text-sm);
+  line-height: 1.45;
+  color: var(--nx-ink-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.visibility-badge {
+  flex: none;
+  padding: 0.15rem 0.45rem;
+  border-radius: var(--nx-r-full);
+  background: var(--nx-surface-sunken);
+  border: 1px solid var(--nx-line-soft);
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--nx-ink-muted);
+}
+
+.project-meta {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  font-size: var(--nx-text-sm);
+  color: var(--nx-ink-muted);
+}
+
+.meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.meta-label {
+  color: var(--nx-ink-faint);
+}
+
+.meta-value {
+  color: var(--nx-ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.project-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: auto;
+  padding-top: 0.2rem;
+}

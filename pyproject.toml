@@ -24,6 +24,9 @@ dependencies = [
     "neo4j>=5.15",
     "qdrant-client>=1.9",
 
+    # Distributed state / CRDT
+    "conflux-state>=0.9.3",
+
     # LLM adapters
     "openai>=1.12",
     "aiohttp>=3.9",
@@ -37,9 +40,26 @@ dependencies = [
     "httpx>=0.26",
     "simpleeval>=1.0.0",
     "jmespath>=1.0.0",
+
+    # Numeric analysis (nexus.math: spectral coupling, autodiff, geometry)
+    "numpy>=1.26",
+    # SMT solver for the V2 arithmetic obligations the trust gate discharges
+    # (nexus.application.analysis.smt).
+    "z3-solver>=4.13",
 ]
 
 [project.optional-dependencies]
+auth = [
+    "argon2-cffi>=23.1",
+    "cryptography>=42.0",
+    "PyJWT>=2.8",
+    "qrcode>=7.4",
+]
+observability = [
+    "opentelemetry-api>=1.25",
+    "opentelemetry-sdk>=1.25",
+    "opentelemetry-exporter-otlp>=1.25",
+]
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
@@ -47,6 +67,7 @@ dev = [
     "black>=24.0",
     "ruff>=0.2",
     "mypy>=1.8",
+    "import-linter>=2.0",
     "mkdocs-material>=9.5",
 ]
 
@@ -80,10 +101,19 @@ root_package = "nexus"
 name = "domain-is-independent"
 type = "forbidden"
 source_modules = ["nexus.domain"]
-forbidden_modules = ["nexus.infrastructure"]
+forbidden_modules = ["nexus.infrastructure", "nexus.application"]
 
 [[tool.importlinter.contracts]]
 name = "application-is-independent"
 type = "forbidden"
 source_modules = ["nexus.application"]
 forbidden_modules = ["nexus.infrastructure"]
+
+[[tool.importlinter.contracts]]
+name = "hexagonal-layers"
+type = "layers"
+layers = [
+    "nexus.infrastructure",
+    "nexus.application",
+    "nexus.domain",
+]

@@ -14,6 +14,9 @@ EXEMPT_PUBLIC_ROUTES = {
     "/metrics",
     "/dashboard",
     "/v1/system/health",
+    # The process supervisor's own probe. Its control routes all require an
+    # identity; only the liveness check is open so orchestrators can use it.
+    "/api/v1/health",
     "/api/integrations/github/webhook",
     "/api/integrations/gmail/webhook",
     "/docs",
@@ -54,6 +57,8 @@ def test_public_probes_do_not_require_auth(auth_test_client):
     assert client.get("/readyz").status_code in (200, 503)
     assert client.get("/v1/system/health").status_code == 200
     assert client.get("/metrics").status_code == 200
+    # Supervisor probe stays public; its control routes are covered below.
+    assert client.get("/api/v1/health").status_code == 200
 
 
 def test_sensitive_routes_reject_query_string_credentials(auth_test_client):

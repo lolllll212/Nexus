@@ -35,8 +35,10 @@ async def test_container_memory_backend_runs_offline():
         await container.shutdown()
 
 
-async def test_dream_loop_runs_end_to_end_in_memory_mode():
-    config = Config(infra_backend="memory")
+async def test_dream_loop_runs_end_to_end_in_memory_mode(tmp_path):
+    # An empty seed directory: this test measures the dream loop, not the
+    # curated knowledge a deployment happens to ship.
+    config = Config(infra_backend="memory", knowledge_seed_dir=str(tmp_path))
     container = Container(config)
 
     try:

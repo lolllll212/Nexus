@@ -11,9 +11,9 @@ Runs with zero external infra via the FakeContainer composition root.
 """
 
 import base64
+import io
 import sys
 import wave
-import io
 from pathlib import Path
 
 import pytest
@@ -171,7 +171,9 @@ def test_image_rejects_empty_prompt(client, fake):
 
 def test_music_returns_playable_wav(client, fake):
     resp = client.post(
-        "/api/workspace/music", headers=AUTH, json={"prompt": "dreamy focus track", "duration_seconds": 6, "tempo": 100}
+        "/api/workspace/music",
+        headers=AUTH,
+        json={"prompt": "dreamy focus track", "duration_seconds": 6, "tempo": 100},
     )
     assert resp.status_code == 200
     data = resp.json()

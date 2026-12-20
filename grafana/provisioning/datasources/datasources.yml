@@ -1,0 +1,98 @@
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: "15s"
+      queryTimeout: "60s"
+      httpMethod: "POST"
+
+  - name: Loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: false
+    jsonData:
+      derivedFields:
+        - name: "traceID"
+          matcherRegex: "traceID=(\\w+)"
+          url: "http://jaeger:16686/trace/{{value}}"
+        - name: "spanID"
+          matcherRegex: "spanID=(\\w+)"
+          url: "http://jaeger:16686/trace/{{value}}"
+
+  - name: Jaeger
+    type: jaeger
+    access: proxy
+    url: http://jaeger:16686
+    editable: false
+    jsonData:
+      tracesToLogs:
+        datasourceUid: "Loki"
+        tags: ["traceID", "spanID"]
+        spanStartTimeShift: "1h"
+        spanEndTimeShift: "-1h"
+        filterByTraceID: true
+        filterBySpanID: true
+
+  - name: Tempo
+    type: tempo
+    access: proxy
+    url: http://tempo:3200
+    editable: false
+    jsonData:
+      httpMethod: GET
+      tracesToLogs:
+        datasourceUid: "Loki"
+        tags: ["traceID", "spanID"]
+        spanStartTimeShift: "1h"
+        spanEndTimeShift: "-1h"
+        filterByTraceID: true
+        filterBySpanID: true
+
+  - name: Postgres
+    type: postgres
+    access: proxy
+    url: postgres:5432
+    database: nexus
+    user: nexus
+    secureJsonData:
+      password: "${POSTGRES_PASSWORD}"
+    jsonData:
+      sslmode: "disable"
+      maxOpenConns: 10
+      maxIdleConns: 5
+      connMaxLifetime: 60
+
+  - name: Redis
+    type: redis
+    access: proxy
+    url: redis://redis:6379
+    jsonData:
+      client: "redis-cli"
+
+  - name: MinIO
+    type: s3
+    access: proxy
+    url: http://minio:9000
+    editable: false
+    jsonData:
+      bucket: "nexus-models"
+      region: "us-east-1"
+      access: "proxy"
+    secureJsonData:
+      accessKey: "${MINIO_ACCESS_KEY}"
+      secretKey: "${MINIO_SECRET_KEY}"
+
+  - name: MLflow
+    type: prometheus
+    access: proxy
+    url: http://model-registry:5000
+    editable: false
+    jsonData:
+      timeInterval: "30s"

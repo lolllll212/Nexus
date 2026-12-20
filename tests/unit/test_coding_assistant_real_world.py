@@ -284,3 +284,49 @@ def test_real_world_coding_templates(client):
     assert "Algorithms" in categories
     assert "Deep Research" in categories
     assert "GitHub" in categories
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 8. An unavailable model degrades honestly
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def test_coding_chat_degrades_honestly_when_the_model_is_unavailable():
+    """A provider hiccup must not become a 5xx, and must not become a fake answer.
+
+    The provider used to answer with its offline simulation when a live call
+    failed. That generic plan was stored as if it were the model's answer -
+    and it is a template, not a code review. The route now says the model was
+    unavailable and still returns the tool telemetry that really ran.
+    """
+    from nexus.domain.exceptions import LLMUnavailableError
+
+    app = create_app()
+
+    class _UnavailableProvider:
+        model = "nvidia/nemotron-3.5-lightning-30b-a3b"
+
+        async def complete(self, messages, temperature=0.7, max_tokens=4096):
+            raise LLMUnavailableError("NVIDIA NIM completion failed: Connection error.")
+
+    with TestClient(app, headers={"Authorization": "Bearer sk-test-1"}) as client:
+        app.state.container.nim_provider = _UnavailableProvider()
+
+        res = client.post(
+            "/api/coding/chat",
+            json={
+                "prompt": "Please execute python to compute factorial:\n```python\nprint(6 * 7)\n```\n",
+                "enable_code_exec": True,
+                "enable_web_search": False,
+            },
+        )
+
+    assert res.status_code == 200
+    data = res.json()
+    assert len(data["response"]) > 0
+    assert len(data["thinking"]) > 0
+    assert "unavailable" in data["response"].lower()
+    # The tool telemetry is real and is still returned.
+    exec_tools = [t for t in data["tools_used"] if t["tool"] == "run_python"]
+    assert len(exec_tools) >= 1
+    assert "42" in exec_tools[0]["result"].get("output", "")

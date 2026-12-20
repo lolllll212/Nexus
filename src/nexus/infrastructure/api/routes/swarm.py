@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from nexus.domain.exceptions import AgentNotFoundError, SwarmNotFoundError
+from nexus.domain.value_objects.capability import CapabilityScope
 from nexus.domain.value_objects.identity import Identity
 from nexus.infrastructure.api.dependencies import get_container, require_identity, require_rate_limit
 from nexus.infrastructure.di.container import Container
@@ -22,6 +25,9 @@ class AgentIn(BaseModel):
     role: str = "worker"
     system_prompt: str = Field(..., min_length=1)
     tools: list[str] | None = None
+    # Optional effect envelope, e.g.
+    # {"effects": ["read_only"], "read_paths": ["docs/**"]}
+    capability: dict[str, Any] | None = None
 
 
 class AgentOut(BaseModel):
@@ -31,6 +37,7 @@ class AgentOut(BaseModel):
     system_prompt: str
     tools: list
     status: str
+    capability: dict[str, Any] | None = None
 
 
 class SwarmIn(BaseModel):
@@ -55,6 +62,8 @@ class SwarmRunOut(BaseModel):
     final_response: str
     worker_responses: dict
     session_id: str
+    blackboard_digest: str = ""
+    ticket_digests: dict[str, str] = Field(default_factory=dict)
 
 
 class SwarmRunHistoryOut(BaseModel):
@@ -73,6 +82,7 @@ def _agent_out(a) -> AgentOut:
         system_prompt=a.system_prompt,
         tools=list(a.tools),
         status=a.status.value,
+        capability=a.capability.to_dict() if a.capability is not None else None,
     )
 
 
@@ -95,6 +105,7 @@ async def register_agent(
         system_prompt=req.system_prompt,
         role=req.role,
         tools=req.tools,
+        capability=CapabilityScope.from_dict(req.capability),
     )
     return _agent_out(agent)
 
@@ -204,4 +215,6 @@ async def run_swarm(
         final_response=result.final_response,
         worker_responses=result.worker_responses,
         session_id=result.session_id,
+        blackboard_digest=result.blackboard_digest,
+        ticket_digests=result.ticket_digests,
     )

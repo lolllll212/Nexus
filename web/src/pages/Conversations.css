@@ -1,0 +1,315 @@
+/* ============================================================================
+   Conversations — list + transcript
+   ========================================================================== */
+
+.conversations {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+/* ── List ────────────────────────────────────────────────────────────────── */
+.conversations-search {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.45rem 0.7rem;
+  background: var(--nx-surface);
+  border: 1px solid var(--nx-line);
+  border-radius: var(--nx-r-sm);
+  color: var(--nx-ink-faint);
+}
+
+.conversations-search:focus-within {
+  border-color: var(--nx-accent-soft);
+  box-shadow: 0 0 0 3px var(--nx-accent-ring);
+}
+
+.conversations-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--nx-ink);
+  font: inherit;
+  font-size: var(--nx-text-base);
+}
+
+.conversations-search input:focus {
+  outline: none;
+}
+
+.conversations-search input::placeholder {
+  color: var(--nx-ink-faint);
+}
+
+.search-clear {
+  border: 0;
+  background: transparent;
+  color: var(--nx-accent);
+  font: inherit;
+  font-size: var(--nx-text-sm);
+  cursor: pointer;
+}
+
+.conversations-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.conversation-item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 0.85rem;
+  background: var(--nx-surface);
+  border: 1px solid var(--nx-line);
+  border-radius: var(--nx-r-md);
+  transition:
+    border-color var(--nx-dur-fast) var(--nx-ease),
+    box-shadow var(--nx-dur-fast) var(--nx-ease);
+}
+
+.conversation-item:hover {
+  border-color: var(--nx-line-strong);
+  box-shadow: var(--nx-shadow-xs);
+}
+
+.conversation-link {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  flex: 1;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.conv-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--nx-r-sm);
+  background: var(--nx-surface-sunken);
+  color: var(--nx-ink-muted);
+}
+
+.conversation-item:hover .conv-icon {
+  background: var(--nx-accent-wash);
+  color: var(--nx-accent);
+}
+
+.conv-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.conv-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.conv-header h4 {
+  margin: 0;
+  font-size: var(--nx-text-base);
+  font-weight: 600;
+  color: var(--nx-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conv-date {
+  flex: none;
+  font-size: 0.72rem;
+  color: var(--nx-ink-faint);
+}
+
+.conv-preview {
+  font-size: var(--nx-text-sm);
+  line-height: 1.45;
+  color: var(--nx-ink-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.conv-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.72rem;
+  color: var(--nx-ink-faint);
+}
+
+.project-tag {
+  padding: 0.1rem 0.4rem;
+  border-radius: var(--nx-r-full);
+  background: var(--nx-surface-sunken);
+  border: 1px solid var(--nx-line-soft);
+  color: var(--nx-ink-muted);
+}
+
+.conv-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: none;
+}
+
+/* ── Transcript ──────────────────────────────────────────────────────────── */
+.conversation-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.detail-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  align-self: flex-start;
+  font-size: var(--nx-text-sm);
+  font-weight: 500;
+  color: var(--nx-ink-muted);
+}
+
+.detail-back:hover {
+  color: var(--nx-accent);
+}
+
+.transcript {
+  padding: 1.25rem 1.35rem 1.5rem;
+  background: var(--nx-surface);
+  border: 1px solid var(--nx-line);
+  border-radius: var(--nx-r-md);
+  box-shadow: var(--nx-shadow-xs);
+}
+
+.transcript-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.25rem;
+  padding-bottom: 0.9rem;
+  border-bottom: 1px solid var(--nx-line-soft);
+}
+
+.transcript-header h1 {
+  margin: 0;
+  font-size: var(--nx-text-xl);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--nx-ink);
+}
+
+.transcript-header p {
+  margin: 0.3rem 0 0;
+  font-size: var(--nx-text-sm);
+  color: var(--nx-ink-muted);
+}
+
+.transcript-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.message-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.message {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  max-width: 88%;
+}
+
+.message-role {
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--nx-ink-faint);
+}
+
+.message-body {
+  padding: 0.7rem 0.85rem;
+  border-radius: var(--nx-r-md);
+  background: var(--nx-surface-sunken);
+  border: 1px solid var(--nx-line-soft);
+}
+
+.message-body p {
+  margin: 0;
+  font-size: var(--nx-text-base);
+  line-height: var(--nx-leading-relaxed);
+  color: var(--nx-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.message-time {
+  display: block;
+  margin-top: 0.35rem;
+  font-size: 0.68rem;
+  color: var(--nx-ink-faint);
+}
+
+.message--user {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+
+.message--user .message-body {
+  background: var(--nx-accent-wash);
+  border-color: color-mix(in srgb, var(--nx-accent) 18%, transparent);
+}
+
+.message--user .message-role {
+  color: var(--nx-accent);
+}
+
+.message--system {
+  max-width: 100%;
+}
+
+.message--system .message-body {
+  background: var(--nx-info-wash);
+  border-color: color-mix(in srgb, var(--nx-info) 18%, transparent);
+}
+
+@media (max-width: 640px) {
+  .conversation-item {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .conv-actions {
+    justify-content: flex-end;
+  }
+
+  .message {
+    max-width: 100%;
+  }
+}

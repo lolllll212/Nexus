@@ -52,6 +52,17 @@ class RenameSessionRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=200)
 
 
+class RewindRequest(BaseModel):
+    """Drop the tail of a conversation so an edited prompt can be resent.
+
+    Exactly one anchor is required: ``message_id`` removes that message and
+    everything after it, ``keep`` preserves the first ``keep`` messages.
+    """
+
+    message_id: str | None = Field(default=None, min_length=1)
+    keep: int | None = Field(default=None, ge=0)
+
+
 def _get_store(container: Container):
     store = getattr(container, "history_store", None)
     if store is None:
@@ -136,16 +147,56 @@ async def append_messages(
     transcript without duplicating turns.
     """
     store = _get_store(container)
-    session = store.append_messages(
+    append_async = getattr(store, "append_messages_async", None)
+    if callable(append_async):
+        # Rewriting the whole transcript document must not block the loop.
+        session = await append_async(
+            session_id,
+            identity.user_id,
+            identity.tenant_id,
+            messages=_messages(req.messages),
+            model=req.model,
+            title=req.title,
+        )
+    else:
+        session = store.append_messages(
+            session_id,
+            identity.user_id,
+            identity.tenant_id,
+            messages=_messages(req.messages),
+            model=req.model,
+            title=req.title,
+        )
+    if session is None:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    return {"session": session}
+
+
+@router.post("/sessions/{session_id}/rewind")
+async def rewind_session(
+    session_id: str,
+    req: RewindRequest,
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+) -> dict[str, Any]:
+    """Drop a message and everything after it — the server side of "edit prompt".
+
+    Claude-style editing resends the edited turn, so the original turn and every
+    answer that followed it must disappear from the stored transcript too. Without
+    this, reopening the conversation resurrects the turns the operator retracted.
+    """
+    if (req.message_id is None) == (req.keep is None):
+        raise HTTPException(status_code=422, detail="Provide exactly one of message_id or keep.")
+    store = _get_store(container)
+    session = store.truncate_from(
         session_id,
         identity.user_id,
         identity.tenant_id,
-        messages=_messages(req.messages),
-        model=req.model,
-        title=req.title,
+        message_id=req.message_id,
+        keep=req.keep,
     )
     if session is None:
-        raise HTTPException(status_code=404, detail="Conversation not found.")
+        raise HTTPException(status_code=404, detail="Conversation or message not found.")
     return {"session": session}
 
 

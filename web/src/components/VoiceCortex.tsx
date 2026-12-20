@@ -58,7 +58,9 @@ export const VoiceCortex: React.FC<VoiceCortexProps> = ({
         rec.onend = null;
         rec.onstart = null;
         rec.abort();
-      } catch (_) {}
+      } catch {
+        // Some browsers throw when abort() is called on an idle recogniser.
+      }
       recognitionRef.current = null;
     }
     if (simTimeoutRef.current) {

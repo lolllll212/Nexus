@@ -1,0 +1,349 @@
+/* ============================================================================
+   Administration — health/inventory/usage cards, tables, autonomy actions
+   ========================================================================== */
+
+.admin {
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+}
+
+/* ── Card grid ───────────────────────────────────────────────────────────── */
+.admin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 0.85rem;
+}
+
+.admin-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem 1.1rem 1.1rem;
+  background: var(--nx-surface);
+  border: 1px solid var(--nx-line);
+  border-radius: var(--nx-r-md);
+  box-shadow: var(--nx-shadow-xs);
+}
+
+.admin-card-head {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--nx-ink-muted);
+}
+
+.admin-card-head h2 {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--nx-ink-faint);
+}
+
+/* ── Health ──────────────────────────────────────────────────────────────── */
+.admin-health {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+}
+
+.admin-health-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin-top: 0.4rem;
+  border-radius: 50%;
+  background: var(--nx-ink-faint);
+}
+
+.admin-health-dot.ok {
+  background: var(--nx-success);
+  box-shadow: 0 0 0 3px var(--nx-success-wash);
+}
+
+.admin-health-dot.warn {
+  background: var(--nx-warning);
+  box-shadow: 0 0 0 3px var(--nx-warning-wash);
+}
+
+.admin-health strong {
+  display: block;
+  font-size: var(--nx-text-lg);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--nx-ink);
+  text-transform: capitalize;
+}
+
+.admin-health p {
+  margin: 0.2rem 0 0;
+  font-size: 0.75rem;
+  color: var(--nx-ink-muted);
+}
+
+/* ── Facts list ──────────────────────────────────────────────────────────── */
+.admin-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin: 0;
+}
+
+.admin-facts > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-bottom: 0.28rem;
+  border-bottom: 1px dashed var(--nx-line-soft);
+}
+
+.admin-facts > div:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.admin-facts dt {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: var(--nx-text-sm);
+  color: var(--nx-ink-muted);
+}
+
+.admin-facts dd {
+  margin: 0;
+  font-size: var(--nx-text-base);
+  font-weight: 600;
+  color: var(--nx-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Panels ──────────────────────────────────────────────────────────────── */
+.admin-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  padding: 1.1rem 1.15rem 1.25rem;
+  background: var(--nx-surface);
+  border: 1px solid var(--nx-line);
+  border-radius: var(--nx-r-md);
+  box-shadow: var(--nx-shadow-xs);
+}
+
+.admin-panel h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  font-size: var(--nx-text-md);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--nx-ink);
+}
+
+.admin-panel-hint {
+  margin: 0;
+  font-size: var(--nx-text-sm);
+  line-height: 1.55;
+  color: var(--nx-ink-muted);
+  max-width: var(--nx-measure);
+}
+
+.admin-panel-hint code {
+  padding: 0.05rem 0.3rem;
+  border-radius: 4px;
+  background: var(--nx-surface-sunken);
+  border: 1px solid var(--nx-line-soft);
+  font-family: var(--nx-font-mono);
+  font-size: 0.72rem;
+}
+
+/* ── Table ───────────────────────────────────────────────────────────────── */
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--nx-text-sm);
+}
+
+.admin-table th,
+.admin-table td {
+  padding: 0.5rem 0.6rem;
+  text-align: right;
+  border-bottom: 1px solid var(--nx-line-soft);
+  font-variant-numeric: tabular-nums;
+  color: var(--nx-ink-soft);
+  white-space: nowrap;
+}
+
+.admin-table th:first-child,
+.admin-table td:first-child {
+  text-align: left;
+}
+
+.admin-table th {
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--nx-ink-faint);
+}
+
+.admin-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.admin-table tbody tr:hover {
+  background: var(--nx-surface-sunken);
+}
+
+.admin-model {
+  font-family: var(--nx-font-mono);
+  font-size: 0.75rem;
+  color: var(--nx-ink);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* ── Autonomy actions ────────────────────────────────────────────────────── */
+.admin-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.admin-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 0.8rem 0.9rem;
+  background: var(--nx-surface-sunken);
+  border: 1px solid var(--nx-line-soft);
+  border-radius: var(--nx-r-sm);
+}
+
+.admin-action strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: var(--nx-text-sm);
+  font-weight: 600;
+  color: var(--nx-ink);
+}
+
+.admin-action p {
+  margin: 0.25rem 0 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--nx-ink-muted);
+  max-width: 52ch;
+}
+
+/* ── Dream log ───────────────────────────────────────────────────────────── */
+.admin-dreams {
+  list-style: none;
+  margin: 0.2rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 0.72rem;
+  color: var(--nx-ink-muted);
+}
+
+.admin-dreams li {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.3rem 0.4rem;
+  border-radius: var(--nx-r-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-dreams li:nth-child(odd) {
+  background: var(--nx-surface-sunken);
+}
+
+.admin-dreams svg {
+  color: var(--nx-success);
+  flex: none;
+}
+
+.admin-dream-id {
+  font-family: var(--nx-font-mono);
+  color: var(--nx-ink-soft);
+}
+
+.admin-delta {
+  margin-left: auto;
+  padding: 0.05rem 0.4rem;
+  border-radius: var(--nx-r-full);
+  font-weight: 600;
+}
+
+.admin-delta.up {
+  background: var(--nx-success-wash);
+  color: var(--nx-success);
+}
+
+.admin-delta.down {
+  background: var(--nx-danger-wash);
+  color: var(--nx-danger);
+}
+
+/* ── Unsupported panel ───────────────────────────────────────────────────── */
+.admin-panel--unsupported {
+  border-style: dashed;
+  background: var(--nx-surface-sunken);
+  box-shadow: none;
+}
+
+.admin-unsupported {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 0.6rem;
+}
+
+.admin-unsupported li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.65rem 0.75rem;
+  background: var(--nx-surface);
+  border: 1px solid var(--nx-line-soft);
+  border-radius: var(--nx-r-sm);
+  color: var(--nx-ink-faint);
+}
+
+.admin-unsupported strong {
+  display: block;
+  font-size: var(--nx-text-sm);
+  font-weight: 600;
+  color: var(--nx-ink-soft);
+}
+
+.admin-unsupported span {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.72rem;
+  line-height: 1.45;
+  color: var(--nx-ink-muted);
+}
+
+@media (max-width: 640px) {
+  .admin-action {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .admin-action .nx-btn {
+    justify-content: center;
+  }
+}

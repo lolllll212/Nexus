@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import re
 import subprocess
@@ -40,7 +41,7 @@ from agent_comm import main_root  # noqa: E402
 PYTEST_TIMEOUT = int(os.environ.get("NEXUS_HEAL_PYTEST_TIMEOUT", "900"))
 MAX_PATCHES_PER_ITERATION = 3
 
-_FAILURE_RE = re.compile(r"^FAILED (tests/[^\s]+)::([^\s]+)", re.MULTILINE)
+_FAILURE_RE = re.compile(r"^(?:FAILED|ERROR) (tests/[^\s]+?)(?:::([^\s]+))?(?:\s|$)", re.MULTILINE)
 _NODE_RE = re.compile(r"^(?P<mods>[\w./\\-]+?)::(?P<cls>[\w]+::)?(?P<func>[\w]+)")
 
 _HEAL_PROMPT = """You are a targeted patch writer. Produce ONE unified diff (git apply format) \
@@ -69,7 +70,9 @@ def run_pytest(target: str) -> tuple[int, list[tuple[str, str]], str]:
     out = (r.stdout or "")[-12000:]
     failures = []
     for m in _FAILURE_RE.finditer(out):
-        failures.append((m.group(1), f"{m.group(1)}::{m.group(2)}"))
+        tf = m.group(1)
+        node = f"{tf}::{m.group(2)}" if m.group(2) else tf
+        failures.append((tf, node))
     seen = set()
     unique = []
     for tf, node in failures:
@@ -94,28 +97,30 @@ def _file_slice(path: Path, max_lines: int = 120) -> str:
 
 
 def _node_to_paths(node: str) -> tuple[Path | None, Path | None]:
-    """Map 'tests/unit/test_x.py::test_y' to (test_file, guessed SUT file)."""
+    """Map 'tests/unit/test_x.py::test_y' (or collection error path) to (test_file, SUT file)."""
     m = _NODE_RE.match(node)
-    if m is None:
-        return None, None
-    mods = m.group("mods").replace("\\", "/")
-    test_path = main_root() / mods
+    mods = (m.group("mods") if m is not None else node.split("::", 1)[0]).replace("\\", "/")
+    root = main_root()
+    test_path = root / mods
     if not test_path.exists():
         return None, None
     stem = test_path.stem
-    prefixes = ("test_",)
-    base = stem
-    for pre in prefixes:
-        if stem.startswith(pre):
-            base = stem[len(pre) :]
-            break
+    base = stem.removeprefix("test_")
+    src_root = root / "src" / "nexus"
     sut_candidates = [
-        main_root() / "src" / "nexus" / f"{base}.py",
-        main_root() / "src" / "nexus" / base / "__init__.py",
+        src_root / f"{base}.py",
+        src_root / base / "__init__.py",
     ]
     for c in sut_candidates:
         if c.exists():
             return test_path, c
+    # Recursive search under src/nexus/** so hexagonal modules map accurately.
+    matches = sorted(src_root.rglob(f"{base}.py")) if src_root.exists() else []
+    if matches:
+        return test_path, matches[0]
+    init_matches = sorted(src_root.rglob(f"{base}/__init__.py")) if src_root.exists() else []
+    if init_matches:
+        return test_path, init_matches[0]
     return test_path, None
 
 
@@ -280,15 +285,31 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--author", default="heal")
     parser.add_argument("--cooldown", type=float, default=30.0, help="seconds between iterations")
+    parser.add_argument("--json-summary", action="store_true", help="emit machine-readable summary JSON")
     args = parser.parse_args()
+    total_created = 0
+    iterations_run = 0
     for i in range(1, args.max_iterations + 1):
+        iterations_run = i
         print(f"[heal] === iteration {i}/{args.max_iterations} ===")
         created = heal_iteration(args.dry_run, args.target, args.author, iteration=i)
+        total_created += created
         if created == 0:
             break
         if i < args.max_iterations:
             print(f"[heal] cooling down {args.cooldown}s (proposals need review before next loop)")
             time.sleep(args.cooldown)
+    if args.json_summary:
+        print(
+            json.dumps(
+                {
+                    "target": args.target,
+                    "dry_run": args.dry_run,
+                    "iterations": iterations_run,
+                    "proposals_created": total_created,
+                }
+            )
+        )
     print("[heal] done - check python scripts/consensus.py list --status in_review")
 
 

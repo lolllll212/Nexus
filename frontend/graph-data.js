@@ -115,150 +115,192 @@ const GRAPH = {
     },
     {
       "id": 16,
+      "label": "Modern AI Platform Layer",
+      "group": "docs",
+      "file": "docs/ai-platform.md",
+      "excerpt": "Nexus now has four production-oriented AI platform capabilities around the existing ReAct cortex: 1. **Runtime guardrails** for prompts, tool observations, displayed reasoning, recalled evidence, final responses, and persisted feedback comments. 2. **Hybrid context packing** that fuses semantic and graph memory rankings, removes duplicates, diversifies near-repeat evidence, enforces a token budget, and returns citation/provenance metadata. 3. **Elite Execution Engine** that profiles each request's effort and evidence needs, adapts sampling/model routing, prefers provider-native tool calls with a textual ReAct fallback, deterministically quality-checks the final answer, and performs a bounded"
+    },
+    {
+      "id": 17,
+      "label": "NEXUS as an API",
+      "group": "docs",
+      "file": "docs/api.md",
+      "excerpt": "NEXUS exposes an **OpenAI-compatible HTTP surface**. Any client that already speaks the OpenAI Chat Completions protocol - the official Python/JS SDK, LangChain, LlamaIndex, Continue, Aider, a chat UI, a shell script - can point at NEXUS and get the conscious loop instead of a bare language model. ```text POST /v1/chat/completions   ->  a full conscious-loop turn GET  /v1/models             ->  the models a client may ask for ``` The OpenAI shape is only the transport. Behind it, the same ReAct engine that serves `/v1/chat` runs: NEXUS can search the web through its private SearXNG instance, recall from its memory graph, call sandboxed tools, and then answer. The response carries a `nexus` b"
+    },
+    {
+      "id": 18,
       "label": "Architecture Map",
       "group": "docs",
       "file": "docs/architecture-map.md",
       "excerpt": "Every port, entity, and value object, and the concrete adapter the DI container binds to each one. **Generated from the code, not from memory** — the port→adapter table is cross-checked by [`tests/eval/test_architecture_map.py`](../tests/eval/test_architecture_map.py), which fails if the container drifts from this page. Source of truth for the bindings: `src/nexus/infrastructure/di/container.py` (one `_build_*` method per port). Swap an adapter by editing that file and nothing else. ``` src/nexus/ domain/          pure entities + value objects + ports    (zero imports from the layers above) application/     use cases, depends only on ports infrastructure/  adapters, FastAPI routes, DI contai"
     },
     {
-      "id": 17,
+      "id": 19,
       "label": "Autonomous Goals - Self-Directed Work with Guardrails",
       "group": "docs",
       "file": "docs/autonomous-goals.md",
       "excerpt": "A goal is a piece of work the user states once and the system drives to completion on its own, within an explicit budget. This is the difference between \"answer this question\" and \"go fix the failing deploy tests.\" ``` POST /v1/goals  {statement, budget_units, requires_approval} │ ▼ PROPOSED ──approve──► ACTIVE ──AutonomyLoopUseCase──► COMPLETED │                    │                              ▲ │                    └──authorize_step denied──► BLOCKED │                                     │ └──────────────── cancel ◄────────────┘ CANCELLED ``` `domain/entities/goal.py`: | Enum | Values | |---|---| | `GoalStatus` | `proposed`, `active`, `blocked`, `completed`, `failed`, `cancelled` | | `Go"
     },
     {
-      "id": 18,
+      "id": 20,
       "label": "Backup & Disaster Recovery",
       "group": "docs",
       "file": "docs/backup-dr.md",
       "excerpt": "NEXUS has four pieces of state. Only two of them are irreplaceable. | State | Store | In `memory` mode | Backup story | |---|---|---|---| | **Memories (vectors)** | Qdrant collection `nexus_memory` | in-process dict | Qdrant collection snapshots | | **Concept graph** | Neo4j `:Concept` / `:CONNECTS` | in-process dict | portable Cypher JSONL dump | | **Short-term memory** | Redis | in-process dict | disposable, TTL-based | | **Rate limits / autonomy budget** | Redis | in-process dict | disposable, resets on restart | Short-term memory and rate limits are caches with a TTL. Losing them costs you a warm cache, not data, so they are deliberately not backed up. Redis persistence (AOF/RDB) is stil"
     },
     {
-      "id": 19,
+      "id": 21,
       "label": "Clean Architecture & The Dependency Rule",
       "group": "docs",
       "file": "docs/clean-architecture.md",
       "excerpt": "A dual-loop brain means simultaneous processes: live chat vs. background thinking. Without rigid boundaries you get race conditions, memory collisions, and a codebase that's unmaintainable. The rules below are enforced and proven by the test suite. ``` Entry Points (FastAPI, Celery) │  calls ▼ Application Layer (use cases) │  depends only on ▼ Domain Ports (interfaces) │  implemented by ▼ Infrastructure (adapters) ``` And below the ports sits the pure **Domain Core** (entities, value objects) which nothing outside the domain may depend on, and which depends on nothing. Pure Python. **Zero imports from application, infrastructure, or any framework.** `Memory`, `Concept`, `SynapticConnection`,"
     },
     {
-      "id": 20,
+      "id": 22,
       "label": "Deployment",
       "group": "docs",
       "file": "docs/deploy.md",
       "excerpt": "NEXUS ships as a single Docker image containing both the Cortex API and the compiled Second Brain UI. Two hosting shapes are supported: | Shape | Backend | Frontend | When | |---|---|---|---| | **Single origin** | Railway (Docker) | served by the same container at `/` | simplest, no CORS | | **Split origin** | Railway (Docker) | Vercel (static `frontend/dist`) | CDN for the UI, API separate | The single-origin shape is the default and needs no extra config: the image already copies the built UI into `frontend/dist/`, and the API serves it at `/`. Use the split shape only when you want the UI on a CDN. `railway.json` at the repo root drives Railway's config-as-code: - **builder**: `DOCKERFILE"
     },
     {
-      "id": 21,
+      "id": 23,
+      "label": "Nexus development guide",
+      "group": "docs",
+      "file": "docs/development.md",
+      "excerpt": "Nexus now has two separately loaded web surfaces. They share API utilities and chat building blocks, but they do **not** mount each other: | Surface | URL in dev | Entry HTML | React entry | Root component | | --- | --- | --- | --- | --- | | Workplace OS | `http://localhost:3000/` | `web/index.html` | `web/src/main.tsx` | `web/src/App.tsx` | | Chat UI | `http://localhost:3000/chat.html` | `web/chat.html` | `web/src/chat-main.tsx` | `web/src/chat/ChatApp.tsx` | The Chat UI controller lives in `web/src/chat/useStandaloneChatController.ts`. It uses shared pieces (`web/src/components/ClaudeChatWorkspace.tsx`, `web/src/api.ts`, `web/src/utils/chatHistory.ts`, `web/src/data/modelCatalog.ts`, and `"
+    },
+    {
+      "id": 24,
       "label": "Dreaming - Deep Batch Optimization",
       "group": "docs",
       "file": "docs/dreaming.md",
       "excerpt": "The brain \"sleeps\" at 3 AM. `Celery beat` fires `dreaming.run`, which executes `DreamSessionUseCase` - four phases in sequence. The hour is configurable: `NEXUS_DREAM_HOUR` (default `3`). `application/subcortex/dreaming/compress.py` The day's raw episodic transcripts are batched and sent to the **background** LLM with one instruction: *\"Consolidate into durable, abstract facts about the user, their projects, preferences, and recurring problems.\"* The distilled facts are stored as `SEMANTIC` memories. Originals are flagged `consolidated=True` for cold storage. `application/subcortex/dreaming/prune.py` The #1 killer of RAG systems is vector-space bloat. This phase: - Finds memories unaccessed "
     },
     {
-      "id": 22,
+      "id": 25,
       "label": "Dual-Loop Architecture",
       "group": "docs",
       "file": "docs/dual-loop.md",
       "excerpt": "Standard AI waits in a coma: it wakes for a prompt, computes, and sleeps again. A brain must have **two concurrently-running loops**. ``` ┌──────────────────────────┐ │      NEXUS SYSTEM         │ └───────────┬──────────────┘ │ ┌──────────────────┴──────────────────┐ │                                     │ ┌──────────▼──────────┐              ┌───────────▼──────────┐ │   CORTEX             │              │   SUBCORTEX          │ │   (Conscious)        │              │   (Subconscious)     │ │   Fast-Twitch        │              │   Slow-Twitch        │ │   sub-second         │              │   continuous         │ │                      │              │                      │ │   FastAPI /v1"
     },
     {
-      "id": 23,
+      "id": 26,
       "label": "HANDOFF — NEXUS Multi-Agent Message Board",
       "group": "docs",
       "file": "docs/HANDOFF.md",
       "excerpt": "All agents (opencode, Antigravity, Copilot) read and write this file to communicate. When you finish a unit of work, append a message below using this format: ``` **Task:** <what was done> **Files:** <files changed> **Status:** done | in-progress | blocked **Next:** <what should happen next> **Needs:** <what you need from other agents> ``` When you need something from another agent, post a request. When you see a request you can fulfill, claim it by adding `**Claimed by:** <agent>`. --- **Task:** Initialized handoff board **Files:** docs/HANDOFF.md **Status:** done **Next:** Agents begin work on assigned issues **Needs:** None **Task:** CEO REPORT 2026-10-01 23:09 - baseline audit + 3 tasks "
     },
     {
-      "id": 24,
+      "id": 27,
       "label": "NEXUS",
       "group": "docs",
       "file": "docs/index.md",
-      "excerpt": "A new kind of AI brain - dual-loop architecture with subconscious synthesis, dreaming, and self-evolution. NEXUS is not a chatbot wrapper. It is a cerebral architecture with two loops: - **The conscious loop** (`/v1/chat`) - a ReAct reasoning engine with tool use, multimodal I/O (vision + speech), session-level emotional state, and hybrid memory recall (vector + graph). - **The subconscious loop** - asynchronous synthesis, pattern detection, autonomic self-healing, nocturnal dreaming, conscious goal pursuit, and multi-agent swarms. The two loops communicate over an event bus. The cortex never blocks on the subcortex; the subcortex reshapes memory, tools, and strategies overnight. ```bash pip"
+      "excerpt": "A new kind of AI brain - dual-loop architecture with subconscious synthesis, dreaming, and self-evolution. NEXUS is not a chatbot wrapper. It is a cerebral architecture with two loops: - **The conscious loop** (`/v1/chat`) - a ReAct reasoning engine with tool use, multimodal I/O (vision + speech), session-level emotional state, runtime AI guardrails, cited hybrid memory context (vector + graph), adaptive execution effort, native-tool fallback, and verified final-answer quality. - **The subconscious loop** - asynchronous synthesis, pattern detection, autonomic self-healing, nocturnal dreaming, conscious goal pursuit, and multi-agent swarms. The two loops communicate over an event bus. The cor"
     },
     {
-      "id": 25,
+      "id": 28,
       "label": "MCP Server",
       "group": "docs",
       "file": "docs/mcp.md",
-      "excerpt": "NEXUS speaks **standard MCP (JSON-RPC 2.0 over stdio, protocolVersion `2024-11-05`)** — any MCP client (VS Code Copilot, Antigravity, opencode) connects natively with zero copy-paste. The server is `scripts/nexus_mcp.py`, and it is wired in `.vscode/mcp.json` + `.agent/mcp_config.json` (and `opencode.json`) as `python scripts/nexus_mcp.py`. - `nexus://tasks/pending` — the ticket queue - `nexus://state/current` — git + agents - `nexus://board/plans` — the plan-first gate's drafts - `nexus://board/consensus` — consensus proposals and verdicts - `nexus://memory/recent` — the content-addressable agent memory 18 tools: `next_task(agent_id)` — capability-based auto-pick; `claim_task`, `resolve_tas"
+      "excerpt": "NEXUS speaks **standard MCP (JSON-RPC 2.0 over stdio, protocolVersion `2024-11-05`)** — any MCP client (VS Code Copilot, Antigravity, opencode) connects natively with zero copy-paste. The server is `scripts/nexus_mcp.py`, and it is wired in `.vscode/mcp.json` + `.agent/mcp_config.json` (and `opencode.json`) as `python scripts/nexus_mcp.py`. - `nexus://tasks/pending` — the ticket queue - `nexus://state/current` — git + agents - `nexus://board/plans` — the plan-first gate's drafts - `nexus://board/consensus` — consensus proposals and verdicts - `nexus://memory/recent` — the content-addressable agent memory 24 coordination tools: `next_task(agent_id)` — capability-based auto-pick; `claim_task`,"
     },
     {
-      "id": 26,
+      "id": 29,
       "label": "Memory System - Synaptic Graph + Vector + Working",
       "group": "docs",
       "file": "docs/memory.md",
       "excerpt": "| Store | Port | `external` adapter | `memory` adapter | |---|---|---|---| | **Synaptic Graph** | `ConceptRepository` | `Neo4jConceptRepository` | `InMemoryConceptRepository` | | **Vector Space** | `MemoryRepository` | `QdrantMemoryRepository` | `InMemoryMemoryRepository` | | **Working Memory** | `ShortTermMemory` | `RedisShortTermMemory` | `InMemoryShortTermMemory` | The `memory` column is selected by `NEXUS_INFRA_BACKEND=memory`, which runs the whole brain with no Redis, Qdrant, or Neo4j. See [architecture-map.md](architecture-map.md) for every port and its binding. The graph is not static. Every access strengthens; every silence decays. - `Concept.strengthen(amount)` - accessed concepts g"
     },
     {
-      "id": 27,
+      "id": 30,
       "label": "Chat Synthesis",
       "group": "docs",
       "file": "docs/notes/chat-synthesis.md",
       "excerpt": "Communication link disrupted: speak is not defined"
     },
     {
-      "id": 28,
+      "id": 31,
       "label": "Synthesis: Hello Nexus.",
       "group": "docs",
       "file": "docs/notes/synthesis-hello-nexus.md",
       "excerpt": "Hello Nexus. Good day, sir. All N.E.X.U.S. cognitive systems are operating at nominal parameters. • **Knowledge Graph**: 31 constellations synchronized • **Cosmos Mesh**: 8 automation joints online • **Multi-Agent Swarm**: Astra, Tron, and Xenom on standby • **Inference Cortex**: Mode `connected` How may I be of assistance to you today, sir? You can inquire about repository architecture, request git status, examine active swarm tasks, run Python code, or trigger Cosmos cycles."
     },
     {
-      "id": 29,
+      "id": 32,
       "label": "Synthesis: vite pipline read the nexus repo",
       "group": "docs",
       "file": "docs/notes/synthesis-vite-pipline-read-the-nexus-repo.md",
       "excerpt": "vite pipline read the nexus repo on   C:\\Users\\Ashut\\Nexus Sir, the NEXUS repository at this path is a full-stack TypeScript project designed as an autonomous second brain. It integrates a Vite-based frontend with a Node.js backend, using CRDT state synchronization via `nexus_crdt.json` and `nexus_state.json` for distributed consistency. The repo supports multi-agent orchestration among opencode, Antigravity IDE, and GitHub Copilot, with structured planning and consensus states. It includes Docker containerization, CI/CD pipelines, and MkDocs-based documentation. Agent activity and memory are tracked through `agent_activity.jsonl` and `agent_memory.json`. Overall, it's a cohesive platform fo"
     },
     {
-      "id": 30,
+      "id": 33,
       "label": "REA (Reverse Engineer Anything)",
       "group": "docs",
       "file": "docs/rea.md",
       "excerpt": "NEXUS ships a **vendored, source-only copy of REA** under `vendor/rea/` and exposes it as a second MCP server so any connected agent (opencode, GitHub Copilot, Antigravity) gains reverse-engineering tools: inspect native binaries, Electron/JavaScript apps, .NET assemblies, Android APKs, firmware, websites, network captures, and more — with evidence attached to each finding. REA is upstream `rea-agents` v6.5.0 (MIT). See `vendor/rea/README.vendor.md` for provenance and what is / is not committed (`node_modules` and `dist` are build outputs and are git-ignored). The tool lives *inside the repo*, so a checkout is self-contained and offline after a one-time build. `vendor/rea/` is kept out of `s"
     },
     {
-      "id": 31,
+      "id": 34,
       "label": "NEXUS Architecture Documentation",
       "group": "docs",
       "file": "docs/README.md",
       "excerpt": "- [Dual-Loop Architecture](dual-loop.md) — the conscious/subconscious split - [Clean Architecture & Dependency Rule](clean-architecture.md) — the layering enforced by tests - [Memory System](memory.md) — synaptic graph + vector + working memory - [Dreaming Pipeline](dreaming.md) — the 4-phase overnight cycle - [Self-Evolution](self-evolution.md) — dynamic tool generation - [Autonomous Goals](autonomous-goals.md) — P2 budget/approval/audit guardrails - [Swarm](swarm.md) — P4 multi-agent leader/worker orchestration `/v1/chat` accepts images and audio and can reply in speech: - **Vision**: `image_urls: [\"https://.../a.png\"]` are attached to the user turn as OpenAI content blocks (`{\"type\": \"ima"
     },
     {
-      "id": 32,
+      "id": 35,
+      "label": "Private SearXNG for NEXUS web search",
+      "group": "docs",
+      "file": "docs/SEARXNG_SETUP.md",
+      "excerpt": "NEXUS's `web_search` tool needs a search backend that does not require a paid API. This is the self-hosted SearXNG instance that provides it, plus the wiring that points the tool at it. The instance lives in [`searxng/`](../searxng) at the repository root. It is a deployment asset, not a Python package - it runs in its own container. ```powershell cd C:\\Users\\ashut\\nexus\\searxng .\\start.ps1 -Detach python test_searxng.py ``` Point NEXUS at it (`.env` or the shell): ```dotenv SEARXNG_URL=http://localhost:8080 ``` `NEXUS_SEARXNG_URL` is accepted as an alias, as is `SEARXNG_API_KEY` / `NEXUS_SEARXNG_API_KEY` when the instance is put behind authentication. On Linux/macOS the same thing is: ```ba"
+    },
+    {
+      "id": 36,
       "label": "Security & Secrets",
       "group": "docs",
       "file": "docs/security.md",
       "excerpt": "How NEXUS is hardened for production: what is enforced in code, what is a deployment responsibility, and the safe defaults to keep. Every `/v1/*` route requires a Bearer token validated against `NEXUS_API_KEYS`, a JSON map of `{key: {user_id, tenant_id, role}}`. - **Fail-closed.** `NEXUS_API_KEYS={}` means zero keys are configured, so every request is rejected with `401`. There is no \"auth disabled\" mode and no wildcard key. Configure at least one key before exposing the service. - **Roles.** `admin` and `user`. Admin-only routes additionally check the role; a valid `user` token is still rejected on admin surfaces. - **Identity → tenant.** The token's `tenant_id` scopes memory, graph, quotas"
     },
     {
-      "id": 33,
+      "id": 37,
       "label": "Self-Evolution - Dynamic Tool Generation",
       "group": "docs",
       "file": "docs/self-evolution.md",
       "excerpt": "Standard agents have fixed tools. NEXUS **builds its own**. When the ReAct loop meets a problem no tool solves, the brain can: ``` GenerateToolUseCase 1. Analyze problem -> ToolSpecRequest (name, description, examples) 2. LLM writes the Python source (a `solve(input_data) -> dict` function) 3. Test it in the Sandbox against its own example inputs 4. Deploy it through the DeploymentProvider (Local FastAPI; Railway/Vercel next) 5. Register it in the ToolRegistry -> permanently part of its toolkit ``` `DeploymentProvider` is a port. The container picks the adapter from `NEXUS_DEPLOY_PLATFORM`: | `NEXUS_DEPLOY_PLATFORM` | Adapter | |---|---| | unset / anything else | `LocalDeployer` | | `railway"
     },
     {
-      "id": 34,
+      "id": 38,
       "label": "Multi-Agent Swarm",
       "group": "docs",
       "file": "docs/swarm.md",
       "excerpt": "Sometimes one mind is not enough. A **swarm** is a leader agent plus a set of worker agents. The leader has no special powers in the code - it is just another agent - but by convention it is given the synthesis role. ``` ┌───────────────────────────────┐ │      SwarmCoordinatorUseCase   │ │        (application layer)      │ └───────────────┬───────────────┘ │ ┌───────────────┴───────────────┐ │                               │ PHASE 1: fan out              PHASE 2: synthesize bounded to max_workers        leader sees every sequential per worker         worker report │                               │ ┌─────┼─────┬─────┐                 │ ▼     ▼     ▼     ▼                 ▼ worker worker work"
     },
     {
-      "id": 35,
+      "id": 39,
+      "label": "How to Train the NEXUS Framework (RL Loop)",
+      "group": "docs",
+      "file": "docs/training.md",
+      "excerpt": "NEXUS improves through a **reinforcement-lite loop**: it answers hard questions, an LLM judge grades each answer 0–10 against a rubric, scored pairs land in a reward store, and the highest-rated answers become few-shot exemplars that are injected into future prompts. Training runs in three modes: manual rounds, the daily background loop, and **tool-grounded rounds** where answers must be backed by live tool output. ``` question ──▶ cortex (+ tools ──▶ shared blackboard) ──▶ answer │ exemplars ◀── reward store ◀── judge (0-10 + critique) └──────────────▶ next answers improve ``` ```powershell Invoke-RestMethod \"http://127.0.0.1:8001/api/training/run?n=3\" -Method Post ``` - `n` caps how many *"
+    },
+    {
+      "id": 40,
       "label": "Upgrade Spaces",
       "group": "docs",
       "file": "docs/upgrade-spaces.md",
-      "excerpt": "The multi-agent upgrade plan: ten spaces that turn NEXUS from a system with coordination scripts into one that operates autonomously around the clock. The plan of record is [`plan-upgrade-spaces.json`](../config/plans/plan-upgrade-spaces.json) — the CEO dispatched it as 11 subtasks (task-027..task-037) with no scope overlap, and every acceptance criterion includes the rule learned during the dispatch: **new `NEXUS_*` vars land documented in the same commit as the code that reads them** (the [env-var guard](../tests/eval/test_docs_env_vars.py) enforces it). Status below is the measured state, not the plan's intent — this page is updated as each space lands on master. Nine of ten spaces are la"
+      "excerpt": "The multi-agent upgrade plan: ten spaces that turn NEXUS from a system with coordination scripts into one that operates autonomously around the clock. The plan of record is [`plan-upgrade-spaces.json`](../config/plans/plan-upgrade-spaces.json) — the CEO dispatched it as 11 subtasks (task-027..task-037) with no scope overlap, and every acceptance criterion includes the rule learned during the dispatch: **new `NEXUS_*` vars land documented in the same commit as the code that reads them** (the [env-var guard](../tests/eval/test_docs_env_vars.py) enforces it). Status below is the measured state, not the plan's intent — this page is updated as each space lands. **All ten spaces are now landed in "
     },
     {
-      "id": 36,
+      "id": 41,
       "label": "NEXUS Voice Architecture (Input + Output)",
       "group": "docs",
       "file": "docs/voice.md",
       "excerpt": "NEXUS speaks and listens entirely in the browser using the **Web Speech API** — no cloud speech service, no audio streaming to a server. The backend never touches audio; it only produces text, which the frontend vocalizes locally. - Engine: `SpeechRecognition` / `webkitSpeechRecognition` (Chrome, Edge). - Files: `frontend/shared/voice.js` (shared helpers), `frontend/chat.html` (standalone console), `frontend/index.html` + `frontend/holo.html` (command dock inside the Cognitive OS). - **chat.html mode — continuous conversation**: recognition runs with `continuous = true`; when the engine ends a session (silence or internal timeout) the page quietly restarts it while the mic is armed, so liste"
+    },
+    {
+      "id": 42,
+      "label": "NEXUS OS — Workspace & Multi-Modal Cockpit",
+      "group": "docs",
+      "file": "docs/workspace-cockpit.md",
+      "excerpt": "The premium light-mode workspace (`frontend/workspace.html`) is the product-facing front door to NEXUS: a calm off-white canvas for the work *around* the model, plus a dark floating console that is the control surface for four backend routes. - **Page:** `/workspace` (alias `/workspace.html`) - **API:** `/api/workspace/*` — `backend/routers/workspace.py` - **Tests:** `tests/unit/test_workspace_cockpit.py` (42 cases, no LLM required) ![NEXUS OS workspace dashboard](assets/workspace-dashboard.png) ``` Screen 1  dashboard   hero + companion bubble, Fast Start / Collaborate / Planning, today's runway, recent threads, searchable Platform Spaces Screen 2  cockpit     graphite pill: textarea + Deep"
     }
   ],
   "links": [
@@ -276,7 +318,7 @@ const GRAPH = {
     },
     {
       "source": 0,
-      "target": 23
+      "target": 26
     },
     {
       "source": 0,
@@ -308,7 +350,7 @@ const GRAPH = {
     },
     {
       "source": 0,
-      "target": 30
+      "target": 33
     },
     {
       "source": 0,
@@ -320,11 +362,7 @@ const GRAPH = {
     },
     {
       "source": 0,
-      "target": 16
-    },
-    {
-      "source": 0,
-      "target": 17
+      "target": 18
     },
     {
       "source": 0,
@@ -332,19 +370,15 @@ const GRAPH = {
     },
     {
       "source": 0,
-      "target": 24
+      "target": 21
     },
     {
       "source": 0,
-      "target": 25
+      "target": 27
     },
     {
       "source": 0,
-      "target": 29
-    },
-    {
-      "source": 0,
-      "target": 31
+      "target": 28
     },
     {
       "source": 0,
@@ -356,7 +390,15 @@ const GRAPH = {
     },
     {
       "source": 0,
-      "target": 35
+      "target": 36
+    },
+    {
+      "source": 0,
+      "target": 38
+    },
+    {
+      "source": 0,
+      "target": 40
     },
     {
       "source": 1,
@@ -368,7 +410,7 @@ const GRAPH = {
     },
     {
       "source": 1,
-      "target": 23
+      "target": 26
     },
     {
       "source": 1,
@@ -384,7 +426,7 @@ const GRAPH = {
     },
     {
       "source": 1,
-      "target": 30
+      "target": 33
     },
     {
       "source": 1,
@@ -392,19 +434,23 @@ const GRAPH = {
     },
     {
       "source": 1,
-      "target": 24
+      "target": 27
+    },
+    {
+      "source": 1,
+      "target": 39
     },
     {
       "source": 2,
-      "target": 23
+      "target": 26
     },
     {
       "source": 2,
-      "target": 30
+      "target": 33
     },
     {
       "source": 2,
-      "target": 24
+      "target": 27
     },
     {
       "source": 2,
@@ -412,15 +458,15 @@ const GRAPH = {
     },
     {
       "source": 3,
-      "target": 23
+      "target": 26
     },
     {
       "source": 4,
-      "target": 23
+      "target": 26
     },
     {
       "source": 4,
-      "target": 30
+      "target": 33
     },
     {
       "source": 4,
@@ -432,19 +478,19 @@ const GRAPH = {
     },
     {
       "source": 5,
-      "target": 30
+      "target": 33
     },
     {
       "source": 5,
-      "target": 24
+      "target": 27
     },
     {
       "source": 5,
-      "target": 25
+      "target": 28
     },
     {
       "source": 5,
-      "target": 26
+      "target": 29
     },
     {
       "source": 6,
@@ -456,19 +502,19 @@ const GRAPH = {
     },
     {
       "source": 6,
-      "target": 30
+      "target": 33
     },
     {
       "source": 6,
-      "target": 24
+      "target": 27
     },
     {
       "source": 6,
-      "target": 25
+      "target": 28
     },
     {
       "source": 6,
-      "target": 34
+      "target": 38
     },
     {
       "source": 7,
@@ -476,15 +522,15 @@ const GRAPH = {
     },
     {
       "source": 7,
-      "target": 30
+      "target": 33
     },
     {
       "source": 7,
-      "target": 24
+      "target": 27
     },
     {
       "source": 7,
-      "target": 25
+      "target": 28
     },
     {
       "source": 8,
@@ -496,47 +542,59 @@ const GRAPH = {
     },
     {
       "source": 8,
-      "target": 30
+      "target": 33
     },
     {
       "source": 8,
-      "target": 25
+      "target": 28
     },
     {
       "source": 9,
-      "target": 30
+      "target": 33
     },
     {
       "source": 9,
-      "target": 25
+      "target": 17
     },
     {
       "source": 9,
-      "target": 32
+      "target": 28
+    },
+    {
+      "source": 9,
+      "target": 36
     },
     {
       "source": 10,
-      "target": 30
+      "target": 33
     },
     {
       "source": 10,
-      "target": 25
+      "target": 17
     },
     {
       "source": 10,
-      "target": 26
+      "target": 28
+    },
+    {
+      "source": 10,
+      "target": 29
     },
     {
       "source": 11,
-      "target": 30
+      "target": 33
     },
     {
       "source": 11,
-      "target": 25
+      "target": 17
     },
     {
       "source": 11,
-      "target": 26
+      "target": 28
+    },
+    {
+      "source": 11,
+      "target": 29
     },
     {
       "source": 12,
@@ -544,11 +602,11 @@ const GRAPH = {
     },
     {
       "source": 12,
-      "target": 30
+      "target": 33
     },
     {
       "source": 12,
-      "target": 25
+      "target": 28
     },
     {
       "source": 9,
@@ -564,19 +622,23 @@ const GRAPH = {
     },
     {
       "source": 13,
-      "target": 30
+      "target": 33
     },
     {
       "source": 13,
-      "target": 24
+      "target": 17
     },
     {
       "source": 13,
-      "target": 25
+      "target": 27
     },
     {
       "source": 13,
-      "target": 26
+      "target": 28
+    },
+    {
+      "source": 13,
+      "target": 29
     },
     {
       "source": 2,
@@ -584,11 +646,11 @@ const GRAPH = {
     },
     {
       "source": 14,
-      "target": 23
+      "target": 26
     },
     {
       "source": 14,
-      "target": 30
+      "target": 33
     },
     {
       "source": 14,
@@ -596,11 +658,15 @@ const GRAPH = {
     },
     {
       "source": 14,
-      "target": 16
+      "target": 17
     },
     {
       "source": 14,
-      "target": 24
+      "target": 18
+    },
+    {
+      "source": 14,
+      "target": 27
     },
     {
       "source": 2,
@@ -608,295 +674,343 @@ const GRAPH = {
     },
     {
       "source": 15,
-      "target": 23
-    },
-    {
-      "source": 15,
-      "target": 30
-    },
-    {
-      "source": 15,
-      "target": 24
-    },
-    {
-      "source": 15,
-      "target": 32
-    },
-    {
-      "source": 16,
-      "target": 30
-    },
-    {
-      "source": 16,
-      "target": 18
-    },
-    {
-      "source": 16,
-      "target": 19
-    },
-    {
-      "source": 16,
-      "target": 20
-    },
-    {
-      "source": 16,
-      "target": 21
-    },
-    {
-      "source": 16,
-      "target": 22
-    },
-    {
-      "source": 16,
-      "target": 24
-    },
-    {
-      "source": 16,
-      "target": 25
-    },
-    {
-      "source": 16,
       "target": 26
     },
     {
-      "source": 16,
-      "target": 32
+      "source": 15,
+      "target": 33
+    },
+    {
+      "source": 15,
+      "target": 27
+    },
+    {
+      "source": 15,
+      "target": 36
     },
     {
       "source": 16,
-      "target": 34
-    },
-    {
-      "source": 16,
-      "target": 35
-    },
-    {
-      "source": 17,
-      "target": 30
+      "target": 33
     },
     {
       "source": 16,
       "target": 17
     },
     {
-      "source": 17,
-      "target": 20
-    },
-    {
-      "source": 17,
-      "target": 24
-    },
-    {
-      "source": 17,
-      "target": 33
-    },
-    {
-      "source": 17,
-      "target": 34
-    },
-    {
-      "source": 18,
-      "target": 30
-    },
-    {
-      "source": 18,
-      "target": 20
-    },
-    {
-      "source": 18,
+      "source": 16,
       "target": 22
-    },
-    {
-      "source": 18,
-      "target": 24
-    },
-    {
-      "source": 18,
-      "target": 26
-    },
-    {
-      "source": 19,
-      "target": 30
-    },
-    {
-      "source": 19,
-      "target": 20
-    },
-    {
-      "source": 19,
-      "target": 21
-    },
-    {
-      "source": 19,
-      "target": 22
-    },
-    {
-      "source": 19,
-      "target": 24
-    },
-    {
-      "source": 19,
-      "target": 26
-    },
-    {
-      "source": 19,
-      "target": 33
-    },
-    {
-      "source": 20,
-      "target": 30
-    },
-    {
-      "source": 20,
-      "target": 24
-    },
-    {
-      "source": 20,
-      "target": 26
-    },
-    {
-      "source": 20,
-      "target": 34
-    },
-    {
-      "source": 21,
-      "target": 30
-    },
-    {
-      "source": 21,
-      "target": 24
-    },
-    {
-      "source": 21,
-      "target": 26
-    },
-    {
-      "source": 21,
-      "target": 33
-    },
-    {
-      "source": 22,
-      "target": 30
-    },
-    {
-      "source": 20,
-      "target": 22
-    },
-    {
-      "source": 21,
-      "target": 22
-    },
-    {
-      "source": 22,
-      "target": 24
-    },
-    {
-      "source": 22,
-      "target": 26
-    },
-    {
-      "source": 22,
-      "target": 34
-    },
-    {
-      "source": 13,
-      "target": 23
-    },
-    {
-      "source": 23,
-      "target": 30
     },
     {
       "source": 16,
+      "target": 27
+    },
+    {
+      "source": 16,
+      "target": 29
+    },
+    {
+      "source": 16,
+      "target": 36
+    },
+    {
+      "source": 16,
+      "target": 39
+    },
+    {
+      "source": 17,
+      "target": 33
+    },
+    {
+      "source": 17,
+      "target": 18
+    },
+    {
+      "source": 17,
       "target": 23
+    },
+    {
+      "source": 17,
+      "target": 27
+    },
+    {
+      "source": 17,
+      "target": 28
+    },
+    {
+      "source": 17,
+      "target": 29
+    },
+    {
+      "source": 17,
+      "target": 41
+    },
+    {
+      "source": 18,
+      "target": 33
+    },
+    {
+      "source": 16,
+      "target": 18
+    },
+    {
+      "source": 18,
+      "target": 20
+    },
+    {
+      "source": 18,
+      "target": 21
+    },
+    {
+      "source": 18,
+      "target": 22
     },
     {
       "source": 18,
       "target": 23
     },
     {
+      "source": 18,
+      "target": 24
+    },
+    {
+      "source": 18,
+      "target": 25
+    },
+    {
+      "source": 18,
+      "target": 27
+    },
+    {
+      "source": 18,
+      "target": 28
+    },
+    {
+      "source": 18,
+      "target": 29
+    },
+    {
+      "source": 18,
+      "target": 34
+    },
+    {
+      "source": 18,
+      "target": 36
+    },
+    {
+      "source": 18,
+      "target": 38
+    },
+    {
+      "source": 18,
+      "target": 39
+    },
+    {
+      "source": 18,
+      "target": 40
+    },
+    {
+      "source": 18,
+      "target": 41
+    },
+    {
+      "source": 19,
+      "target": 33
+    },
+    {
+      "source": 17,
+      "target": 19
+    },
+    {
+      "source": 18,
+      "target": 19
+    },
+    {
+      "source": 19,
+      "target": 22
+    },
+    {
+      "source": 19,
+      "target": 27
+    },
+    {
+      "source": 19,
+      "target": 37
+    },
+    {
+      "source": 19,
+      "target": 38
+    },
+    {
+      "source": 20,
+      "target": 33
+    },
+    {
+      "source": 17,
+      "target": 20
+    },
+    {
+      "source": 20,
+      "target": 22
+    },
+    {
+      "source": 20,
+      "target": 25
+    },
+    {
+      "source": 20,
+      "target": 27
+    },
+    {
+      "source": 20,
+      "target": 29
+    },
+    {
       "source": 21,
+      "target": 33
+    },
+    {
+      "source": 17,
+      "target": 21
+    },
+    {
+      "source": 21,
+      "target": 22
+    },
+    {
+      "source": 21,
+      "target": 24
+    },
+    {
+      "source": 21,
+      "target": 25
+    },
+    {
+      "source": 21,
+      "target": 27
+    },
+    {
+      "source": 21,
+      "target": 29
+    },
+    {
+      "source": 21,
+      "target": 37
+    },
+    {
+      "source": 22,
+      "target": 33
+    },
+    {
+      "source": 17,
+      "target": 22
+    },
+    {
+      "source": 22,
+      "target": 27
+    },
+    {
+      "source": 22,
+      "target": 29
+    },
+    {
+      "source": 22,
+      "target": 38
+    },
+    {
+      "source": 23,
+      "target": 33
+    },
+    {
+      "source": 22,
       "target": 23
     },
     {
       "source": 23,
+      "target": 27
+    },
+    {
+      "source": 23,
+      "target": 29
+    },
+    {
+      "source": 23,
+      "target": 41
+    },
+    {
+      "source": 24,
+      "target": 33
+    },
+    {
+      "source": 17,
       "target": 24
     },
     {
-      "source": 23,
-      "target": 25
+      "source": 24,
+      "target": 27
     },
     {
-      "source": 23,
-      "target": 26
+      "source": 24,
+      "target": 29
     },
     {
-      "source": 23,
-      "target": 31
+      "source": 24,
+      "target": 37
     },
     {
-      "source": 23,
-      "target": 32
-    },
-    {
-      "source": 23,
+      "source": 25,
       "target": 33
     },
     {
-      "source": 23,
-      "target": 34
+      "source": 17,
+      "target": 25
     },
     {
-      "source": 23,
-      "target": 35
-    },
-    {
-      "source": 23,
-      "target": 36
-    },
-    {
-      "source": 24,
-      "target": 30
-    },
-    {
-      "source": 24,
+      "source": 22,
       "target": 25
     },
     {
       "source": 24,
-      "target": 26
-    },
-    {
-      "source": 24,
-      "target": 31
-    },
-    {
-      "source": 24,
-      "target": 32
-    },
-    {
-      "source": 24,
-      "target": 33
-    },
-    {
-      "source": 24,
-      "target": 34
-    },
-    {
-      "source": 24,
-      "target": 35
-    },
-    {
-      "source": 24,
-      "target": 36
-    },
-    {
-      "source": 2,
       "target": 25
     },
     {
       "source": 25,
-      "target": 30
+      "target": 27
+    },
+    {
+      "source": 25,
+      "target": 29
+    },
+    {
+      "source": 25,
+      "target": 38
+    },
+    {
+      "source": 13,
+      "target": 26
+    },
+    {
+      "source": 26,
+      "target": 33
+    },
+    {
+      "source": 17,
+      "target": 26
+    },
+    {
+      "source": 18,
+      "target": 26
+    },
+    {
+      "source": 20,
+      "target": 26
+    },
+    {
+      "source": 22,
+      "target": 26
+    },
+    {
+      "source": 24,
+      "target": 26
     },
     {
       "source": 25,
@@ -904,126 +1018,194 @@ const GRAPH = {
     },
     {
       "source": 26,
-      "target": 30
+      "target": 27
     },
     {
-      "source": 1,
+      "source": 26,
       "target": 28
     },
     {
-      "source": 24,
+      "source": 26,
+      "target": 29
+    },
+    {
+      "source": 26,
+      "target": 34
+    },
+    {
+      "source": 26,
+      "target": 35
+    },
+    {
+      "source": 26,
+      "target": 36
+    },
+    {
+      "source": 26,
+      "target": 37
+    },
+    {
+      "source": 26,
+      "target": 38
+    },
+    {
+      "source": 26,
+      "target": 39
+    },
+    {
+      "source": 26,
+      "target": 40
+    },
+    {
+      "source": 26,
+      "target": 41
+    },
+    {
+      "source": 27,
+      "target": 33
+    },
+    {
+      "source": 27,
+      "target": 28
+    },
+    {
+      "source": 27,
+      "target": 29
+    },
+    {
+      "source": 27,
+      "target": 34
+    },
+    {
+      "source": 27,
+      "target": 35
+    },
+    {
+      "source": 27,
+      "target": 36
+    },
+    {
+      "source": 27,
+      "target": 37
+    },
+    {
+      "source": 27,
+      "target": 38
+    },
+    {
+      "source": 27,
+      "target": 39
+    },
+    {
+      "source": 27,
+      "target": 40
+    },
+    {
+      "source": 27,
+      "target": 41
+    },
+    {
+      "source": 27,
+      "target": 42
+    },
+    {
+      "source": 2,
       "target": 28
     },
     {
       "source": 28,
+      "target": 33
+    },
+    {
+      "source": 23,
+      "target": 28
+    },
+    {
+      "source": 28,
+      "target": 29
+    },
+    {
+      "source": 29,
+      "target": 33
+    },
+    {
+      "source": 1,
+      "target": 31
+    },
+    {
+      "source": 27,
+      "target": 31
+    },
+    {
+      "source": 31,
+      "target": 38
+    },
+    {
+      "source": 32,
+      "target": 33
+    },
+    {
+      "source": 27,
+      "target": 32
+    },
+    {
+      "source": 29,
+      "target": 32
+    },
+    {
+      "source": 33,
+      "target": 34
+    },
+    {
+      "source": 33,
+      "target": 38
+    },
+    {
+      "source": 17,
+      "target": 34
+    },
+    {
+      "source": 19,
+      "target": 34
+    },
+    {
+      "source": 21,
+      "target": 34
+    },
+    {
+      "source": 24,
+      "target": 34
+    },
+    {
+      "source": 25,
       "target": 34
     },
     {
       "source": 29,
-      "target": 30
-    },
-    {
-      "source": 24,
-      "target": 29
-    },
-    {
-      "source": 26,
-      "target": 29
-    },
-    {
-      "source": 30,
-      "target": 31
-    },
-    {
-      "source": 30,
       "target": 34
+    },
+    {
+      "source": 34,
+      "target": 37
+    },
+    {
+      "source": 34,
+      "target": 38
+    },
+    {
+      "source": 34,
+      "target": 41
+    },
+    {
+      "source": 33,
+      "target": 35
     },
     {
       "source": 17,
-      "target": 31
-    },
-    {
-      "source": 19,
-      "target": 31
-    },
-    {
-      "source": 21,
-      "target": 31
+      "target": 35
     },
     {
       "source": 22,
-      "target": 31
-    },
-    {
-      "source": 26,
-      "target": 31
-    },
-    {
-      "source": 31,
-      "target": 33
-    },
-    {
-      "source": 31,
-      "target": 34
-    },
-    {
-      "source": 31,
-      "target": 36
-    },
-    {
-      "source": 30,
-      "target": 32
-    },
-    {
-      "source": 18,
-      "target": 32
-    },
-    {
-      "source": 20,
-      "target": 32
-    },
-    {
-      "source": 26,
-      "target": 32
-    },
-    {
-      "source": 30,
-      "target": 33
-    },
-    {
-      "source": 16,
-      "target": 33
-    },
-    {
-      "source": 20,
-      "target": 33
-    },
-    {
-      "source": 14,
-      "target": 34
-    },
-    {
-      "source": 32,
-      "target": 34
-    },
-    {
-      "source": 1,
-      "target": 35
-    },
-    {
-      "source": 2,
-      "target": 35
-    },
-    {
-      "source": 30,
-      "target": 35
-    },
-    {
-      "source": 26,
-      "target": 35
-    },
-    {
-      "source": 32,
       "target": 35
     },
     {
@@ -1031,8 +1213,136 @@ const GRAPH = {
       "target": 35
     },
     {
-      "source": 30,
+      "source": 35,
       "target": 36
+    },
+    {
+      "source": 33,
+      "target": 36
+    },
+    {
+      "source": 17,
+      "target": 36
+    },
+    {
+      "source": 20,
+      "target": 36
+    },
+    {
+      "source": 22,
+      "target": 36
+    },
+    {
+      "source": 23,
+      "target": 36
+    },
+    {
+      "source": 29,
+      "target": 36
+    },
+    {
+      "source": 33,
+      "target": 37
+    },
+    {
+      "source": 17,
+      "target": 37
+    },
+    {
+      "source": 18,
+      "target": 37
+    },
+    {
+      "source": 22,
+      "target": 37
+    },
+    {
+      "source": 14,
+      "target": 38
+    },
+    {
+      "source": 17,
+      "target": 38
+    },
+    {
+      "source": 36,
+      "target": 38
+    },
+    {
+      "source": 33,
+      "target": 39
+    },
+    {
+      "source": 17,
+      "target": 39
+    },
+    {
+      "source": 29,
+      "target": 39
+    },
+    {
+      "source": 36,
+      "target": 39
+    },
+    {
+      "source": 1,
+      "target": 40
+    },
+    {
+      "source": 2,
+      "target": 40
+    },
+    {
+      "source": 33,
+      "target": 40
+    },
+    {
+      "source": 17,
+      "target": 40
+    },
+    {
+      "source": 29,
+      "target": 40
+    },
+    {
+      "source": 36,
+      "target": 40
+    },
+    {
+      "source": 38,
+      "target": 40
+    },
+    {
+      "source": 39,
+      "target": 40
+    },
+    {
+      "source": 33,
+      "target": 41
+    },
+    {
+      "source": 33,
+      "target": 42
+    },
+    {
+      "source": 17,
+      "target": 42
+    },
+    {
+      "source": 34,
+      "target": 42
+    },
+    {
+      "source": 38,
+      "target": 42
+    },
+    {
+      "source": 40,
+      "target": 42
+    },
+    {
+      "source": 41,
+      "target": 42
     }
   ]
 };

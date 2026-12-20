@@ -1,0 +1,163 @@
+use_default_settings: true
+
+general:
+  instance_name: "NEXUS Private SearXNG"
+  contact_url: "mailto:admin@nexus.local"
+  privacypolicy_url: false
+  donation_url: false
+
+server:
+  port: 8080
+  bind_address: "0.0.0.0"
+  secret_key: "nexus-searxng-private-2026-change-in-production"
+  limiter: false
+  image_proxy: true
+
+redis:
+  enabled: false
+
+search:
+  safe_search: 1
+  autocomplete: "duckduckgo"
+  default_lang: "en"
+  # The json format is off by default (it exists to stop public instances from
+  # being scraped). NEXUS needs it: without it /search?format=json answers
+  # HTTP 403 while the html search page still works.
+  formats:
+    - html
+    - json
+  languages:
+    - en
+    - es
+    - fr
+    - de
+    - it
+    - pt
+    - ru
+    - zh
+    - ja
+  categories:
+    general:
+      engines:
+        - duckduckgo
+        - bing
+        - brave
+        - google cse
+        - startpage
+        - qwant
+        - mojeek
+        - wikipedia
+        - arxiv
+        - pubmed
+    images:
+      engines:
+        - duckduckgo
+        - bing
+        - google
+    videos:
+      engines:
+        - duckduckgo
+        - bing
+        - google
+    news:
+      engines:
+        - duckduckgo
+        - bing
+        - google
+        - brave
+    science:
+      engines:
+        - pubmed
+        - arxiv
+    files:
+      engines:
+        - google
+        - bing
+    it:
+      engines:
+        - github
+        - gitlab
+        - duckduckgo
+
+engines:
+  # `use_default_settings` merges by engine name, and the shipped defaults
+  # disable some of the engines we want (bing, google, qwant) or mark them
+  # inactive (startpage, mojeek). Both flags are therefore set explicitly.
+  - name: duckduckgo
+    engine: duckduckgo
+    shortcut: dduck
+    disabled: false
+    inactive: false
+  - name: bing
+    engine: bing
+    shortcut: bing
+    disabled: false
+    inactive: false
+  - name: brave
+    engine: brave
+    shortcut: brave
+    disabled: false
+    inactive: false
+  - name: google cse
+    engine: google_cse
+    shortcut: goc
+    disabled: false
+    inactive: false
+  - name: startpage
+    engine: startpage
+    shortcut: sp
+    disabled: false
+    inactive: false
+  - name: qwant
+    engine: qwant
+    shortcut: qw
+    disabled: false
+    inactive: false
+  - name: mojeek
+    engine: mojeek
+    shortcut: mjk
+    disabled: false
+    inactive: false
+  - name: wikipedia
+    engine: wikipedia
+    shortcut: wp
+    disabled: false
+    inactive: false
+  - name: arxiv
+    engine: arxiv
+    shortcut: arx
+    disabled: false
+    inactive: false
+  - name: pubmed
+    engine: pubmed
+    shortcut: pub
+    disabled: false
+    inactive: false
+  # Engines inherited from the default settings that do not load (or time out)
+  # in this image. Disabling them keeps the startup log readable.
+  - name: ahmia
+    engine: ahmia
+    disabled: true
+  - name: torch
+    engine: torch
+    disabled: true
+  - name: wikidata
+    engine: wikidata
+    disabled: true
+  - name: openstreetmap
+    engine: openstreetmap
+    disabled: true
+
+ui:
+  default_locale: "en"
+  default_theme: simple
+  center_alignment: false
+  results_on_new_tab: false
+  query_in_title: true
+
+brand:
+  # These are url strings in this SearXNG version - booleans are rejected by
+  # the schema. Empty strings hide the corresponding footer links.
+  issue_url: ""
+  docs_url: ""
+  public_instances: ""

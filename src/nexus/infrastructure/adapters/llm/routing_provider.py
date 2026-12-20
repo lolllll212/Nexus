@@ -91,6 +91,8 @@ class OllamaProvider(LLMProvider):
         temperature: float = 0.7,
         max_tokens: int | None = None,
         tools: list[dict] | None = None,
+        *,
+        response_format: dict | None = None,
     ) -> str:
         payload: dict[str, Any] = {
             "model": self.model,
@@ -100,6 +102,10 @@ class OllamaProvider(LLMProvider):
         }
         if max_tokens is not None:
             payload["options"]["num_predict"] = max_tokens
+        if response_format:
+            # Ollama's JSON mode expects "format": "json"; schema objects are
+            # passed through as-is when the server supports them.
+            payload["format"] = response_format.get("json_schema", {}).get("schema") or "json"
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 r = await client.post(f"{self.base_url}/api/chat", json=payload)
@@ -436,6 +442,10 @@ class RoutingProvider(LLMProvider):
             provider is not None and bool(getattr(provider, "supports_native_tool_calls", False))
             for provider in [self.primary, self.local, self.local_high, self.local_low]
         )
+        self.supports_json_mode = any(
+            provider is not None and bool(getattr(provider, "supports_json_mode", False))
+            for provider in [self.primary, self.local, self.local_high, self.local_low]
+        )
 
     def _log_route(
         self,
@@ -522,6 +532,8 @@ class RoutingProvider(LLMProvider):
         temperature: float = 0.7,
         max_tokens: int | None = None,
         tools: list[dict] | None = None,
+        *,
+        response_format: dict | None = None,
     ) -> str:
         full_text = "\n".join(m.get("content", "") for m in messages)
         if self.force_route:
@@ -537,9 +549,14 @@ class RoutingProvider(LLMProvider):
             # Local tiers degrade (timeout, dead server) instead of raising;
             # the caller falls through to the next hop.
             try:
-                return await provider.complete(
-                    messages, temperature=temperature, max_tokens=max_tokens, tools=tools
-                )
+                kwargs: dict[str, Any] = {
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                    "tools": tools,
+                }
+                if response_format and getattr(provider, "supports_json_mode", False):
+                    kwargs["response_format"] = response_format
+                return await provider.complete(messages, **kwargs)
             except Exception:
                 return ""
 
@@ -681,9 +698,9 @@ class TokenBudgetMiddleware(LLMProvider):
         self.spend: int = 0
         self.supports_native_tool_calls = bool(
             getattr(self.inner, "supports_native_tool_calls", False)
-        ) or bool(
-            self.fallback is not None
-            and getattr(self.fallback, "supports_native_tool_calls", False)
+        ) or bool(self.fallback is not None and getattr(self.fallback, "supports_native_tool_calls", False))
+        self.supports_json_mode = bool(getattr(self.inner, "supports_json_mode", False)) or bool(
+            self.fallback is not None and getattr(self.fallback, "supports_json_mode", False)
         )
 
     def _load(self) -> dict[str, Any]:
@@ -723,6 +740,8 @@ class TokenBudgetMiddleware(LLMProvider):
         temperature: float = 0.7,
         max_tokens: int | None = None,
         tools: list[dict] | None = None,
+        *,
+        response_format: dict | None = None,
     ) -> str:
         incoming = sum(estimate_tokens(m.get("content", "")) for m in messages)
         provider = self.inner
@@ -732,12 +751,21 @@ class TokenBudgetMiddleware(LLMProvider):
                 return ""
             provider = self.fallback
             routed = "local-budget"
-        reply = await provider.complete(messages, temperature=temperature, max_tokens=max_tokens, tools=tools)
+
+        async def _call(target: LLMProvider) -> str:
+            kwargs: dict[str, Any] = {
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "tools": tools,
+            }
+            if response_format and getattr(target, "supports_json_mode", False):
+                kwargs["response_format"] = response_format
+            return await target.complete(messages, **kwargs)
+
+        reply = await _call(provider)
         self._record(incoming + estimate_tokens(reply))
         if not reply and routed == "primary" and self.fallback is not None:
-            reply = await self.fallback.complete(
-                messages, temperature=temperature, max_tokens=max_tokens, tools=tools
-            )
+            reply = await _call(self.fallback)
             if reply:
                 self._record(estimate_tokens(reply))
         return reply

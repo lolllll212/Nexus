@@ -28,8 +28,22 @@ def _build_live_runner() -> EvalRunner:
     model = os.getenv("NEXUS_EVAL_MODEL") or "qwen2.5-coder-7b-instruct"
     api_key = os.getenv("NEXUS_EVAL_API_KEY") or "local-no-key"
 
+    if not base_url:
+        raise SystemExit(
+            "no eval endpoint: set NEXUS_EVAL_BASE_URL or NEXUS_LLM_BASE_URL "
+            "to a live OpenAI-compatible server"
+        )
+
+    # An eval that grades simulated answers is worthless, so force the plain
+    # OpenAI-compatible provider. The NIM adapter substitutes a canned
+    # `_simulated_response()` on timeout/connection errors, which would let a
+    # dead backend "pass" cases. Routing is disabled for the same reason: the
+    # eval measures one named model, not whatever the router would pick.
+    os.environ["NEXUS_MODEL_ROUTING"] = "0"
+
     config = Config(
         infra_backend="memory",
+        llm_provider="openai-compatible",
         llm_base_url=base_url,
         llm_model=model,
         openai_api_key=api_key,
@@ -62,6 +76,13 @@ async def _run(root: Path, min_pass_rate: float = 0.0) -> tuple[EvalRunner, Path
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Model answers contain non-ASCII text (currency symbols, CJK, emoji) and
+    # the Windows console defaults to cp1252, which cannot encode them.
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
+
     parser = argparse.ArgumentParser(
         prog="python -m nexus.eval", description="Run the NEXUS golden-set eval against a live LLM."
     )

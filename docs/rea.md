@@ -64,6 +64,38 @@ node vendor/rea/scripts/rea.mjs analyze-javascript-application /path/to/app --js
 Native deep analysis (Hopper / Ghidra / IDA) and other providers are optional and
 configured separately; static JavaScript and .NET inspection need no extra engine.
 
+## Agent tool surfaces
+
+NEXUS exposes REA to the ReAct agent two ways:
+
+- **`rea`** — the read-only CLI commands, with a file-write argument guard.
+- **`rea_mcp`** — the full 207-tool MCP catalog, including the CDP browser
+  surfaces the CLI list omits: `list_browser_targets`, `inspect_web_page`,
+  `analyze_web_bundle`, `observe_web_session`, `discover_webmcp_tools`,
+  `capture_web_screenshot`, `compare_web_captures`, `compare_web_screenshots`.
+  Omit `tool` to list the catalog (`query` filters it). Tools that write files,
+  drive processes or change the analysed target require
+  `allow_mutation=true`; read-only inspection does not.
+
+```json
+{"tool_id": "rea_mcp", "params": {"tool": "list_browser_targets", "arguments": {"cdp_endpoint": "http://127.0.0.1:9222"}}}
+```
+
+## Seeing local dev servers
+
+`inspect_local_web` handles `http://127.0.0.1:5173` style URLs without a debug
+port. It fetches the page, renders it in headless Chrome/Edge/Chromium when one
+is installed (so Vite/Next client-rendered content appears), and returns HTTP
+status, title, headings, readable text, links, form controls, framework hints,
+and an optional viewport screenshot saved to a temp path:
+
+```json
+{"tool_id": "inspect_local_web", "params": {"url": "http://127.0.0.1:5173/", "screenshot": true}}
+```
+
+It only accepts loopback hosts; public URLs stay on `web_fetch`'s SSRF-guarded
+path.
+
 ## Agent skill
 
 REA's user-facing skill — `reverse-engineer-anything` — is installed at

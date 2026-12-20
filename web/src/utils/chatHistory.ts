@@ -431,6 +431,66 @@ export async function appendChatMessages(
   }
 }
 
+export interface RewindChatSessionOptions {
+  /** Drop this message and everything after it. */
+  messageId?: string;
+  /** Keep only the first N messages. */
+  keep?: number;
+}
+
+/**
+ * Drop the tail of a stored conversation.
+ *
+ * Editing or retracting a prompt must remove the retracted turns from history
+ * too, otherwise reopening the conversation resurrects the answers the operator
+ * just discarded.
+ */
+export async function rewindChatSession(
+  sessionId: string,
+  options: RewindChatSessionOptions,
+): Promise<ChatSessionResult> {
+  try {
+    const raw = await nexusJson<unknown>(
+      `/api/history/sessions/${encodeURIComponent(sessionId)}/rewind`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ message_id: options.messageId, keep: options.keep }),
+      },
+    );
+    const session = normalizeSessionRecord(raw);
+    if (session) {
+      cacheChatSession(session);
+      return { session, source: 'backend' };
+    }
+    throw new Error('History API returned an invalid session.');
+  } catch {
+    return { session: rewindLocalMessages(sessionId, options), source: 'local' };
+  }
+}
+
+function rewindLocalMessages(
+  sessionId: string,
+  options: RewindChatSessionOptions,
+): ChatSessionRecord | null {
+  const sessions = readLocalSessions();
+  const session = sessions[sessionId];
+  if (!session) return null;
+
+  let cut = session.messages.length;
+  if (typeof options.keep === 'number') {
+    cut = Math.max(0, Math.min(options.keep, cut));
+  } else if (options.messageId) {
+    const index = session.messages.findIndex((message) => message.id === options.messageId);
+    if (index < 0) return session;
+    cut = index;
+  }
+  session.messages = session.messages.slice(0, cut);
+  session.updated_at = nowIso();
+  sessions[sessionId] = session;
+  writeLocalSessions(sessions);
+  return session;
+}
+
 export async function renameChatSession(
   sessionId: string,
   title: string,
@@ -509,6 +569,18 @@ function timestampForStorage(timestamp: string): string {
   // true ISO values and replace display-only values with the sync time.
   if (/^\d{4}-\d{2}-\d{2}T/.test(timestamp)) return timestamp;
   return nowIso();
+}
+
+/**
+ * The boot greeting is local chrome, never a stored turn.
+ *
+ * The composer controller and the workspace both need this rule: the workspace
+ * hides the greeting, and the controller must exclude it when it maps a visible
+ * message position onto the stored transcript.
+ */
+export function isWelcomeMessage(message: ConversationalMessage): boolean {
+  const id = String(message.id || '');
+  return id.startsWith('init-') || id.startsWith('chat-init-') || Boolean(message.toolsUsed?.includes('system_boot'));
 }
 
 export function conversationalToStored(

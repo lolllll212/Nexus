@@ -1,0 +1,62 @@
+import json
+import urllib.request
+
+API_KEY = 'sk-local-dev'
+BASE_URL = 'http://127.0.0.1:8000'
+
+payload = {
+    'message': 'Create a Python file called greeting.py that prints "Hello from NEXUS!"',
+    'mode': 'coding',
+    'stream': True,
+    'effort': 'balanced',
+    'extended_thinking': False,
+    'deep_research': False,
+    'artifacts': True,
+}
+req = urllib.request.Request(
+    f'{BASE_URL}/v1/chat/stream',
+    data=json.dumps(payload).encode(),
+    headers={
+        'Authorization': f'Bearer {API_KEY}',
+        'Content-Type': 'application/json',
+        'Accept': 'text/event-stream',
+    },
+)
+print('Sending request...')
+try:
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        for line in resp:
+            line = line.decode('utf-8', errors='replace').strip()
+            if not line.startswith('data: '):
+                continue
+            data = line[6:]
+            if data == '[DONE]':
+                break
+            try:
+                ev = json.loads(data)
+            except json.JSONDecodeError:
+                continue
+            t = ev.get('type', '?')
+            if t == 'start':
+                model = ev.get('model')
+                print('[start] model=' + str(model))
+            elif t == 'thought':
+                c = ev.get('content', '')
+                print('[thought] ' + c[:500].encode('ascii', 'ignore').decode())
+            elif t == 'tool_call':
+                tool_id = ev.get('tool_id')
+                params = json.dumps(ev.get('params', {}))[:500].encode('ascii', 'ignore').decode()
+                print('[tool_call] ' + str(tool_id) + ' params=' + params)
+            elif t == 'observation':
+                c = ev.get('content', '')
+                print('[observation] ' + c[:500].encode('ascii', 'ignore').decode())
+            elif t == 'answer':
+                answer = ev.get('content', '')
+                print('[answer] ' + answer[:800].encode('ascii', 'ignore').decode())
+            elif t == 'done':
+                print('[done]')
+                break
+            elif t == 'error':
+                print('[error] ' + str(ev.get('content')))
+except Exception as e:
+    print('ERROR: ' + str(e))

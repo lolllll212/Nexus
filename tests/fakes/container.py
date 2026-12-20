@@ -10,6 +10,7 @@ from nexus.application.autonomy.goals import (
     ApproveGoalUseCase,
     AutonomyLoopUseCase,
     CancelGoalUseCase,
+    CreateGoalFromProposalUseCase,
     CreateGoalUseCase,
     GetGoalUseCase,
     ListGoalsUseCase,
@@ -47,6 +48,7 @@ from nexus.infrastructure.adapters.autonomy.policy import DefaultAutonomyPolicy
 from nexus.infrastructure.adapters.observability.activity_feed import InMemoryActivityFeed
 from nexus.infrastructure.adapters.observability.observability import InMemoryMetrics
 from nexus.infrastructure.adapters.persistence.ai_feedback_store import AIFeedbackStore
+from nexus.infrastructure.adapters.persistence.autonomy_run_store import AutonomyRunStore
 from nexus.infrastructure.adapters.security.rate_limiter import SlidingWindowRateLimiter
 from nexus.infrastructure.adapters.security.secrets import EnvSecretStore
 from nexus.infrastructure.adapters.swarm.executor import SwarmAgentExecutor
@@ -114,11 +116,48 @@ class FakeContainer:
         from nexus.infrastructure.adapters.mcp.server import MCPServerAdapter
 
         self.mcp_server = MCPServerAdapter(container=self)
+
+        # The A2A routes read the card straight off the container. Without a
+        # card service every authenticated route sweep hit an AttributeError
+        # instead of returning the card.
+        from nexus.application.a2a.agent_card_service import AgentCardService
+
+        self.agent_card_service = AgentCardService()
+        self.agent_card_service.add_source(
+            {
+                "name": "nexus-core",
+                "description": "Nexus brain: chat, tools, graph memory, autonomy loops",
+                "url": "/v1",
+                "version": "1.0",
+                "capabilities": ["chat", "tools", "graph", "memory", "autonomy"],
+            }
+        )
         self.deployer = None
         self.executor = FakeExecutor()
         self.column_registry = FakeCorticalColumnRegistry()
         self.policy_store = FakeActionPolicyStore()
         self.goal_repo = InMemoryGoalRepository()
+        # Real in-memory adapters: the projects and prompts routes read these
+        # directly (not through a use case), so a missing attribute turned every
+        # sweep of those routes into a 500 instead of the 200/401 they expect.
+        from nexus.infrastructure.adapters.persistence.inmemory_project_repository import (
+            InMemoryProjectRepository,
+        )
+        from nexus.infrastructure.adapters.persistence.inmemory_prompt_store import (
+            InMemoryPromptStore,
+        )
+
+        self.project_repository = InMemoryProjectRepository()
+        self.prompt_store = InMemoryPromptStore()
+
+        # Durable transcript home used by SessionManager so a simulated
+        # "restart" in route tests still restores past messages.
+        from nexus.infrastructure.adapters.persistence.chat_history_store import (
+            ChatHistoryStore,
+        )
+
+        self.history_store = ChatHistoryStore(path=None)
+
         self.autonomy_policy = DefaultAutonomyPolicy(
             rate_limiter=self.rate_limiter, hourly_budget=0, allowlist=["tool_selfheal"]
         )
@@ -126,6 +165,7 @@ class FakeContainer:
         self.swarm_repo = InMemorySwarmRepository()
 
         self.ai_feedback_store = AIFeedbackStore(path=None)
+        self.autonomy_run_store = AutonomyRunStore(path=None)
         self.ai_guardrail_policy = GuardrailPolicy()
         self.ai_execution_config = {
             "quality_gate_enabled": True,
@@ -134,7 +174,7 @@ class FakeContainer:
             "default_effort": "auto",
         }
 
-        self.session_manager = SessionManager(self.working_memory)
+        self.session_manager = SessionManager(self.working_memory, conversation_store=self.history_store)
         self.process_message = ProcessMessageUseCase(
             llm=self.llm,
             memory_repo=self.memory_repo,
@@ -148,9 +188,7 @@ class FakeContainer:
             metrics=self.metrics,
             guardrail_policy=self.ai_guardrail_policy,
             quality_gate_enabled=self.ai_execution_config["quality_gate_enabled"],
-            native_tool_calling_enabled=self.ai_execution_config[
-                "native_tool_calling_enabled"
-            ],
+            native_tool_calling_enabled=self.ai_execution_config["native_tool_calling_enabled"],
             quality_max_repairs=self.ai_execution_config["quality_max_repairs"],
         )
         self.background_process_message = ProcessMessageUseCase(
@@ -166,9 +204,7 @@ class FakeContainer:
             metrics=self.metrics,
             guardrail_policy=self.ai_guardrail_policy,
             quality_gate_enabled=self.ai_execution_config["quality_gate_enabled"],
-            native_tool_calling_enabled=self.ai_execution_config[
-                "native_tool_calling_enabled"
-            ],
+            native_tool_calling_enabled=self.ai_execution_config["native_tool_calling_enabled"],
             quality_max_repairs=self.ai_execution_config["quality_max_repairs"],
         )
         self.entity_synthesis = EntitySynthesisUseCase(
@@ -203,6 +239,7 @@ class FakeContainer:
             tenant_id="default",
         )
         self.create_goal = CreateGoalUseCase(self.goal_repo)
+        self.create_goal_from_proposal = CreateGoalFromProposalUseCase(self.goal_repo, max_active=10)
         self.approve_goal = ApproveGoalUseCase(self.goal_repo)
         self.cancel_goal = CancelGoalUseCase(self.goal_repo)
         self.list_goals = ListGoalsUseCase(self.goal_repo)
@@ -212,6 +249,17 @@ class FakeContainer:
             self.autonomy_policy,
             CortexStepExecutor(self.background_process_message),
         )
+        # The autonomous goal pipeline needs an LLM-backed spec generator and a
+        # check runner, so it is not wired in the fake container. The routes
+        # return 503 when these are None; without the attributes they raised
+        # AttributeError and the whole route sweep saw a 500.
+        self.goal_screener = None
+        self.goal_shadow = None
+        self.goal_pivot = None
+        self.goal_check_runner = None
+        self.goal_evaluation_use_case = None
+        self.goal_generator = None
+        self.autonomous_goal_cycle = None
         self.register_agent = RegisterAgentUseCase(self.agent_repo)
         self.list_agents = ListAgentsUseCase(self.agent_repo)
         self.get_agent = GetAgentUseCase(self.agent_repo)

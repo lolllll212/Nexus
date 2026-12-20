@@ -14,6 +14,30 @@ from pathlib import Path
 
 from nexus.domain.ports.llm_provider import LLMProvider
 
+# Stable phrases from ProcessMessageUseCase._build_unavailable_fallback.
+# Every branch of that fallback contains "briefly unavailable"; the others
+# are defensive in case the templates are reworded. Kept as a set so adding
+# a phrase is a one-line change, and so a reworded fallback fails loudly
+# rather than silently resuming the inflated-quality behaviour.
+#
+# Two more degraded shapes are listed here:
+# - "auto-synthesized": the ReAct loop's own report when the model never
+#   produced a usable final answer. It reports what ran, not what the
+#   request asked for.
+# - "simulation)": the offline simulation provider's generic plan. It is a
+#   template, not an answer to the question.
+# Both used to grade as real answers, and a template that happens to contain
+# a golden keyword ("report" contains "port") could pass a case on its own.
+_DEGRADED_REPLY_MARKERS = (
+    "briefly unavailable",
+    "deterministic template",
+    "deterministic subcortex",
+    "nexus degraded-mode diagnostic",
+    "fallback path: deterministic",
+    "auto-synthesized",
+    "simulation)",
+)
+
 
 @dataclass
 class EvalCase:
@@ -382,9 +406,7 @@ class EvalRunner:
         quality_issues: list[str] = []
         for issue in quality.get("issues", [])[:20]:
             if isinstance(issue, dict):
-                quality_issues.append(
-                    str(issue.get("code") or issue.get("detail") or "quality_issue")
-                )
+                quality_issues.append(str(issue.get("code") or issue.get("detail") or "quality_issue"))
             else:
                 quality_issues.append(str(issue))
         execution_effort = str(execution.get("effective_effort", "") or "")
@@ -392,20 +414,25 @@ class EvalRunner:
         if case.min_quality_score > 0:
             # A numerically high but degraded report must not pass: the score
             # and the gate's own no-blocking-issues verdict are both required.
-            quality_ok = (
-                bool(quality)
-                and quality_passed
-                and quality_score >= case.min_quality_score
-            )
+            quality_ok = bool(quality) and quality_passed and quality_score >= case.min_quality_score
         effort_ok = case.expected_effort is None or execution_effort == case.expected_effort
 
         tools_ok = all(t in tools_called for t in case.expected_tools)
         answer_upper = answer.upper()
+        answer_lower = answer.lower()
         keywords_ok = all(k.upper() in answer_upper for k in case.expected_keywords)
         forbidden_ok = all(k.upper() not in answer_upper for k in case.forbidden_keywords)
 
         seq_ok, seq_missing = self._check_sequence(case.expected_tool_sequence, tools_called)
         forbidden_tools = {t for t in case.forbidden_tools if t in tools_called}
+
+        # A canned "engine unavailable" reply is not an answer. The quality
+        # scorer grades the fallback template's *format* at 100/100 because it
+        # is a well-formed response, so without this check a dead endpoint
+        # posts a high average quality while answering nothing. Every branch
+        # of ProcessMessageUseCase._build_unavailable_fallback contains
+        # "briefly unavailable", and none of them is a genuine refusal.
+        degraded_reply = any(marker in answer_lower for marker in _DEGRADED_REPLY_MARKERS)
 
         passed = (
             tools_ok
@@ -415,7 +442,14 @@ class EvalRunner:
             and not forbidden_tools
             and quality_ok
             and effort_ok
+            and not degraded_reply
         )
+        if degraded_reply:
+            # Zero the score the same way a genuinely failed answer is zeroed:
+            # a template that answers nothing must not contribute quality points.
+            quality_score = 0
+            quality_passed = False
+            quality_status = "degraded_reply"
         details = []
         if not tools_ok:
             details.append(f"Missing tools: {set(case.expected_tools) - set(tools_called)}")
@@ -438,6 +472,8 @@ class EvalRunner:
                 f"Effort mismatch: effective={execution_effort or '(none)'} "
                 f"expected={case.expected_effort}"
             )
+        if degraded_reply:
+            details.append("Degraded template reply - no real answer was produced")
 
         return EvalResult(
             case=case,
@@ -544,8 +580,7 @@ class EvalRunner:
                     "total": len(rows),
                     "passed": sum(1 for r in rows if r.passed),
                     "pass_rate": sum(1 for r in rows if r.passed) / max(len(rows), 1),
-                    "average_quality_score": sum(r.quality_score for r in rows)
-                    / max(len(rows), 1),
+                    "average_quality_score": sum(r.quality_score for r in rows) / max(len(rows), 1),
                 }
                 for category, rows in self.by_category().items()
             },
@@ -607,9 +642,7 @@ def write_report_json(
         "failed": sum(1 for r in results if not r.passed),
         "pass_rate": (sum(1 for r in results if r.passed) / len(results)) if results else 0.0,
         "min_pass_rate": min_pass_rate,
-        "average_quality_score": (
-            sum(r.quality_score for r in results) / len(results) if results else 0.0
-        ),
+        "average_quality_score": (sum(r.quality_score for r in results) / len(results) if results else 0.0),
         "average_duration_ms": (sum(r.duration_ms for r in results) // max(len(results), 1)),
         "results": [
             {
@@ -638,7 +671,9 @@ def write_report_json(
     payload["gate_reason"] = reason
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(payload, indent=2, sort_keys=True))
+    # Explicit UTF-8: model answers routinely contain currency symbols and
+    # non-ASCII text, and the Windows default (cp1252) cannot encode them.
+    out_path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
     return payload
 
 
@@ -669,7 +704,7 @@ def write_report_html(results: list[EvalResult], out_path: Path) -> None:
         f"<h2>{passed}/{len(results)} passed ({rate:.1%})</h2>"
         f"<table>{''.join(rows)}</table></body></html>"
     )
-    out_path.write_text(html)
+    out_path.write_text(html, encoding="utf-8")
 
 
 __all__ = [

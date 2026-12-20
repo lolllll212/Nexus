@@ -1,0 +1,524 @@
+# NEXUS Training Ecosystem - Safe Distributed Training
+# Run with: docker compose -f training/docker-compose.yml up
+
+services:
+  # ==========================================================================
+  # API Gateway - Entry point with rate limiting and auth
+  # ==========================================================================
+  api-gateway:
+    image: nginx:alpine
+    container_name: nexus-api-gateway
+    ports:
+      - "8000:80"
+      - "8443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./ssl:/etc/nginx/ssl:ro
+    networks:
+      - nexus-internal
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: '0.5'
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+      - /tmp
+
+  # ==========================================================================
+  # Safety Manager - Central safety orchestration
+  # ==========================================================================
+  safety-manager:
+    build:
+      context: .
+      dockerfile: training/Dockerfile.sandbox
+    container_name: nexus-safety-manager
+    environment:
+      - SAFETY_CONFIG=/workspace/config/safety.yaml
+      - PYTHONPATH=/workspace
+    volumes:
+      - ./training:/workspace/training:ro
+      - ./src:/workspace/src:ro
+      - ./config:/workspace/config:ro
+      - nexus-workspace:/workspace/workspace:rw
+      - nexus-data:/data:rw
+      - nexus-logs:/logs:rw
+    networks:
+      - nexus-internal
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: '1.0'
+        reservations:
+          memory: 256M
+          cpus: '0.5'
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    user: "1000:1000"
+    depends_on:
+      - redis
+      - postgres
+
+  # ==========================================================================
+  # Redis - Coordination and caching
+  # ==========================================================================
+  redis:
+    image: redis:7-alpine
+    container_name: nexus-redis
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - nexus-redis-data:/data
+    networks:
+      - nexus-internal
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: '0.5'
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+
+  # ==========================================================================
+  # PostgreSQL - Persistent storage
+  # ==========================================================================
+  postgres:
+    image: postgres:15-alpine
+    container_name: nexus-postgres
+    environment:
+      POSTGRES_DB: nexus
+      POSTGRES_USER: nexus
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    volumes:
+      - nexus-postgres-data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - nexus-internal
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: '1.0'
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETGID
+      - SETUID
+
+  # ==========================================================================
+  # Training Workers - Scalable training fleet
+  # ==========================================================================
+  training-worker-1:
+    build:
+      context: .
+      dockerfile: training/Dockerfile.sandbox
+    container_name: nexus-training-worker-1
+    environment:
+      - WORKER_ID=1
+      - PYTHONPATH=/workspace
+      - SAFETY_CONFIG=/workspace/config/safety.yaml
+    volumes:
+      - ./training:/workspace/training:ro
+      - ./src:/workspace/src:ro
+      - ./config:/workspace/config:ro
+      - nexus-workspace:/workspace/workspace:rw
+      - nexus-data:/data:rw
+      - nexus-logs:/logs:rw
+    networks:
+      - nexus-internal
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+          cpus: '2.0'
+        reservations:
+          memory: 2G
+          cpus: '1.0'
+      restart_policy:
+        condition: on-failure
+        delay: 10s
+        max_attempts: 3
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    user: "1000:1000"
+    depends_on:
+      - safety-manager
+      - redis
+      - postgres
+
+  training-worker-2:
+    extends: training-worker-1
+    container_name: nexus-training-worker-2
+    environment:
+      - WORKER_ID=2
+      - PYTHONPATH=/workspace
+      - SAFETY_CONFIG=/workspace/config/safety.yaml
+
+  training-worker-3:
+    extends: training-worker-1
+    container_name: nexus-training-worker-3
+    environment:
+      - WORKER_ID=3
+      - PYTHONPATH=/workspace
+      - SAFETY_CONFIG=/workspace/config/safety.yaml
+
+  # ==========================================================================
+  # Model Registry - Model versioning and serving
+  # ==========================================================================
+  model-registry:
+    image: mlflow/mlflow:2.8.0
+    container_name: nexus-model-registry
+    command: mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri postgresql://nexus:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/nexus --default-artifact-root s3://nexus-models/
+    environment:
+      - MLFLOW_TRACKING_URI=postgresql://nexus:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/nexus
+      - AWS_ACCESS_KEY_ID_FILE=/run/secrets/minio_access_key
+      - AWS_SECRET_ACCESS_KEY_FILE=/run/secrets/minio_secret_key
+      - MLFLOW_S3_ENDPOINT_URL=http://minio:9000
+    volumes:
+      - nexus-mlflow:/mlflow
+    networks:
+      - nexus-internal
+    ports:
+      - "5000:5000"
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: '1.0'
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - postgres
+      - minio
+
+  # ==========================================================================
+  # MinIO - Model artifact storage
+  # ==========================================================================
+  minio:
+    image: minio/minio:latest
+    container_name: nexus-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER_FILE: /run/secrets/minio_access_key
+      MINIO_ROOT_PASSWORD_FILE: /run/secrets/minio_secret_key
+    volumes:
+      - nexus-minio-data:/data
+    networks:
+      - nexus-internal
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: '1.0'
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+  # ==========================================================================
+  # Prometheus - Metrics collection
+  # ==========================================================================
+  prometheus:
+    image: prom/prometheus:v2.47.0
+    container_name: nexus-prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=30d'
+      - '--web.enable-lifecycle'
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - nexus-prometheus-data:/prometheus
+    networks:
+      - nexus-internal
+    ports:
+      - "9090:9090"
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: '1.0'
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+
+  # ==========================================================================
+  # Grafana - Visualization
+  # ==========================================================================
+  grafana:
+    image: grafana/grafana:10.1.0
+    container_name: nexus-grafana
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD_FILE=/run/secrets/grafana_password
+      - GF_INSTALL_PLUGINS=grafana-piechart-panel
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - nexus-grafana-data:/var/lib/grafana
+    networks:
+      - nexus-internal
+    ports:
+      - "3000:3000"
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: '0.5'
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - prometheus
+
+  # ==========================================================================
+  # Alertmanager - Alerting
+  # ==========================================================================
+  alertmanager:
+    image: prom/alertmanager:v0.26.0
+    container_name: nexus-alertmanager
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+      - '--storage.path=/alertmanager'
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - nexus-alertmanager-data:/alertmanager
+    networks:
+      - nexus-internal
+    ports:
+      - "9093:9093"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+  # ==========================================================================
+  # Loki - Log aggregation
+  # ==========================================================================
+  loki:
+    image: grafana/loki:2.9.0
+    container_name: nexus-loki
+    command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - ./loki/loki-config.yaml:/etc/loki/local-config.yaml:ro
+      - nexus-loki-data:/loki
+    networks:
+      - nexus-internal
+    ports:
+      - "3100:3100"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+  # ==========================================================================
+  # Promtail - Log shipping
+  # ==========================================================================
+  promtail:
+    image: grafana/promtail:2.9.0
+    container_name: nexus-promtail
+    command: -config.file=/etc/promtail/config.yml
+    volumes:
+      - ./promtail/config.yml:/etc/promtail/config.yml:ro
+      - ./training/logs:/logs:ro
+      - ./logs:/var/log:ro
+    networks:
+      - nexus-internal
+    depends_on:
+      - loki
+    restart: unless-stopped
+
+  # ==========================================================================
+  # Jaeger - Distributed tracing
+  # ==========================================================================
+  jaeger:
+    image: jaegertracing/all-in-one:1.47
+    container_name: nexus-jaeger
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+      - SPAN_STORAGE_TYPE=badger
+    volumes:
+      - nexus-jaeger-data:/var/lib/jaeger
+    networks:
+      - nexus-internal
+    ports:
+      - "16686:16686"
+      - "6831:6831/udp"
+      - "14268:14268"
+      - "14250:14250"
+    restart: unless-stopped
+
+  # ==========================================================================
+  # Vault - Secrets management
+  # ==========================================================================
+  vault:
+    image: vault:1.14
+    container_name: nexus-vault
+    environment:
+      - VAULT_DEV_ROOT_TOKEN_ID=${VAULT_DEV_ROOT_TOKEN_ID:?set VAULT_DEV_ROOT_TOKEN_ID}
+      - VAULT_DEV_LISTEN_ADDRESS=0.0.0.0:8200
+    cap_add:
+      - IPC_LOCK
+    volumes:
+      - nexus-vault-data:/vault/file
+    networks:
+      - nexus-internal
+    ports:
+      - "8200:8200"
+    restart: unless-stopped
+
+  # ==========================================================================
+  # Cert Manager - TLS certificates
+  # ==========================================================================
+  cert-manager:
+    image: jetstack/cert-manager-controller:v1.13.0
+    container_name: nexus-cert-manager
+    command:
+      - --v=2
+      - --leader-elect=false
+    networks:
+      - nexus-internal
+    restart: unless-stopped
+
+  # ==========================================================================
+  # Backup Service
+  # ==========================================================================
+  backup:
+    image: databacker/databacker:latest
+    container_name: nexus-backup
+    environment:
+      - BACKUP_SCHEDULE=0 2 * * *
+      - BACKUP_RETENTION=30
+      - PG_HOST=postgres
+      - PG_DATABASE=nexus
+      - PG_USER=nexus
+      - PG_PASSWORD_FILE=/run/secrets/postgres_password
+      - S3_ENDPOINT=http://minio:9000
+      - S3_BUCKET=nexus-backups
+      - AWS_ACCESS_KEY_ID_FILE=/run/secrets/minio_access_key
+      - AWS_SECRET_ACCESS_KEY_FILE=/run/secrets/minio_secret_key
+    volumes:
+      - nexus-postgres-data:/var/lib/postgresql/data:ro
+      - nexus-redis-data:/backup/redis:ro
+      - nexus-minio-data:/backup/minio:ro
+    networks:
+      - nexus-internal
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: '0.5'
+    restart: unless-stopped
+    depends_on:
+      - postgres
+      - redis
+      - minio
+
+# ==========================================================================
+# Networks
+# ==========================================================================
+networks:
+  nexus-internal:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "true"
+      com.docker.network.bridge.enable_ip_masquerade: "true"
+
+# ==========================================================================
+# Volumes
+# ==========================================================================
+volumes:
+  nexus-workspace:
+    driver: local
+    driver_opts:
+      type: none
+      device: ${PWD}/workspace
+      o: bind
+  nexus-data:
+    driver: local
+    driver_opts:
+      type: none
+      device: ${PWD}/data
+      o: bind
+  nexus-logs:
+    driver: local
+    driver_opts:
+      type: none
+      device: ${PWD}/logs
+      o: bind
+  nexus-redis-data:
+  nexus-postgres-data:
+  nexus-mlflow:
+  nexus-minio-data:
+  nexus-prometheus-data:
+  nexus-grafana-data:
+  nexus-alertmanager-data:
+  nexus-loki-data:
+  nexus-jaeger-data:
+  nexus-vault-data:
+
+# ==========================================================================
+# Secrets (use docker secrets in production)
+# ==========================================================================
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password.txt
+  minio_access_key:
+    file: ./secrets/minio_access_key.txt
+  minio_secret_key:
+    file: ./secrets/minio_secret_key.txt
+  grafana_password:
+    file: ./secrets/grafana_password.txt

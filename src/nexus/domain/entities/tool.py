@@ -38,16 +38,29 @@ class Tool:
     created_at: datetime = field(default_factory=utc_now)
     last_used_at: datetime | None = None
     use_count: int = 0
+    failure_count: int = 0
     success_rate: float = 1.0
+    last_error: str | None = None
+    recent_errors: list[str] = field(default_factory=list)
     is_self_generated: bool = False
     endpoint: str | None = None  # Deployed FastAPI URL
     deployment: dict[str, Any] = field(default_factory=dict)
 
-    def record_use(self, succeeded: bool) -> None:
+    _MAX_RECENT_ERRORS = 8
+
+    def record_use(self, succeeded: bool, error: str | None = None) -> None:
         self.last_used_at = utc_now()
         self.use_count += 1
         alpha = 0.1
         self.success_rate = (1 - alpha) * self.success_rate + alpha * (1.0 if succeeded else 0.0)
+        if not succeeded:
+            self.failure_count += 1
+            if error:
+                cleaned = " ".join(str(error).split())[:300]
+                self.last_error = cleaned
+                self.recent_errors.append(cleaned)
+                if len(self.recent_errors) > self._MAX_RECENT_ERRORS:
+                    del self.recent_errors[: -self._MAX_RECENT_ERRORS]
 
     @property
     def is_healthy(self) -> bool:

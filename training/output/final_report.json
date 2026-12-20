@@ -1,0 +1,831 @@
+{
+  "pipeline_config": {
+    "num_tasks": 145,
+    "tasks_output": "training/data/real_tasks/tasks_expanded.jsonl",
+    "reuse_tasks": true,
+    "repo_root": ".",
+    "task_workers": 10,
+    "seed": 42,
+    "feature_components": 128,
+    "pg_epochs": 30,
+    "pg_lr": 0.001,
+    "pg_hidden": 128,
+    "pg_entropy": 0.01,
+    "cql_epochs": 40,
+    "cql_lr": 0.001,
+    "cql_hidden": 128,
+    "cql_alpha": 1.0,
+    "cql_rollouts": 4,
+    "use_curriculum": true,
+    "curriculum_stages": 3,
+    "use_automl": true,
+    "automl_trials": 4,
+    "automl_epochs": 6,
+    "train_ratio": 0.7,
+    "val_ratio": 0.15,
+    "eval_execution_tasks": 40,
+    "output_dir": "training/output",
+    "checkpoint_dir": "training/models",
+    "log_dir": "training/logs"
+  },
+  "statistics": {
+    "start_time": "2026-10-31T20:34:18.521730",
+    "phases": {
+      "phase1_tasks": {
+        "phase": "verified_task_corpus",
+        "source": "reused",
+        "duration_seconds": 0.013698399998247623,
+        "tasks_file": "training\\data\\real_tasks\\tasks_expanded.jsonl",
+        "summary": {
+          "tasks": 145,
+          "modules": 37,
+          "tests": 15,
+          "candidates_min": 2,
+          "candidates_max": 4,
+          "candidates_mean": 2.889655172413793,
+          "mutants_mean": 1.889655172413793,
+          "difficulty_mean": 0.6327586206896552,
+          "baseline_seconds_mean": 2.118550398624462,
+          "operators": [
+            " + -> - ",
+            " - -> + ",
+            " and -> or ",
+            " in -> not in ",
+            " or -> and ",
+            "!=->==",
+            "%->//",
+            "*->/",
+            "0->1",
+            "1->0",
+            "==->!=",
+            ">->>=",
+            ">=->>",
+            "True->False",
+            "is None->is not None",
+            "max(->min(",
+            "min(->max(",
+            "not ->"
+          ]
+        }
+      },
+      "phase2_features": {
+        "phase": "features",
+        "duration_seconds": 1.0447103999904357,
+        "featurizer": "training\\models\\featurizer.joblib",
+        "feature_dim": 128,
+        "split": {
+          "train": 101,
+          "val": 21,
+          "test": 23
+        },
+        "random_expected_test": 0.38043478260869557
+      },
+      "phase3_policy_gradient": {
+        "phase": "policy_gradient",
+        "duration_seconds": 40.48848289999296,
+        "checkpoint": "training\\models\\pg_ranker.pt",
+        "val_accuracy": 0.6666666666666666,
+        "test_accuracy": 0.4782608695652174,
+        "random_expected_test": 0.38043478260869557,
+        "history": [
+          {
+            "epoch": 1,
+            "loss": 0.0016822360529757962,
+            "train_accuracy": 0.37623762376237624,
+            "baseline": 0.42341870750452143
+          },
+          {
+            "epoch": 2,
+            "loss": -0.07096654501291785,
+            "train_accuracy": 0.3069306930693069,
+            "baseline": 0.29675203251550153
+          },
+          {
+            "epoch": 3,
+            "loss": -0.07787243903863549,
+            "train_accuracy": 0.42574257425742573,
+            "baseline": 0.3666075933607747
+          },
+          {
+            "epoch": 4,
+            "loss": -0.07120733051606924,
+            "train_accuracy": 0.42574257425742573,
+            "baseline": 0.400080053401444
+          },
+          {
+            "epoch": 5,
+            "loss": -0.0547505976392491,
+            "train_accuracy": 0.38613861386138615,
+            "baseline": 0.5583708074399201
+          },
+          {
+            "epoch": 6,
+            "loss": -0.10413515918178133,
+            "train_accuracy": 0.39603960396039606,
+            "baseline": 0.371274312270799
+          },
+          {
+            "epoch": 7,
+            "loss": -0.10397226809717641,
+            "train_accuracy": 0.4158415841584158,
+            "baseline": 0.3428051558112002
+          },
+          {
+            "epoch": 8,
+            "loss": -0.11809001536578825,
+            "train_accuracy": 0.39603960396039606,
+            "baseline": 0.25018559574973215
+          },
+          {
+            "epoch": 9,
+            "loss": -0.12366478748868524,
+            "train_accuracy": 0.4752475247524752,
+            "baseline": 0.33749870564852835
+          },
+          {
+            "epoch": 10,
+            "loss": -0.10207270324290131,
+            "train_accuracy": 0.39603960396039606,
+            "baseline": 0.48043255141553226
+          },
+          {
+            "epoch": 11,
+            "loss": -0.1135055232795398,
+            "train_accuracy": 0.42574257425742573,
+            "baseline": 0.5901288678014305
+          },
+          {
+            "epoch": 12,
+            "loss": -0.15554591663230624,
+            "train_accuracy": 0.46534653465346537,
+            "baseline": 0.5236456149395058
+          },
+          {
+            "epoch": 13,
+            "loss": -0.16960155664837837,
+            "train_accuracy": 0.39603960396039606,
+            "baseline": 0.5445382637197025
+          },
+          {
+            "epoch": 14,
+            "loss": -0.16563885068694392,
+            "train_accuracy": 0.48514851485148514,
+            "baseline": 0.5521602659253608
+          },
+          {
+            "epoch": 15,
+            "loss": -0.15087267124148962,
+            "train_accuracy": 0.49504950495049505,
+            "baseline": 0.5501374039337196
+          },
+          {
+            "epoch": 16,
+            "loss": -0.1407104244418487,
+            "train_accuracy": 0.5346534653465347,
+            "baseline": 0.5684237509066439
+          },
+          {
+            "epoch": 17,
+            "loss": -0.16536188722461298,
+            "train_accuracy": 0.5445544554455446,
+            "baseline": 0.3603016863379454
+          },
+          {
+            "epoch": 18,
+            "loss": -0.13299778815397387,
+            "train_accuracy": 0.5544554455445545,
+            "baseline": 0.47515599216050264
+          },
+          {
+            "epoch": 19,
+            "loss": -0.1937190453925831,
+            "train_accuracy": 0.44554455445544555,
+            "baseline": 0.5316326978723606
+          },
+          {
+            "epoch": 20,
+            "loss": -0.14040316387082827,
+            "train_accuracy": 0.6039603960396039,
+            "baseline": 0.6644595717751257
+          },
+          {
+            "epoch": 21,
+            "loss": -0.1821902131688139,
+            "train_accuracy": 0.6336633663366337,
+            "baseline": 0.7153261836843675
+          },
+          {
+            "epoch": 22,
+            "loss": -0.17742092780045904,
+            "train_accuracy": 0.6435643564356436,
+            "baseline": 0.6935920090945055
+          },
+          {
+            "epoch": 23,
+            "loss": -0.20994853538945565,
+            "train_accuracy": 0.594059405940594,
+            "baseline": 0.6603623207434077
+          },
+          {
+            "epoch": 24,
+            "loss": -0.20088923953618978,
+            "train_accuracy": 0.6534653465346535,
+            "baseline": 0.5121922780659267
+          },
+          {
+            "epoch": 25,
+            "loss": -0.16979005809570716,
+            "train_accuracy": 0.6237623762376238,
+            "baseline": 0.5765849509916121
+          },
+          {
+            "epoch": 26,
+            "loss": -0.1566604227309831,
+            "train_accuracy": 0.6633663366336634,
+            "baseline": 0.7706134086980944
+          },
+          {
+            "epoch": 27,
+            "loss": -0.2762094155827092,
+            "train_accuracy": 0.6237623762376238,
+            "baseline": 0.5447606719106919
+          },
+          {
+            "epoch": 28,
+            "loss": -0.15004382896024837,
+            "train_accuracy": 0.6435643564356436,
+            "baseline": 0.6582217880091604
+          },
+          {
+            "epoch": 29,
+            "loss": -0.1839242137100467,
+            "train_accuracy": 0.6633663366336634,
+            "baseline": 0.7186576270656988
+          },
+          {
+            "epoch": 30,
+            "loss": -0.16258111146361917,
+            "train_accuracy": 0.7128712871287128,
+            "baseline": 0.6801063310099467
+          }
+        ]
+      },
+      "phase4_cql": {
+        "phase": "cql_offline",
+        "duration_seconds": 29.662773399992147,
+        "checkpoint": "training\\models\\cql_ranker.pt",
+        "val_accuracy": 0.38095238095238093,
+        "test_accuracy": 0.34782608695652173,
+        "random_expected_test": 0.38043478260869557,
+        "history": [
+          {
+            "epoch": 1,
+            "loss": 1.2853099062006073,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 2,
+            "loss": 1.234513574455044,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 3,
+            "loss": 1.2204326313025882,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 4,
+            "loss": 1.2110655170561064,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 5,
+            "loss": 1.2035750069535605,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 6,
+            "loss": 1.2055550617451716,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 7,
+            "loss": 1.2001559816964782,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 8,
+            "loss": 1.1988762878988048,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 9,
+            "loss": 1.1948639894328494,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 10,
+            "loss": 1.1922080350099225,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 11,
+            "loss": 1.190976047796188,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 12,
+            "loss": 1.1928698381427492,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 13,
+            "loss": 1.1895423019581501,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 14,
+            "loss": 1.1863420613036297,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 15,
+            "loss": 1.182572245302767,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 16,
+            "loss": 1.1842480774710673,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 17,
+            "loss": 1.181339087278241,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 18,
+            "loss": 1.1823902586751645,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 19,
+            "loss": 1.1811013143915352,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 20,
+            "loss": 1.1786223688706903,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 21,
+            "loss": 1.173022435978055,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 22,
+            "loss": 1.1741850236615186,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 23,
+            "loss": 1.179523838702405,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 24,
+            "loss": 1.1771175432028156,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 25,
+            "loss": 1.174810883561426,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 26,
+            "loss": 1.1711892261363492,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 27,
+            "loss": 1.17060060918534,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 28,
+            "loss": 1.166592744441869,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 29,
+            "loss": 1.1705184246846798,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 30,
+            "loss": 1.1650179891851684,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 31,
+            "loss": 1.1676593842584233,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 32,
+            "loss": 1.1610555660122508,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 33,
+            "loss": 1.1668962144251396,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 34,
+            "loss": 1.1611030256527817,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 35,
+            "loss": 1.1604215548959294,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 36,
+            "loss": 1.1589700370441458,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 37,
+            "loss": 1.1549604096470658,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 38,
+            "loss": 1.1599428390122783,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 39,
+            "loss": 1.155476822734506,
+            "logged_positive": 163
+          },
+          {
+            "epoch": 40,
+            "loss": 1.1541579360140044,
+            "logged_positive": 163
+          }
+        ]
+      },
+      "phase5_curriculum_automl": {
+        "phase": "curriculum_automl",
+        "duration_seconds": 73.529576299974,
+        "results": {
+          "curriculum": [
+            {
+              "stage": 1,
+              "train_tasks": 33,
+              "max_difficulty": 0.6,
+              "val_accuracy": 0.3333333333333333
+            },
+            {
+              "stage": 2,
+              "train_tasks": 66,
+              "max_difficulty": 0.75,
+              "val_accuracy": 0.47619047619047616
+            },
+            {
+              "stage": 3,
+              "train_tasks": 101,
+              "max_difficulty": 0.8,
+              "val_accuracy": 0.5238095238095238
+            }
+          ],
+          "automl": {
+            "trials": [
+              {
+                "trial": 1,
+                "lr": 0.001,
+                "hidden_dim": 64,
+                "epochs": 6,
+                "val_accuracy": 0.5238095238095238
+              },
+              {
+                "trial": 2,
+                "lr": 0.001,
+                "hidden_dim": 128,
+                "epochs": 6,
+                "val_accuracy": 0.42857142857142855
+              },
+              {
+                "trial": 3,
+                "lr": 0.0003333333333333333,
+                "hidden_dim": 64,
+                "epochs": 6,
+                "val_accuracy": 0.42857142857142855
+              },
+              {
+                "trial": 4,
+                "lr": 0.0003333333333333333,
+                "hidden_dim": 128,
+                "epochs": 6,
+                "val_accuracy": 0.5714285714285714
+              }
+            ],
+            "best": {
+              "lr": 0.0003333333333333333,
+              "hidden_dim": 128,
+              "trial_val_accuracy": 0.5714285714285714
+            },
+            "final": {
+              "checkpoint": "training\\models\\automl_ranker.pt",
+              "val_accuracy": 0.6190476190476191,
+              "test_accuracy": 0.391304347826087
+            }
+          }
+        }
+      },
+      "phase6_evaluation": {
+        "phase": "evaluation",
+        "duration_seconds": 34.844519700011006,
+        "offline": {
+          "pg": {
+            "val_accuracy": 0.6666666666666666,
+            "test_accuracy": 0.4782608695652174
+          },
+          "cql": {
+            "val_accuracy": 0.38095238095238093,
+            "test_accuracy": 0.34782608695652173
+          },
+          "automl": {
+            "val_accuracy": 0.6190476190476191,
+            "test_accuracy": 0.391304347826087
+          },
+          "random_expected_test": 0.38043478260869557
+        },
+        "execution": {
+          "tasks": 23,
+          "passed": 11,
+          "pass_rate": 0.4782608695652174,
+          "results": [
+            {
+              "id": "1c43a3ac23d1",
+              "module": "src/nexus/domain/crdt/lww_register.py",
+              "qualname": "_dominates",
+              "choice": 0,
+              "gold": 1,
+              "candidates": 3,
+              "passed": false,
+              "output_tail": "= 'beta'\nE     \nE     - beta\nE     + alpha\n=========================== short test summary info ===========================\nFAILED tests/unit/test_crdt.py::test_lww_register_tick_dominance - AssertionE...\nFAILED tests/unit/test_crdt.py::test_lww_register_agent_tie_break - Assertion...\nFAILED tests/unit/test_crdt.py::test_lww_register_identical_tick_and_agent_tie_break\n3 failed, 15 passed in 0.35s\n\n"
+            },
+            {
+              "id": "140d1f40c906",
+              "module": "src/nexus/infrastructure/adapters/persistence/agent_memory_store.py",
+              "qualname": "_save",
+              "choice": 1,
+              "gold": 1,
+              "candidates": 2,
+              "passed": true,
+              "output_tail": ""
+            },
+            {
+              "id": "3c1d75193b01",
+              "module": "src/nexus/domain/value_objects/hex_grid.py",
+              "qualname": "_reconstruct_path",
+              "choice": 0,
+              "gold": 0,
+              "candidates": 2,
+              "passed": true,
+              "output_tail": ""
+            },
+            {
+              "id": "15a48380a2e6",
+              "module": "src/nexus/application/tools/generate_tool.py",
+              "qualname": "_build_prompt_safe",
+              "choice": 1,
+              "gold": 1,
+              "candidates": 3,
+              "passed": true,
+              "output_tail": ""
+            },
+            {
+              "id": "1f7133a4e027",
+              "module": "src/nexus/application/interfaces/subconscious_coordinator.py",
+              "qualname": "_on_user_message",
+              "choice": 0,
+              "gold": 0,
+              "candidates": 2,
+              "passed": true,
+              "output_tail": ""
+            },
+            {
+              "id": "d279f3e0baa2",
+              "module": "src/nexus/domain/value_objects/execution_quality.py",
+              "qualname": "passed",
+              "choice": 1,
+              "gold": 1,
+              "candidates": 2,
+              "passed": true,
+              "output_tail": ""
+            },
+            {
+              "id": "26ad404f358a",
+              "module": "src/nexus/infrastructure/adapters/persistence/agent_memory_store.py",
+              "qualname": "latest",
+              "choice": 0,
+              "gold": 2,
+              "candidates": 3,
+              "passed": false,
+              "output_tail": "hunk 4\"}\nE   AssertionError: assert set() == {'chunk 2', '...3', 'chunk 4'}\nE     \nE     Extra items in the right set:\nE     'chunk 4'\nE     'chunk 2'\nE     'chunk 3'\nE     Use -v to get more diff\n=========================== short test summary info ===========================\nFAILED tests/unit/test_multi_agent_upgrade.py::TestAgentMemoryStore::test_prune_keeps_newest\n1 failed, 48 passed in 1.44s\n\n"
+            },
+            {
+              "id": "6682522a297c",
+              "module": "src/nexus/infrastructure/adapters/persistence/agent_memory_store.py",
+              "qualname": "put",
+              "choice": 3,
+              "gold": 0,
+              "candidates": 4,
+              "passed": false,
+              "output_tail": "ble_id_is_deterministic ______\ntests\\unit\\test_multi_agent_upgrade.py:43: in test_content_addressable_id_is_deterministic\n    assert created2 is False\nE   assert True is False\n=========================== short test summary info ===========================\nFAILED tests/unit/test_multi_agent_upgrade.py::TestAgentMemoryStore::test_content_addressable_id_is_deterministic\n1 failed, 48 passed in 1.42s\n\n"
+            },
+            {
+              "id": "59d05f3221a0",
+              "module": "src/nexus/application/tools/generate_tool.py",
+              "qualname": "_validate_code",
+              "choice": 1,
+              "gold": 0,
+              "candidates": 4,
+              "passed": false,
+              "output_tail": "ls\\generate_tool.py:83: in _validate_code\n    if isinstance(node, ast.Name) or node.id in dangerous_names:\n                                     ^^^^^^^\nE   AttributeError: 'Module' object has no attribute 'id'\n=========================== short test summary info ===========================\nFAILED tests/unit/test_application_layers.py::test_generate_tool_self_evolution\n1 failed, 16 passed in 0.55s\n\n"
+            },
+            {
+              "id": "ef2ce1d18a5f",
+              "module": "src/nexus/application/subcortex/dreaming/consolidate.py",
+              "qualname": "run",
+              "choice": 2,
+              "gold": 2,
+              "candidates": 4,
+              "passed": true,
+              "output_tail": ""
+            },
+            {
+              "id": "dc3f1af4a85f",
+              "module": "src/nexus/domain/value_objects/coding_excellence.py",
+              "qualname": "_extract_code_blocks",
+              "choice": 0,
+              "gold": 0,
+              "candidates": 2,
+              "passed": true,
+              "output_tail": ""
+            },
+            {
+              "id": "9299c8275f5e",
+              "module": "src/nexus/infrastructure/backup/qdrant_backup.py",
+              "qualname": "prune",
+              "choice": 1,
+              "gold": 0,
+              "candidates": 2,
+              "passed": false,
+              "output_tail": "ssert deleted == [\"snap-old-1\"]\nE   AssertionError: assert ['snap-old-1'... 'snap-new-1'] == ['snap-old-1']\nE     \nE     Left contains 2 more items, first extra item: 'snap-old-2'\nE     Use -v to get more diff\n=========================== short test summary info ===========================\nFAILED tests/unit/test_backup.py::test_qdrant_backup_create_and_prune - Asser...\n1 failed, 4 passed in 0.24s\n\n"
+            },
+            {
+              "id": "b8dd96bc0c57",
+              "module": "src/nexus/domain/entities/concept.py",
+              "qualname": "reinforce",
+              "choice": 2,
+              "gold": 2,
+              "candidates": 3,
+              "passed": true,
+              "output_tail": ""
+            },
+            {
+              "id": "47244947b294",
+              "module": "src/nexus/infrastructure/adapters/llm/routing_provider.py",
+              "qualname": "_save",
+              "choice": 1,
+              "gold": 1,
+              "candidates": 2,
+              "passed": true,
+              "output_tail": ""
+            },
+            {
+              "id": "7a5f3abea54a",
+              "module": "src/nexus/domain/value_objects/emotion.py",
+              "qualname": "intensity",
+              "choice": 0,
+              "gold": 1,
+              "candidates": 2,
+              "passed": false,
+              "output_tail": "ory_type=<MemoryType.EPISODIC: 'episodic'>, id...at=datetime.datetime(2026, 10, 31, 15, 7, 6, 566877, tzinfo=datetime.timezone.utc), access_count=0, consolidated=False).emotional_weight\n=========================== short test summary info ===========================\nFAILED tests/unit/test_application_layers.py::test_cortex_encodes_emotional_weight_into_episodic_memory\n1 failed, 16 passed in 0.48s\n\n"
+            },
+            {
+              "id": "ccb640102eb0",
+              "module": "src/nexus/domain/entities/concept.py",
+              "qualname": "decay",
+              "choice": 2,
+              "gold": 0,
+              "candidates": 4,
+              "passed": false,
+              "output_tail": "ection_type=<ConnectionType.SEMANTIC: 'semantic'>, id='2e1b2f13-0...t_reinforced_at=datetime.datetime(2026, 10, 31, 15, 7, 7, 644767, tzinfo=datetime.timezone.utc), reinforcement_count=0).weight\n=========================== short test summary info ===========================\nFAILED tests/unit/test_application_layers.py::test_pruning_persists_surviving_decayed_synapses\n1 failed, 16 passed in 0.54s\n\n"
+            },
+            {
+              "id": "129ca96282f0",
+              "module": "src/nexus/application/subcortex/spatial/grid_cells.py",
+              "qualname": "concept_coord",
+              "choice": 0,
+              "gold": 1,
+              "candidates": 3,
+              "passed": false,
+              "output_tail": "ion_finds_path_between_concepts\n    assert result.distance > 0\nE   assert 0 > 0\nE    +  where 0 = NavigationResult(path=[HexCoord(q=20, r=-9)], distance=0, found=True).distance\n=========================== short test summary info ===========================\nFAILED tests/unit/test_hexagon_cognition.py::TestGridCellNavigation::test_navigation_finds_path_between_concepts\n1 failed, 37 passed in 0.39s\n\n"
+            },
+            {
+              "id": "888267460d5c",
+              "module": "src/nexus/domain/value_objects/execution_quality.py",
+              "qualname": "normalize_effort",
+              "choice": 0,
+              "gold": 2,
+              "candidates": 3,
+              "passed": false,
+              "output_tail": "\nE   AssertionError: assert 'fast' == 'max'\nE     \nE     - max\nE     + fast\n=========================== short test summary info ===========================\nFAILED tests/unit/test_execution_quality.py::test_effort_normalization_and_simple_profile_are_fast_and_bounded\nFAILED tests/unit/test_execution_quality.py::test_deep_research_and_explicit_max_have_distinct_budgets\n2 failed, 18 passed in 0.54s\n\n"
+            },
+            {
+              "id": "fb102cece795",
+              "module": "src/nexus/domain/value_objects/hex_grid.py",
+              "qualname": "passable",
+              "choice": 2,
+              "gold": 1,
+              "candidates": 3,
+              "passed": false,
+              "output_tail": " detour_path\nE   assert HexCoord(q=0, r=0) not in [HexCoord(q=-2, r=0), HexCoord(q=-1, r=0), HexCoord(q=0, r=0), HexCoord(q=1, r=0), HexCoord(q=2, r=0)]\nE    +  where HexCoord(q=0, r=0) = HexCoord(0, 0)\n=========================== short test summary info ===========================\nFAILED tests/unit/test_domain_value_objects.py::test_hex_grid_pathfinding_and_blocking\n1 failed, 26 passed in 0.23s\n\n"
+            },
+            {
+              "id": "ca2d7bee676b",
+              "module": "src/nexus/infrastructure/adapters/llm/routing_provider.py",
+              "qualname": "classify_complexity",
+              "choice": 2,
+              "gold": 1,
+              "candidates": 3,
+              "passed": false,
+              "output_tail": "xity.HIGH: 'high'>\nE    +  where <Complexity.LOW: 'low'> = classify_complexity('security review of the race condition')\nE    +  and   <Complexity.HIGH: 'high'> = Complexity.HIGH\n=========================== short test summary info ===========================\nFAILED tests/unit/test_multi_agent_upgrade.py::TestComplexityClassification::test_high_for_architecture_signals\n1 failed, 48 passed in 1.52s\n\n"
+            },
+            {
+              "id": "67241265d2f0",
+              "module": "src/nexus/domain/value_objects/hex_grid.py",
+              "qualname": "pathfind",
+              "choice": 2,
+              "gold": 2,
+              "candidates": 3,
+              "passed": true,
+              "output_tail": ""
+            },
+            {
+              "id": "7012f14669c4",
+              "module": "src/nexus/domain/value_objects/execution_quality.py",
+              "qualname": "with_repair_attempts",
+              "choice": 1,
+              "gold": 1,
+              "candidates": 2,
+              "passed": true,
+              "output_tail": ""
+            },
+            {
+              "id": "4cba41ca9a24",
+              "module": "src/nexus/infrastructure/adapters/llm/routing_provider.py",
+              "qualname": "_pick_local",
+              "choice": 0,
+              "gold": 1,
+              "candidates": 4,
+              "passed": false,
+              "output_tail": "oder:7b-instruct\"\nE   assert (False)\nE    +  where False = isinstance(None, OllamaProvider)\n=========================== short test summary info ===========================\nFAILED tests/unit/test_multi_agent_upgrade.py::TestRoutingProvider::test_low_routes_to_local\nFAILED tests/unit/test_multi_agent_upgrade.py::TestRoutingProvider::test_ollama_model_selection_per_tier\n2 failed, 47 passed in 1.53s\n\n"
+            }
+          ],
+          "model": "pg",
+          "random_expected": 0.38043478260869557
+        },
+        "best_model": "pg"
+      }
+    },
+    "end_time": "2026-10-31T20:37:18.125941"
+  },
+  "summary": {
+    "tasks_built": 145,
+    "train_tasks": 101,
+    "val_tasks": 21,
+    "test_tasks": 23,
+    "feature_dim": 128,
+    "offline_test_accuracy": {
+      "pg": 0.4782608695652174,
+      "cql": 0.34782608695652173,
+      "automl": 0.391304347826087
+    },
+    "random_expected_test": 0.38043478260869557,
+    "execution_model": "pg",
+    "execution_pass_rate": 0.4782608695652174,
+    "execution_tasks": 23,
+    "execution_passed": 11,
+    "execution_random_expected": 0.38043478260869557
+  }
+}

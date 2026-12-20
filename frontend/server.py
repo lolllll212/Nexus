@@ -150,7 +150,8 @@ class H(BaseHTTPRequestHandler):
         if p.startswith(("/vendor/", "/props/", "/assets/")):
             # self-hosted tracking libs and built frontend assets
             safe = os.path.normpath(p.lstrip("/"))
-            if safe.startswith(("vendor", "props", "assets")) and ".." not in safe:
+            allowed_prefixes = (f"vendor{os.sep}", f"props{os.sep}", f"assets{os.sep}")
+            if safe.startswith(allowed_prefixes) and ".." not in safe.split(os.sep):
                 full = os.path.join(ROOT, safe)
                 if os.path.isfile(full):
                     ext = os.path.splitext(full)[1]
@@ -166,36 +167,54 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, load_tree())
         return self._send(404, {"error": "not found"})
 
+    def _read_json_body(self, max_bytes: int = 1024 * 1024):
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return None, "invalid Content-Length"
+        if n < 0 or n > max_bytes:
+            return None, f"payload exceeds {max_bytes} bytes"
+        try:
+            return json.loads(self.rfile.read(n) or b"{}"), None
+        except Exception:
+            return {}, None
+
     def do_POST(self):
+        import tempfile
+
         p = self.path.split("?")[0]
         if p == "/api/diag":              # the page phones home its own crash report
-            try:
-                n = int(self.headers.get("Content-Length") or 0)
-                data = json.loads(self.rfile.read(n) or b"{}")
-            except Exception:
+            data, err = self._read_json_body()
+            if err:
+                return self._send(413 if "exceeds" in err else 400, {"error": err})
+            if not isinstance(data, dict):
                 data = {}
             data["ts"] = time.time()
             try:
-                os.makedirs(os.path.join(ROOT, "state"), exist_ok=True)
-                with open(os.path.join(ROOT, "state", "holo-diag.json"), "w") as f:
+                state_dir = os.path.join(ROOT, "state")
+                os.makedirs(state_dir, exist_ok=True)
+                with tempfile.NamedTemporaryFile("w", dir=state_dir, prefix=".holo-diag-", delete=False) as f:
+                    tmp = f.name
                     json.dump(data, f, indent=2)
+                os.replace(tmp, os.path.join(state_dir, "holo-diag.json"))
             except OSError:
                 pass
             return self._send(200, {"ok": True})
         if p != "/api/state":
             return self._send(404, {"error": "not found"})
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-            data = json.loads(self.rfile.read(n) or b"{}")
-        except Exception:
+        data, err = self._read_json_body()
+        if err:
+            return self._send(413 if "exceeds" in err else 400, {"error": err})
+        if not isinstance(data, dict):
             data = {}
         data["ts"] = time.time()
         try:
-            os.makedirs(os.path.join(ROOT, "state"), exist_ok=True)
-            tmp = os.path.join(ROOT, "state", ".holo-state.tmp")
-            with open(tmp, "w") as f:
+            state_dir = os.path.join(ROOT, "state")
+            os.makedirs(state_dir, exist_ok=True)
+            with tempfile.NamedTemporaryFile("w", dir=state_dir, prefix=".holo-state-", delete=False) as f:
+                tmp = f.name
                 json.dump(data, f)
-            os.replace(tmp, os.path.join(ROOT, "state", "holo-state.json"))
+            os.replace(tmp, os.path.join(state_dir, "holo-state.json"))
         except OSError:
             pass
         return self._send(200, {"ok": True})

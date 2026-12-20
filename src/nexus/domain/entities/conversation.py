@@ -17,6 +17,39 @@ class MessageRole(Enum):
     SYSTEM = "system"
     TOOL = "tool"
 
+    @classmethod
+    def from_value(cls, raw: object) -> "MessageRole":
+        """Coerce a stored/LLM role name back into this enum.
+
+        `to_llm_context` emits the provider spelling (`assistant`) while the
+        enum spells the same role `nexus`. Restoring a transcript used to call
+        `MessageRole("assistant")` and raise ValueError, so every attempt to
+        rehydrate a session that had an answer in it failed and the caller fell
+        back to an empty conversation - the visible symptom of "Nexus forgot our
+        conversation". Aliases are the fix, not a wider enum: the enum is what
+        the rest of the domain switches on.
+        """
+        text = str(getattr(raw, "value", raw) or "").strip().lower()
+        aliases = {
+            "assistant": cls.NEXUS,
+            "nexus": cls.NEXUS,
+            "ai": cls.NEXUS,
+            "model": cls.NEXUS,
+            "human": cls.USER,
+            "user": cls.USER,
+            "system": cls.SYSTEM,
+            "tool": cls.TOOL,
+            "function": cls.TOOL,
+            "observation": cls.TOOL,
+        }
+        return aliases.get(text, cls.USER)
+
+
+def llm_role(role: MessageRole | str) -> str:
+    """Provider-facing name for a role (`nexus` is `assistant` on the wire)."""
+    value = str(getattr(role, "value", role) or "")
+    return "assistant" if value in {"nexus", "assistant"} else value
+
 
 @dataclass
 class Message:
@@ -67,8 +100,34 @@ class Conversation:
             self.emotional_state = self.emotional_state.blend(infer_emotional_state(content))
 
     def recent(self, n: int = 10) -> list[Message]:
-        return self.messages[-n:]
+        return self.messages[-n:] if n > 0 else []
 
-    def to_llm_context(self, n: int = 10) -> list[dict[str, str]]:
-        """Serialize recent messages for LLM consumption."""
-        return [{"role": m.role.value, "content": m.content} for m in self.recent(n)]
+    def to_llm_context(self, n: int | None = None) -> list[dict[str, str]]:
+        """Serialize recent messages for LLM consumption.
+
+        Maps the internal ``nexus`` assistant role to ``assistant`` so
+        providers that strictly validate OpenAI message roles (e.g. NVIDIA NIM)
+        do not reject multi-turn requests with a 400 error.
+
+        ``n=None`` sends the whole transcript. The old default of 10 messages
+        meant a five-turn window: anything said earlier was silently dropped
+        from the prompt, which looks identical to the agent having forgotten it.
+        """
+        window = self.messages if n is None else self.recent(n)
+        return [{"role": llm_role(m.role), "content": m.content} for m in window]
+
+    def restore_messages(self, rows: list[dict[str, object]], *, keep_last: int | None = None) -> int:
+        """Rebuild ``messages`` from stored transcript rows. Returns the count restored.
+
+        Unknown roles fall back to ``user`` rather than raising: a transcript
+        written by an older build must never take a live session down.
+        """
+        selected = rows[-keep_last:] if keep_last and keep_last > 0 else rows
+        restored = 0
+        for row in selected:
+            content = row.get("content")
+            if not isinstance(content, str) or not content.strip():
+                continue
+            self.add_message(MessageRole.from_value(row.get("role")), content)
+            restored += 1
+        return restored

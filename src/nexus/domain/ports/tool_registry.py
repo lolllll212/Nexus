@@ -37,3 +37,6 @@ class ToolExecutor(ABC):
 
     @abstractmethod
     async def execute(self, tool_id: str, params: dict[str, Any]) -> dict[str, Any]: ...
+
+    @abstractmethod
+    async def execute_parallel(self, calls: list[tuple[str, dict[str, Any]]]) -> list[dict[str, Any]]: ...

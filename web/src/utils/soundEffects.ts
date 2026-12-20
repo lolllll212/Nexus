@@ -39,7 +39,10 @@ export function playHudClick(): void {
 
     osc.start();
     osc.stop(ctx.currentTime + 0.04);
-  } catch (_) {}
+  } catch {
+    // Audio is best-effort: browsers block playback before a user gesture, and
+    // some environments have no AudioContext at all.
+  }
 }
 
 /** Double harmonic frequency chirp on transmitting prompts or launching modals */
@@ -67,7 +70,10 @@ export function playChime(): void {
 
     playTone(987.77, 0, 0.08); // B5
     playTone(1318.51, 0.06, 0.12); // E6
-  } catch (_) {}
+  } catch {
+    // Audio is best-effort: browsers block playback before a user gesture, and
+    // some environments have no AudioContext at all.
+  }
 }
 
 /** Melodic upward three-tone chime on workflow completion or graph node ingestion */
@@ -93,7 +99,10 @@ export function playSuccessChime(): void {
       osc.start(ctx.currentTime + i * 0.07);
       osc.stop(ctx.currentTime + i * 0.07 + 0.18);
     });
-  } catch (_) {}
+  } catch {
+    // Audio is best-effort: browsers block playback before a user gesture, and
+    // some environments have no AudioContext at all.
+  }
 }
 
 /** Subtle tactical alert beep */
@@ -117,5 +126,8 @@ export function playAlertChime(): void {
 
     osc.start();
     osc.stop(ctx.currentTime + 0.16);
-  } catch (_) {}
+  } catch {
+    // Audio is best-effort: browsers block playback before a user gesture, and
+    // some environments have no AudioContext at all.
+  }
 }

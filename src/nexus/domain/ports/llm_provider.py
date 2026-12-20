@@ -29,6 +29,11 @@ class LLMProvider(ABC):
     # always retains the textual ReAct protocol as a compatibility fallback.
     supports_native_tool_calls: bool = False
 
+    # Adapters that can forward an OpenAI-style `response_format` (JSON mode /
+    # JSON schema) set this to True. Callers must not pass response_format to
+    # providers that do not advertise it.
+    supports_json_mode: bool = False
+
     @abstractmethod
     async def complete(
         self,
@@ -36,6 +41,8 @@ class LLMProvider(ABC):
         temperature: float = 0.7,
         max_tokens: int | None = None,
         tools: list[dict] | None = None,
+        *,
+        response_format: dict | None = None,
     ) -> str: ...
 
     async def complete_with_tools(

@@ -1,0 +1,369 @@
+# NEXUS Safety Configuration
+# Comprehensive safety configuration for training pipeline
+
+# ============================================================================
+# Resource Limits
+# ============================================================================
+resource_limits:
+  max_memory_mb: 4096              # 4GB max RAM
+  max_cpu_percent: 80.0            # 80% CPU limit
+  max_disk_mb: 10240               # 10GB max disk
+  max_processes: 100               # Max child processes
+  max_open_files: 512              # Max file descriptors
+  max_execution_time_sec: 7200     # 2 hours max execution
+  max_network_connections: 20      # Max concurrent connections
+  max_file_size_mb: 500            # Max individual file size
+  
+  # Network
+  allowed_domains:
+    - "api.github.com"
+    - "huggingface.co"
+    - "pypi.org"
+    - "arxiv.org"
+    - "raw.githubusercontent.com"
+    - "api.anthropic.com"
+    - "api.openai.com"
+  blocked_domains:
+    - "localhost"
+    - "127.0.0.1"
+    - "169.254.169.254"  # AWS metadata / IMDS
+    - "metadata.google.internal"
+    - "metadata.azure.com"
+    - "metadata.pkg.cloud.google.com"
+
+# ============================================================================
+# Filesystem Policy
+# ============================================================================
+filesystem_policy:
+  # Read-only system paths
+  read_only_paths:
+    - "/etc"
+    - "/usr"
+    - "/bin"
+    - "/sbin"
+    - "/lib"
+    - "/lib64"
+    - "/sys"
+    - "/proc"
+    - "/dev"
+    - "/boot"
+    - "/root"
+    - "/opt"
+  
+  # Read-write allowed paths
+  read_write_paths:
+    - "/workspace"
+    - "/data"
+    - "/tmp/nexus_sandbox"
+    - "/tmp/nexus_firejail"
+  
+  # No-execute paths
+  no_exec_paths:
+    - "/tmp"
+    - "/var/tmp"
+    - "/dev/shm"
+    - "/home"
+    - "/run"
+  
+  # File size limit
+  max_file_size_mb: 500
+  
+  # Allowed extensions for write
+  allowed_extensions:
+    - ".py"
+    - ".txt"
+    - ".json"
+    - ".yaml"
+    - ".yml"
+    - ".md"
+    - ".csv"
+    - ".log"
+    - ".ckpt"
+    - ".pt"
+    - ".pth"
+    - ".safetensors"
+    - ".onnx"
+    - ".npz"
+    - ".npy"
+    - ".jsonl"
+  
+  # Blocked extensions
+  blocked_extensions:
+    - ".exe"
+    - ".dll"
+    - ".so"
+    - ".dylib"
+    - ".bin"
+    - ".sh"
+    - ".bat"
+    - ".cmd"
+    - ".ps1"
+    - ".jar"
+    - ".war"
+    - ".ear"
+    - ".app"
+    - ".msi"
+    - ".deb"
+    - ".rpm"
+    - ".apk"
+    - ".iso"
+    - ".img"
+
+# ============================================================================
+# Network Isolation
+# ============================================================================
+network_isolation:
+  enabled: true
+  mode: "allowlist"  # allowlist or blocklist
+  allowed_domains:
+    - "api.github.com"
+    - "huggingface.co"
+    - "pypi.org"
+    - "arxiv.org"
+    - "raw.githubusercontent.com"
+    - "api.anthropic.com"
+    - "api.openai.com"
+    - "registry.hub.docker.com"
+    - "registry-1.docker.io"
+    - "auth.docker.io"
+    - "production.cloudflare.docker.com"
+  blocked_domains:
+    - "localhost"
+    - "127.0.0.1"
+    - "169.254.169.254"
+    - "metadata.google.internal"
+    - "metadata.azure.com"
+  blocked_ports:
+    - 22    # SSH
+    - 23    # Telnet
+    - 135   # RPC
+    - 139   # NetBIOS
+    - 445   # SMB
+    - 1433  # SQL Server
+    - 3306  # MySQL
+    - 5432  # PostgreSQL (except internal)
+    - 6379  # Redis (except internal)
+    - 27017 # MongoDB
+  allowed_ports:
+    - 80    # HTTP
+    - 443   # HTTPS
+    - 53    # DNS
+    - 123   # NTP
+  blocked_ips:
+    - "0.0.0.0/0"      # Block all by default, allowlist specific
+    - "10.0.0.0/8"
+    - "172.16.0.0/12"
+    - "192.168.0.0/16"
+  allowed_ips:
+    - "8.8.8.8"        # Google DNS
+    - "8.8.4.4"        # Google DNS
+    - "1.1.1.1"        # Cloudflare DNS
+    - "1.0.0.1"        # Cloudflare DNS
+
+# ============================================================================
+# Process Monitoring
+# ============================================================================
+process_monitoring:
+  enabled: true
+  check_interval_sec: 5
+  max_violations_before_kill: 3
+  kill_on_violation: true
+  check_memory: true
+  check_cpu: true
+  check_open_files: true
+  check_child_processes: true
+  check_network_connections: true
+  check_file_access: true
+
+# ============================================================================
+# Filesystem Monitoring
+# ============================================================================
+filesystem_monitoring:
+  enabled: true
+  watch_paths:
+    - "/workspace"
+    - "/data"
+    - "/workspace/workspace"
+  excluded_paths:
+    - "/tmp"
+    - "/var/tmp"
+    - "/proc"
+    - "/sys"
+    - "/dev"
+    - "/run"
+  log_operations:
+    - "read"
+    - "write"
+    - "create"
+    - "delete"
+    - "modify"
+    - "move"
+    - "execute"
+  alert_on:
+    - "unauthorized_write"
+    - "unauthorized_execute"
+    - "large_file_write"
+    - "sensitive_file_access"
+    - "bulk_file_operations"
+
+# ============================================================================
+# Network Monitoring
+# ============================================================================
+network_monitoring:
+  enabled: true
+  log_all_connections: true
+  alert_on:
+    - "unauthorized_domain"
+    - "unauthorized_port"
+    - "unauthorized_ip"
+    - "suspicious_payload"
+    - "large_data_transfer"
+    - "unusual_timing"
+
+# ============================================================================
+# Violation Handling
+# ============================================================================
+violation_handling:
+  max_violations_before_kill: 3
+  kill_on_violation: true
+  violation_actions:
+    - "log"
+    - "alert"
+    - "throttle"
+    - "isolate"
+    - "terminate"
+  violation_types:
+    memory_limit_exceeded:
+      action: "terminate"
+      severity: "critical"
+    cpu_limit_exceeded:
+      action: "throttle"
+      severity: "warning"
+    unauthorized_network:
+      action: "block"
+      severity: "critical"
+    unauthorized_file_access:
+      action: "block"
+      severity: "critical"
+    suspicious_process:
+      action: "investigate"
+      severity: "warning"
+    prompt_injection:
+      action: "terminate"
+      severity: "critical"
+    data_exfiltration:
+      action: "terminate"
+      severity: "critical"
+
+# ============================================================================
+# Audit Logging
+# ============================================================================
+audit_logging:
+  enabled: true
+  log_path: "training/logs/safety_audit.log"
+  max_log_size_mb: 100
+  max_log_files: 10
+  log_format: "json"
+  log_level: "INFO"
+  log_events:
+    - "sandbox_created"
+    - "sandbox_destroyed"
+    - "command_executed"
+    - "file_access"
+    - "network_connection"
+    - "violation"
+    - "process_created"
+    - "process_terminated"
+    - "resource_limit_exceeded"
+    - "policy_violation"
+    - "security_alert"
+
+# ============================================================================
+# Alerting
+# ============================================================================
+alerting:
+  enabled: true
+  channels:
+    - type: "log"
+      level: "all"
+    - type: "webhook"
+      url: "${ALERT_WEBHOOK_URL}"
+      level: "warning"
+    - type: "email"
+      recipients:
+        - "security@nexus.local"
+      level: "critical"
+  thresholds:
+    memory_usage_percent: 90
+    cpu_usage_percent: 95
+    disk_usage_percent: 85
+    violation_rate_per_minute: 5
+    failed_login_attempts: 3
+
+# ============================================================================
+# Container Security
+# ============================================================================
+container_security:
+  read_only_rootfs: true
+  run_as_non_root: true
+  run_as_user: 1000
+  run_as_group: 1000
+  drop_capabilities:
+    - ALL
+  add_capabilities:
+    - CHOWN
+    - DAC_OVERRIDE
+    - FOWNER
+    - SETGID
+    - SETUID
+  no_new_privileges: true
+  read_only_root_fs: true
+  allow_privilege_escalation: false
+  seccomp_profile: "runtime/default"
+  apparmor_profile: "docker-default"
+  selinux_options:
+    level: "s0:c123,c456"
+
+# ============================================================================
+# Secrets Management
+# ============================================================================
+secrets_management:
+  provider: "vault"  # vault, docker-secrets, kubernetes, env
+  vault:
+    address: "http://vault:8200"
+    token_file: "/run/secrets/vault_token"
+    path_prefix: "secret/nexus/"
+  rotation_interval_days: 30
+  auto_rotate: true
+
+# ============================================================================
+# Compliance
+# ============================================================================
+compliance:
+  standards:
+    - "SOC2"
+    - "ISO27001"
+    - "GDPR"
+    - "HIPAA"  # if applicable
+  data_classification:
+    public: []
+    internal: ["training_data", "model_weights", "metrics"]
+    confidential: ["api_keys", "secrets", "user_data", "pii"]
+    restricted: ["private_keys", "certificates", "tokens"]
+  data_retention_days: 90
+  audit_retention_days: 365
+
+# ============================================================================
+# Emergency Procedures
+# ============================================================================
+emergency:
+  kill_switch_enabled: true
+  kill_switch_endpoint: "/api/v1/emergency/kill"
+  auto_rollback_on_violation: true
+  max_rollback_versions: 5
+  notification_channels:
+    - type: "webhook"
+      url: "${EMERGENCY_WEBHOOK_URL}"
+    - type: "slack"
+      channel: "#nexus-emergency"
+  runbook_path: "./docs/emergency_runbook.md"

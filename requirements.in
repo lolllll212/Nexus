@@ -11,6 +11,9 @@ redis>=5.0
 neo4j>=5.15
 qdrant-client>=1.9
 
+# Distributed state / CRDT
+conflux-state>=0.9.3
+
 openai>=1.12
 aiohttp>=3.9
 
@@ -21,3 +24,8 @@ python-dotenv>=1.0
 httpx>=0.26
 simpleeval>=1.0.0
 jmespath>=1.0.0
+
+# Numeric analysis (nexus.math: spectral coupling, autodiff, geometry)
+numpy>=1.26
+# SMT solver for the V2 arithmetic obligations the trust gate discharges
+z3-solver>=4.13

@@ -123,7 +123,7 @@ six==1.17.0
     # via
     #   -c requirements.txt
     #   python-dateutil
-tomli==2.4.1
+tomli==2.5.0
     # via coverage
 typing-extensions==4.16.0
     # via
