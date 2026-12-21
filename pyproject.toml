@@ -69,6 +69,8 @@ dev = [
     "mypy>=1.8",
     "import-linter>=2.0",
     "mkdocs-material>=9.5",
+    "sympy>=1.12",
+    "Pillow>=10.0",
 ]
 
 [project.scripts]
