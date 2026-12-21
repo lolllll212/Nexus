@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,auth]"
       - run: docker pull python:3.13-slim
       - run: pytest tests/ -q --tb=short
 
