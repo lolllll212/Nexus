@@ -273,6 +273,10 @@ class GenerateRequest(BaseModel):
     requirements: list[str] = Field(default_factory=list)
     input_examples: list[dict] = Field(default_factory=list)
     expected_outputs: list[dict] = Field(default_factory=list)
+    allowed_fs_globs: list[str] = Field(default_factory=list)
+    allowed_egress_domains: list[str] = Field(default_factory=list)
+    max_wall_ms: int = Field(default=5000, ge=1, le=60_000)
+    max_memory_bytes: int = Field(default=128 * 1024 * 1024, ge=1, le=1024 * 1024 * 1024)
 
 
 class GenerateResponse(BaseModel):
@@ -420,6 +424,10 @@ async def generate_tool(req: GenerateRequest, container: Container = Depends(get
             requirements=req.requirements,
             input_examples=req.input_examples,
             expected_outputs=req.expected_outputs,
+            allowed_fs_globs=req.allowed_fs_globs,
+            allowed_egress_domains=req.allowed_egress_domains,
+            max_wall_ms=req.max_wall_ms,
+            max_memory_bytes=req.max_memory_bytes,
         ),
         deploy=True,
     )

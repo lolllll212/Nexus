@@ -17,6 +17,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from nexus.domain.entities.tool import Tool, ToolStatus
+from nexus.domain.evolution import (
+    CapabilityManifest,
+    ChallengerVerdict,
+    SkillLineageLedger,
+    run_challenger_gate,
+)
 from nexus.domain.exceptions import ToolGenerationError
 from nexus.domain.ports.deployment import DeploymentProvider, DeploymentRequest
 from nexus.domain.ports.execution import ToolExecutor
@@ -36,6 +42,10 @@ class ToolSpecRequest:
     requirements: list[str] = field(default_factory=list)
     input_examples: list[dict[str, Any]] = field(default_factory=list)
     expected_outputs: list[dict[str, Any]] = field(default_factory=list)
+    allowed_fs_globs: list[str] = field(default_factory=list)
+    allowed_egress_domains: list[str] = field(default_factory=list)
+    max_wall_ms: int = 5000
+    max_memory_bytes: int = 128 * 1024 * 1024
 
 
 @dataclass
@@ -43,6 +53,7 @@ class GenerateToolResult:
     tool: Tool
     tests_passed: int
     endpoint: str | None = None
+    verdict: ChallengerVerdict | None = None
 
 
 MAX_TOOL_NAME_LENGTH = 64
@@ -137,16 +148,47 @@ class GenerateToolUseCase:
         registry: ToolRegistry,
         executor: ToolExecutor,
         deployer: DeploymentProvider | None = None,
+        lineage: SkillLineageLedger | None = None,
     ) -> None:
         self._llm = llm
         self._sandbox = sandbox
         self._registry = registry
         self._executor = executor
         self._deployer = deployer
+        self._lineage = lineage or SkillLineageLedger()
 
-    async def execute(self, request: ToolSpecRequest, deploy: bool = True) -> GenerateToolResult:
+    @property
+    def lineage(self) -> SkillLineageLedger:
+        return self._lineage
+
+    async def execute(
+        self,
+        request: ToolSpecRequest,
+        deploy: bool = True,
+        *,
+        manifest: CapabilityManifest | None = None,
+    ) -> GenerateToolResult:
         # --- 1. Generate the Python source ---
         code = await self._write_tool(request)
+
+        # --- 1b. Fail-closed CapabilityManifest + Challenger Gate ---
+        cap_manifest = manifest or CapabilityManifest(
+            tool_name=request.name,
+            allowed_fs_globs=tuple(request.allowed_fs_globs),
+            allowed_egress_domains=tuple(request.allowed_egress_domains),
+            max_wall_ms=request.max_wall_ms,
+            max_memory_bytes=request.max_memory_bytes,
+            allow_subprocess=False,
+        )
+        verdict = run_challenger_gate(code, cap_manifest)
+        if not verdict.approved:
+            detail = {
+                "error": "challenger_gate_rejected",
+                "tool_name": request.name,
+                "verdict": verdict.as_dict(),
+                "manifest": cap_manifest.as_dict(),
+            }
+            raise ToolGenerationError(f"Challenger Gate rejected '{request.name}': {detail}")
 
         # Infer schemas from the examples if none given
         input_schema = self._infer_schema(request.input_examples)
@@ -206,11 +248,12 @@ class GenerateToolUseCase:
             tool.endpoint = endpoint
             tool.deployment = info.__dict__
 
-        # --- 4. Register ---
+        # --- 4. Register + record evolutionary lineage ---
         tool.status = ToolStatus.DEPLOYED if endpoint else ToolStatus.READY
         await self._registry.register(tool)
+        self._lineage.register(tool.id, version="1.0.0")
 
-        return GenerateToolResult(tool=tool, tests_passed=passed, endpoint=endpoint)
+        return GenerateToolResult(tool=tool, tests_passed=passed, endpoint=endpoint, verdict=verdict)
 
     async def _write_tool(self, request: ToolSpecRequest) -> str:
         """Ask the LLM to author the tool's implementation."""

@@ -5,9 +5,12 @@ Tenant-scoped: every query runs against the caller's tenant via Identity.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from typing import Any
 
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from nexus.domain.entities.memory import Memory, MemoryType
 from nexus.domain.value_objects.identity import Identity
 from nexus.infrastructure.api.dependencies import get_container, require_identity
 from nexus.infrastructure.di.container import Container
@@ -28,6 +31,20 @@ class MemoryOut(BaseModel):
     content: str
     memory_type: str
     access_count: int
+
+
+class MemoryCreateRequest(BaseModel):
+    content: str = Field(..., min_length=1, max_length=8000)
+    memory_type: str = Field(default="semantic")
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class MemoryStatsOut(BaseModel):
+    total_items: int
+    by_type: dict[str, int]
+    total_concepts: int
+    concept_types: dict[str, int]
+    total_conversations: int
 
 
 @router.get("/concepts", response_model=list[ConceptOut])
@@ -80,6 +97,96 @@ async def search_memory(
         MemoryOut(id=m.id, content=m.content, memory_type=m.memory_type.value, access_count=m.access_count)
         for m in memories
     ]
+
+
+@router.get("/stats", response_model=MemoryStatsOut)
+async def memory_stats(
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+) -> MemoryStatsOut:
+    """Return aggregate memory and concept counts for the caller's tenant."""
+    memories = await container.memory_repo.retrieve("", limit=500, tenant_id=identity.tenant_id)
+    by_type: dict[str, int] = {}
+    for mem in memories:
+        key = mem.memory_type.value
+        by_type[key] = by_type.get(key, 0) + 1
+
+    concepts = await container.concept_repo.find_by_label("", limit=500, tenant_id=identity.tenant_id)
+    concept_types: dict[str, int] = {}
+    for concept in concepts:
+        ctype = str(concept.concept_type or "concept")
+        concept_types[ctype] = concept_types.get(ctype, 0) + 1
+
+    total_conversations = 0
+    history_store = getattr(container, "history_store", None)
+    if history_store is not None:
+        try:
+            total_conversations = len(
+                history_store.list_sessions(identity.user_id, identity.tenant_id, limit=200)
+            )
+        except Exception:
+            total_conversations = 0
+
+    return MemoryStatsOut(
+        total_items=len(memories),
+        by_type=by_type,
+        total_concepts=len(concepts),
+        concept_types=concept_types,
+        total_conversations=total_conversations,
+    )
+
+
+@router.post("", response_model=MemoryOut, status_code=201)
+async def create_memory(
+    req: MemoryCreateRequest,
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+) -> MemoryOut:
+    """Persist a curated operator memory entry scoped to the caller's tenant."""
+    content = req.content.strip()
+    if not content:
+        raise HTTPException(status_code=400, detail="content must not be empty")
+    try:
+        mem_type = MemoryType(req.memory_type.strip().lower())
+    except ValueError as exc:
+        valid = ", ".join(t.value for t in MemoryType)
+        raise HTTPException(status_code=422, detail=f"memory_type must be one of: {valid}") from exc
+
+    embedding: list[float] | None = None
+    embedder = getattr(container, "embedder", None)
+    if embedder is not None and callable(getattr(embedder, "embed", None)):
+        try:
+            embedding = await embedder.embed(content)
+        except Exception:
+            embedding = None
+
+    memory = Memory(
+        content=content,
+        memory_type=mem_type,
+        embedding=embedding,
+        metadata={**dict(req.metadata), "source": "operator_api"},
+    )
+    await container.memory_repo.store(memory, tenant_id=identity.tenant_id)
+    return MemoryOut(
+        id=memory.id,
+        content=memory.content,
+        memory_type=memory.memory_type.value,
+        access_count=memory.access_count,
+    )
+
+
+@router.delete("/{memory_id}")
+async def delete_memory(
+    memory_id: str,
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+) -> dict[str, Any]:
+    """Delete a memory entry owned by the caller's tenant."""
+    existing = await container.memory_repo.get_by_id(memory_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Memory not found")
+    await container.memory_repo.delete(memory_id, tenant_id=identity.tenant_id)
+    return {"deleted": True, "id": memory_id}
 
 
 class GraphNodeOut(BaseModel):

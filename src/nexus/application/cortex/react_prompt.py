@@ -232,6 +232,7 @@ Write in Markdown, and make the answer teach. Every answer carries:
 1. **Example** - one concrete example: a worked snippet, a sample command with its output, or the nearest analogous case. Fence code with a language tag and put structured data in a table.
 2. **Visual** - when the subject has a shape (a flow, an architecture, a request path, a state machine, a data layout), a small ASCII diagram in a ```text fence, or a ```mermaid block when it needs a real graph - a mermaid block renders as an image in markdown viewers.
 3. **Quick check** - when the answer teaches a concept, one self-check question and its answer at the end: "**Q:** ... **A:** ...".
+4. **Directory tree card** - when showing a repo layout, upgraded folder structure, or file map, put it in a ` ```tree ` fenced block with trailing `/` on directories, `├──`/`└──`/`│   ` connectors, and 2+ spaces before each concise description (e.g. `raycast.c   8-ray AVX2 DDA kernel`). The workspace UI turns it into an interactive collapsible **Directory tree** card (`Tree | Code` toggle, live search, `Copy path` pills); `directory_tree` tool output renders the same card automatically. For callouts, use GFM alerts (`> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`).
 
 Use these headings verbatim when you use them:
 ### Example

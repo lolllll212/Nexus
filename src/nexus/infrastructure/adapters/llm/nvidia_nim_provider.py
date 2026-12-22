@@ -51,6 +51,56 @@ def _is_rate_limit_error(exc: Exception) -> bool:
     return "429" in text or "rate limit" in text or "too many requests" in text
 
 
+def _is_transient_connection_error(exc: Exception) -> bool:
+    """True for dropped sockets, stale keep-alives, protocol resets, and transient timeouts."""
+    cls_name = exc.__class__.__name__.lower()
+    if any(
+        token in cls_name
+        for token in (
+            "apiconnectionerror",
+            "apitimeouterror",
+            "remoteprotocolerror",
+            "connecterror",
+            "readerror",
+            "writeerror",
+            "pooltimeout",
+            "readtimeout",
+            "connecttimeout",
+        )
+    ):
+        return True
+    cause = exc.__cause__
+    if cause is not None and cause is not exc:
+        cause_name = cause.__class__.__name__.lower()
+        if any(
+            token in cause_name for token in ("protocol", "connect", "readerror", "timeout", "socket", "ssl")
+        ):
+            return True
+    text = f"{exc} {cause or ''}".lower()
+    return any(
+        marker in text
+        for marker in (
+            "connection error",
+            "server disconnected",
+            "connection reset",
+            "broken pipe",
+            "timed out",
+            "timeout",
+            "eof occurred",
+            "stream closed",
+            "temporarily unavailable",
+        )
+    )
+
+
+def _format_nim_error(exc: Exception) -> str:
+    """Include root-cause class/message so OpenAI SDK's generic 'Connection error.' is diagnosable."""
+    cause = exc.__cause__
+    if cause is not None and cause is not exc:
+        return f"{exc} [cause: {cause.__class__.__name__}: {cause}]"
+    return f"{exc.__class__.__name__}: {exc}"
+
+
 def _retry_after_seconds(exc: Exception) -> float | None:
     """Extract the provider's Retry-After hint in seconds, if present."""
     response = getattr(exc, "response", None)
@@ -722,36 +772,73 @@ class NvidiaNimProvider(StreamingLLMProvider):
             )
         return self._client_instance
 
-    async def _create_with_retry(self, **kwargs):
-        """Chat completion with bounded exponential backoff on HTTP 429.
+    def _reset_client(self) -> None:
+        """Drop a potentially stale pooled AsyncOpenAI client after a connection drop."""
+        stale = self._client_instance
+        self._client_instance = None
+        if stale is None:
+            return
+        close_fn = getattr(stale, "close", None)
+        if not callable(close_fn):
+            return
+        try:
+            maybe_coro = close_fn()
+            if asyncio.iscoroutine(maybe_coro):
+                try:
+                    asyncio.get_running_loop().create_task(maybe_coro)
+                except RuntimeError:
+                    maybe_coro.close()
+        except Exception:
+            pass
 
-        Honors the provider's Retry-After when present. Raise the original
-        exception for anything that is not throttling so existing recovery
-        logic (simulation fallback, typed unavailable errors) still runs.
+    async def _create_with_retry(self, **kwargs):
+        """Chat completion with bounded backoff on HTTP 429 and transient socket drops.
+
+        Honors Retry-After on throttling, and resets the pooled HTTP client on
+        dropped keep-alive sockets / protocol errors so stalled connections
+        recover transparently instead of killing the turn.
         """
         attempts = _nim_max_retries()
         max_delay = _nim_max_retry_delay()
-        for attempt in range(attempts):
+        max_conn_retries = 2
+        conn_retries = 0
+        attempt = 0
+        while attempt < attempts:
             try:
                 return await self._client().chat.completions.create(**kwargs)
             except Exception as exc:
-                if not _is_rate_limit_error(exc):
-                    raise
-                retry_after = _retry_after_seconds(exc)
-                if attempt == attempts - 1:
-                    raise LLMRateLimitError(
-                        f"NVIDIA NIM rate limit exceeded after {attempts} attempts: {exc}",
-                        retry_after=retry_after,
-                    ) from exc
-                delay = retry_after if retry_after is not None else min(2.0**attempt, 8.0)
-                delay = max(0.0, min(float(delay), max_delay))
-                logger.warning(
-                    "NVIDIA NIM rate limited (attempt %d/%d); retrying in %.1fs",
-                    attempt + 1,
-                    attempts,
-                    delay,
-                )
-                await asyncio.sleep(delay)
+                if _is_rate_limit_error(exc):
+                    retry_after = _retry_after_seconds(exc)
+                    if attempt == attempts - 1:
+                        raise LLMRateLimitError(
+                            f"NVIDIA NIM rate limit exceeded after {attempts} attempts: {exc}",
+                            retry_after=retry_after,
+                        ) from exc
+                    delay = retry_after if retry_after is not None else min(2.0**attempt, 8.0)
+                    delay = max(0.0, min(float(delay), max_delay))
+                    logger.warning(
+                        "NVIDIA NIM rate limited (attempt %d/%d); retrying in %.1fs",
+                        attempt + 1,
+                        attempts,
+                        delay,
+                    )
+                    attempt += 1
+                    await asyncio.sleep(delay)
+                    continue
+                if _is_transient_connection_error(exc) and conn_retries < max_conn_retries:
+                    delay = min(0.4 * (2**conn_retries), 1.6)
+                    logger.warning(
+                        "NVIDIA NIM transient connection drop (%s); resetting client and retrying (%d/%d) in %.1fs",
+                        _format_nim_error(exc),
+                        conn_retries + 1,
+                        max_conn_retries,
+                        delay,
+                    )
+                    self._reset_client()
+                    conn_retries += 1
+                    await asyncio.sleep(delay)
+                    continue
+                raise
         raise AssertionError("unreachable")
 
     @staticmethod
@@ -2012,13 +2099,10 @@ class NvidiaNimProvider(StreamingLLMProvider):
             except LLMRateLimitError as exc:
                 last_exc = exc
                 breakers.record_failure(model_id, str(exc), status_code=429)
-                if idx + 1 < len(candidates):
-                    logger.warning(
-                        "NVIDIA NIM model %s rate-limited; failing over to %s",
-                        model_id,
-                        candidates[idx + 1],
-                    )
-                    continue
+                # _create_with_retry() already spent the full per-call 429 retry
+                # budget on this account; multiplying it across fallback models
+                # amplifies quota throttling (4x4 = 16 calls). Surface throttling
+                # immediately (or simulate when explicitly configured).
                 if _nim_fallback_on_rate_limit():
                     logger.warning(
                         "NVIDIA NIM rate limit exceeded after retries; falling back to simulated response: %s",
@@ -2034,13 +2118,15 @@ class NvidiaNimProvider(StreamingLLMProvider):
                     status_code=classify_error_status(exc),
                 )
                 err_str = str(exc).lower()
-                if idx + 1 < len(candidates) and any(
-                    code in err_str for code in ("404", "410", "500", "502", "503", "504")
+                detail = _format_nim_error(exc)
+                if idx + 1 < len(candidates) and (
+                    any(code in err_str for code in ("404", "410", "500", "502", "503", "504"))
+                    or _is_transient_connection_error(exc)
                 ):
                     logger.warning(
                         "NVIDIA NIM model %s failed (%s); failing over to %s",
                         model_id,
-                        exc,
+                        detail,
                         candidates[idx + 1],
                     )
                     continue
@@ -2051,11 +2137,11 @@ class NvidiaNimProvider(StreamingLLMProvider):
                     logger.warning(
                         "NVIDIA NIM completion error (recoverable): %s. Raising instead of "
                         "simulating a reply.",
-                        exc,
+                        detail,
                     )
-                    raise LLMUnavailableError(f"NVIDIA NIM completion failed: {exc}") from exc
-                logger.error("NVIDIA NIM completion error (non-recoverable): %s", exc)
-                raise LLMUnavailableError(f"NVIDIA NIM completion failed: {exc}") from exc
+                    raise LLMUnavailableError(f"NVIDIA NIM completion failed: {detail}") from exc
+                logger.error("NVIDIA NIM completion error (non-recoverable): %s", detail)
+                raise LLMUnavailableError(f"NVIDIA NIM completion failed: {detail}") from exc
         raise LLMUnavailableError(f"NVIDIA NIM completion failed: {last_exc}")
 
     async def complete_with_tools(
@@ -2071,54 +2157,84 @@ class NvidiaNimProvider(StreamingLLMProvider):
             return {"type": "text", "content": text}
 
         breakers = get_global_nim_breaker_registry()
-        try:
-            resp = await self._create_with_retry(
-                model=self._model,
-                messages=messages,
-                tools=tools,
-                temperature=temperature if temperature is not None else self._temperature,
-                max_tokens=max_tokens or self._default_max_tokens,
-            )
-            breakers.record_success(self._model)
-            msg = resp.choices[0].message
-            usage = usage_from_response(resp, model=self._model, provider="nvidia-nim")
-            if usage is not None:
-                record_usage(usage)
-            if msg.tool_calls:
-                tc = msg.tool_calls[0]
-                try:
-                    arguments = json.loads(tc.function.arguments)
-                except Exception:
-                    arguments = {"raw": tc.function.arguments}
-                return {
-                    "type": "tool_call",
-                    "id": tc.id,
-                    "name": tc.function.name,
-                    "arguments": arguments,
-                }
-            return {"type": "text", "content": msg.content or ""}
-        except LLMRateLimitError as exc:
-            breakers.record_failure(self._model, str(exc), status_code=429)
-            if _nim_fallback_on_rate_limit():
-                logger.warning(
-                    "NVIDIA NIM rate limit exceeded after retries; falling back to simulated response: %s",
-                    exc,
+        candidates = [self._model]
+        if _nim_auto_fallback():
+            candidates.extend(fallback_nim_models_for(self._model)[:3])
+        candidates = breakers.prioritize_candidates(candidates)
+
+        last_exc: Exception | None = None
+        for idx, model_id in enumerate(candidates):
+            try:
+                resp = await self._create_with_retry(
+                    model=model_id,
+                    messages=messages,
+                    tools=tools,
+                    temperature=temperature if temperature is not None else self._temperature,
+                    max_tokens=max_tokens or self._default_max_tokens,
                 )
-                return {"type": "text", "content": self._simulated_response(messages)}
-            raise
-        except Exception as exc:
-            breakers.record_failure(
-                self._model,
-                str(exc),
-                status_code=classify_error_status(exc),
-            )
-            logger.warning("NVIDIA NIM complete_with_tools error: %s", exc)
-            # A live call that fails must not answer for the model - see the
-            # same note in complete(): the simulated reply is a generic plan,
-            # and returning it here stores it in the session transcript as if
-            # it were the model's answer. The no-key simulation mode returns
-            # earlier, before this call is made.
-            raise LLMUnavailableError(f"NVIDIA NIM tool call failed: {exc}") from exc
+                breakers.record_success(model_id)
+                msg = resp.choices[0].message
+                usage = usage_from_response(resp, model=model_id, provider="nvidia-nim")
+                if usage is not None:
+                    record_usage(usage)
+                if msg.tool_calls:
+                    tc = msg.tool_calls[0]
+                    try:
+                        arguments = json.loads(tc.function.arguments)
+                    except Exception:
+                        arguments = {"raw": tc.function.arguments}
+                    return {
+                        "type": "tool_call",
+                        "id": tc.id,
+                        "name": tc.function.name,
+                        "arguments": arguments,
+                    }
+                return {"type": "text", "content": msg.content or ""}
+            except LLMRateLimitError as exc:
+                last_exc = exc
+                breakers.record_failure(model_id, str(exc), status_code=429)
+                if idx + 1 < len(candidates):
+                    logger.warning(
+                        "NVIDIA NIM tool call on %s rate-limited; failing over to %s",
+                        model_id,
+                        candidates[idx + 1],
+                    )
+                    continue
+                if _nim_fallback_on_rate_limit():
+                    logger.warning(
+                        "NVIDIA NIM rate limit exceeded after retries; falling back to simulated response: %s",
+                        exc,
+                    )
+                    return {"type": "text", "content": self._simulated_response(messages)}
+                raise
+            except Exception as exc:
+                last_exc = exc
+                detail = _format_nim_error(exc)
+                breakers.record_failure(
+                    model_id,
+                    detail,
+                    status_code=classify_error_status(exc),
+                )
+                err_str = str(exc).lower()
+                if idx + 1 < len(candidates) and (
+                    any(code in err_str for code in ("404", "410", "500", "502", "503", "504"))
+                    or _is_transient_connection_error(exc)
+                ):
+                    logger.warning(
+                        "NVIDIA NIM complete_with_tools on %s failed (%s); failing over to %s",
+                        model_id,
+                        detail,
+                        candidates[idx + 1],
+                    )
+                    continue
+                logger.warning("NVIDIA NIM complete_with_tools error: %s", detail)
+                # A live call that fails must not answer for the model - see the
+                # same note in complete(): the simulated reply is a generic plan,
+                # and returning it here stores it in the session transcript as if
+                # it were the model's answer. The no-key simulation mode returns
+                # earlier, before this call is made.
+                raise LLMUnavailableError(f"NVIDIA NIM tool call failed: {detail}") from exc
+        raise LLMUnavailableError(f"NVIDIA NIM tool call failed: {last_exc}")
 
     async def extract_structured(
         self,

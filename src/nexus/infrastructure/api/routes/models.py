@@ -19,6 +19,7 @@ from typing import Any
 from fastapi import APIRouter, Depends
 
 from nexus.domain.value_objects.coding_excellence import coding_capability_catalog
+from nexus.infrastructure.adapters.llm.llm_pool import get_global_nim_breaker_registry
 from nexus.infrastructure.adapters.llm.nvidia_nim_provider import (
     NIM_FALLBACK_CHAINS,
     SUPPORTED_NIM_MODELS,
@@ -82,7 +83,34 @@ async def list_models(
         nim_entries, catalog_source = get_cached_nim_models(), "curated"
 
     curated_ids = {m["id"] for m in SUPPORTED_NIM_MODELS}
-    models: list[dict[str, Any]] = [dict(AUTO_MODEL, is_active=False, source="nexus-default")]
+    breaker_snapshot = get_global_nim_breaker_registry().snapshot(
+        known_models=[str(m["id"]) for m in nim_entries if m.get("id")]
+    )
+    breaker_by_model = {str(item["model_id"]): item for item in breaker_snapshot.get("models", [])}
+
+    auto_status = "healthy"
+    if (
+        breaker_snapshot["total_models"] > 0
+        and breaker_snapshot["open_count"] >= breaker_snapshot["total_models"]
+    ):
+        auto_status = "open"
+    elif breaker_snapshot["open_count"] > 0 or breaker_snapshot["degraded_count"] > 0:
+        auto_status = "degraded"
+
+    models: list[dict[str, Any]] = [
+        dict(
+            AUTO_MODEL,
+            is_active=False,
+            source="nexus-default",
+            health={
+                "status": auto_status,
+                "is_open": auto_status == "open",
+                "remaining_cooldown_s": 0.0,
+                "consecutive_failures": 0,
+                "last_error": "",
+            },
+        )
+    ]
     default_model = active_model
     for entry in nim_entries:
         model: dict[str, Any] = dict(entry)
@@ -95,6 +123,14 @@ async def list_models(
         if model["id"] in curated_ids:
             model["source"] = "nvidia-nim"
         model["is_active"] = model["id"] == active_model
+        b = breaker_by_model.get(str(model["id"]))
+        model["health"] = {
+            "status": b["status"] if b else "idle",
+            "is_open": bool(b["is_open"]) if b else False,
+            "remaining_cooldown_s": float(b["remaining_cooldown_s"]) if b else 0.0,
+            "consecutive_failures": int(b["consecutive_failures"]) if b else 0,
+            "last_error": str(b["last_error"]) if b else "",
+        }
         if "default" in (model.get("tags") or []) and default_model is None:
             default_model = model["id"]
         models.append(model)
@@ -107,6 +143,12 @@ async def list_models(
         "has_api_key": has_key,
         "catalog_source": catalog_source,
         "live_count": sum(1 for m in nim_entries if m["id"] not in curated_ids),
+        "health_summary": {
+            "total_models": breaker_snapshot["total_models"],
+            "open_count": breaker_snapshot["open_count"],
+            "degraded_count": breaker_snapshot["degraded_count"],
+            "healthy_count": breaker_snapshot["healthy_count"],
+        },
         "routing_tiers": {k: list(v) for k, v in NIM_FALLBACK_CHAINS.items()},
         "capability_labels": CAPABILITY_LABELS,
         "coding": coding_capability_catalog(),

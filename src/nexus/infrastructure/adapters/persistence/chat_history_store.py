@@ -21,7 +21,9 @@ import asyncio
 import json
 import logging
 import os
+import tempfile
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -49,6 +51,16 @@ def _derive_title(messages: list[dict[str, Any]]) -> str:
             text = " ".join(str(msg["content"]).split())
             return text[:TITLE_MAX_CHARS].rstrip() + ("…" if len(text) > TITLE_MAX_CHARS else "")
     return "New conversation"
+
+
+def _is_ephemeral_error_message(raw: dict[str, Any]) -> bool:
+    """True when a caller marked a message as an error/ephemeral reply that must not be persisted."""
+    if raw.get("is_error") or raw.get("ephemeral"):
+        return True
+    meta = raw.get("metadata")
+    if isinstance(meta, dict) and (meta.get("is_error") or meta.get("ephemeral")):
+        return True
+    return False
 
 
 def _normalize_message(raw: dict[str, Any]) -> dict[str, Any]:
@@ -133,29 +145,46 @@ class ChatHistoryStore(ConversationStore):
             if isinstance(sessions, dict):
                 self._sessions = {str(k): v for k, v in sessions.items() if isinstance(v, dict)}
         except Exception as exc:  # a corrupt history file must never break chat
-            logger.warning("chat history file unreadable (%s); starting empty", exc)
+            logger.warning("chat history file unreadable (%s); backing up before starting empty", exc)
+            try:
+                backup = self._path.with_suffix(f"{self._path.suffix}.corrupt-{int(time.time())}")
+                os.replace(self._path, backup)
+                logger.warning("backed up unreadable chat history to %s", backup)
+            except OSError:
+                pass
             self._sessions = {}
 
     def _flush_locked(self) -> None:
         if self._path is None:
             return
+        tmp_name: str | None = None
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self._path.with_suffix(self._path.suffix + ".tmp")
+            fd, tmp_name = tempfile.mkstemp(
+                dir=str(self._path.parent),
+                prefix=f".{self._path.stem}_",
+                suffix=".tmp",
+            )
             # Compact separators: the transcript is one document rewritten on
             # every append, so the bytes spent on indentation are paid again
             # each turn (a 1.3 MB file was ~30% pure whitespace).
-            tmp.write_text(
-                json.dumps(
-                    {"sessions": self._sessions},
-                    separators=(",", ":"),
-                    ensure_ascii=False,
-                ),
-                encoding="utf-8",
+            payload = json.dumps(
+                {"sessions": self._sessions},
+                separators=(",", ":"),
+                ensure_ascii=False,
             )
-            os.replace(tmp, self._path)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(payload)
+            os.replace(tmp_name, self._path)
+            tmp_name = None
         except Exception as exc:
             logger.warning("failed to persist chat history: %s", exc)
+        finally:
+            if tmp_name is not None:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
 
     # ── helpers ────────────────────────────────────────────────────────── #
 
@@ -215,7 +244,9 @@ class ChatHistoryStore(ConversationStore):
                 # The ID belongs to another owner. Never overwrite their
                 # conversation; issue this caller a fresh session ID instead.
                 requested_id = str(uuid.uuid4())
-            normalized = [_normalize_message(m) for m in (messages or [])]
+            normalized = [
+                _normalize_message(m) for m in (messages or []) if not _is_ephemeral_error_message(m)
+            ]
             now = _now_iso()
             session = {
                 "id": requested_id or str(uuid.uuid4()),
@@ -276,7 +307,9 @@ class ChatHistoryStore(ConversationStore):
         with self._lock:
             self._ensure_loaded()
             session = self._get_owned_locked(session_id, user_id, tenant_id)
-            normalized = [_normalize_message(m) for m in (messages or [])]
+            normalized = [
+                _normalize_message(m) for m in (messages or []) if not _is_ephemeral_error_message(m)
+            ]
             if session is None:
                 if session_id in self._sessions:
                     return None  # exists but owned by someone else

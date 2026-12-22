@@ -10,9 +10,13 @@ is a thin adapter that scopes every operation to the verified identity.
 
 from __future__ import annotations
 
-from typing import Any
+import json
+import re
+from datetime import datetime, timezone
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from nexus.domain.value_objects.identity import Identity
@@ -33,6 +37,8 @@ class HistoryMessageIn(BaseModel):
     timestamp: str | None = None
     model: str | None = None
     tools_used: list[str] | None = None
+    is_error: bool | None = None
+    ephemeral: bool | None = None
 
 
 class CreateSessionRequest(BaseModel):
@@ -119,6 +125,82 @@ async def clear_sessions(
     store = _get_store(container)
     deleted = store.clear(identity.user_id, identity.tenant_id)
     return {"deleted": deleted}
+
+
+@router.get("/export")
+async def export_all_sessions(
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+) -> dict[str, Any]:
+    """Export all of the caller's conversations as a portable JSON bundle."""
+    store = _get_store(container)
+    summaries = store.list_sessions(identity.user_id, identity.tenant_id, limit=200)
+    sessions: list[dict[str, Any]] = []
+    total_messages = 0
+    for summary in summaries:
+        full = store.get_session(str(summary["id"]), identity.user_id, identity.tenant_id)
+        if full is None:
+            continue
+        messages = list(full.get("messages") or [])
+        total_messages += len(messages)
+        sessions.append(
+            {
+                "id": full["id"],
+                "title": full.get("title") or "Untitled conversation",
+                "model": full.get("model"),
+                "created_at": full.get("created_at"),
+                "updated_at": full.get("updated_at"),
+                "messages": messages,
+            }
+        )
+    return {
+        "format": "nexus-history-bundle",
+        "version": 1,
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "session_count": len(sessions),
+        "message_count": total_messages,
+        "sessions": sessions,
+    }
+
+
+@router.get("/sessions/{session_id}/export")
+async def export_session(
+    session_id: str,
+    format: Literal["json", "md"] = Query(default="md"),
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+) -> Response:
+    """Download a single conversation transcript as Markdown or JSON."""
+    store = _get_store(container)
+    session = store.get_session(session_id, identity.user_id, identity.tenant_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    raw_title = str(session.get("title") or "conversation")
+    slug = re.sub(r"[^a-z0-9]+", "-", raw_title.lower()).strip("-")[:48] or "conversation"
+    if format == "json":
+        payload = json.dumps(session, indent=2, ensure_ascii=False)
+        return Response(
+            content=payload,
+            media_type="application/json; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{slug}.json"'},
+        )
+    lines = [
+        f"# {raw_title}",
+        "",
+        f"- Session: `{session['id']}`",
+        f"- Updated: {session.get('updated_at') or ''}",
+        "",
+    ]
+    for msg in session.get("messages") or []:
+        role = str(msg.get("role") or "user").capitalize()
+        ts = str(msg.get("timestamp") or "")
+        header = f"## {role}" + (f" ({ts})" if ts else "")
+        lines.extend([header, "", str(msg.get("content") or ""), ""])
+    return Response(
+        content="\n".join(lines),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{slug}.md"'},
+    )
 
 
 @router.get("/sessions/{session_id}")

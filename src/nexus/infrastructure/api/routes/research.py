@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from nexus.domain.entities.tool import Tool
+from nexus.domain.evolution import CapabilityManifest, SkillLineageLedger, run_challenger_gate
 from nexus.domain.value_objects.schema import JSONSchema
 from nexus.infrastructure.adapters.security.ssrf import validate_safe_url
 from nexus.infrastructure.api.dependencies import get_container, require_admin, require_identity
@@ -27,6 +28,7 @@ from nexus.infrastructure.di.container import Container
 router = APIRouter(prefix="/api/research", tags=["research"], dependencies=[Depends(require_identity)])
 
 RESEARCH_HISTORY: list[dict[str, Any]] = []
+_SKILL_LINEAGE = SkillLineageLedger()
 
 
 class ResearchRequest(BaseModel):
@@ -80,6 +82,10 @@ class ApplyUpgradeRequest(BaseModel):
     auto_register: bool = True
     connect_to_graph: bool = True
     approved: bool = True
+    allowed_fs_globs: list[str] = Field(default_factory=list)
+    allowed_egress_domains: list[str] = Field(default_factory=list)
+    max_wall_ms: int = Field(default=5000, ge=1, le=60_000)
+    max_memory_bytes: int = Field(default=128 * 1024 * 1024, ge=1, le=1024 * 1024 * 1024)
 
 
 class ApplyUpgradeResponse(BaseModel):
@@ -415,6 +421,27 @@ async def apply_self_upgrade(
                 evolution_level=1,
             )
 
+    # 0. Fail-closed CapabilityManifest + Adversarial Challenger Gate
+    manifest = CapabilityManifest(
+        tool_name=tool_spec.name,
+        allowed_fs_globs=tuple(req.allowed_fs_globs),
+        allowed_egress_domains=tuple(req.allowed_egress_domains),
+        max_wall_ms=req.max_wall_ms,
+        max_memory_bytes=req.max_memory_bytes,
+        allow_subprocess=False,
+    )
+    verdict = run_challenger_gate(tool_spec.python_code, manifest)
+    if not verdict.approved:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "challenger_gate_rejected",
+                "tool_name": tool_spec.name,
+                "verdict": verdict.as_dict(),
+                "manifest": manifest.as_dict(),
+            },
+        )
+
     # 1. Register in ToolRegistry
     props = tool_spec.parameters.get("properties", {}) if isinstance(tool_spec.parameters, dict) else {}
     req_fields = tool_spec.parameters.get("required", []) if isinstance(tool_spec.parameters, dict) else []
@@ -428,6 +455,7 @@ async def apply_self_upgrade(
         is_self_generated=True,
     )
     await container.tool_registry.register(tool)
+    _SKILL_LINEAGE.register(tool_id, version="1.0.0")
 
     # 2. Register real sandboxed execution handler in executor
     executor = getattr(container, "executor", None)

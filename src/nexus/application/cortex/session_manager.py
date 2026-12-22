@@ -152,32 +152,32 @@ class SessionManager:
         model: str | None = None,
         user_message_id: str | None = None,
         assistant_message_id: str | None = None,
+        is_error: bool = False,
     ) -> bool:
         """Write the exchange to the durable transcript.
 
         Called after the answer is produced, so a failed turn is never half
-        stored. Returns True when the transcript was written.
-
-        The store rewrites its whole document per append, so the write runs on
-        a worker thread: a 1 MB+ transcript used to stall the event loop (and
-        with it every concurrent request) for tens of milliseconds per turn.
-        Stores that expose the off-loop variant get used directly; any other
-        ``ConversationStore`` is still called from a worker thread.
+        stored. Refuses to save error-flagged or blank assistant replies.
         """
         if self._conversations is None:
             return False
+        if is_error or not str(assistant_message or "").strip():
+            logger.debug("Skipping durable transcript write for error/empty turn on %s", conv.session_id)
+            return False
         from datetime import datetime, timezone
+        from uuid import uuid4
 
         now = datetime.now(timezone.utc).isoformat()
+        nonce = uuid4().hex[:10]
         turns: list[dict[str, Any]] = [
             {
-                "id": user_message_id or f"{conv.session_id}:u:{len(conv.messages)}:{now}",
+                "id": user_message_id or f"{conv.session_id}:u:{len(conv.messages)}:{nonce}",
                 "role": "user",
                 "content": user_message,
                 "timestamp": now,
             },
             {
-                "id": assistant_message_id or f"{conv.session_id}:a:{len(conv.messages)}:{now}",
+                "id": assistant_message_id or f"{conv.session_id}:a:{len(conv.messages)}:{nonce}",
                 "role": "assistant",
                 "content": assistant_message,
                 "timestamp": now,

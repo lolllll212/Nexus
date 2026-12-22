@@ -12,6 +12,9 @@ Exposes:
 
 from __future__ import annotations
 
+import sys
+import time
+from datetime import datetime, timezone
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -21,10 +24,14 @@ from nexus.domain.value_objects.identity import Identity
 from nexus.infrastructure.adapters.llm.llm_pool import get_global_nim_breaker_registry
 from nexus.infrastructure.adapters.llm.nvidia_nim_provider import (
     NvidiaNimProvider,
+    _nim_auto_fallback,
+    _nim_max_retries,
+    _nim_timeout,
     get_cached_nim_models,
 )
 from nexus.infrastructure.adapters.persistence.artex_store import ArtexStore
 from nexus.infrastructure.api.dependencies import get_container, require_identity
+from nexus.infrastructure.api.routes.audio import detect_stt_backend
 from nexus.infrastructure.di.container import Container
 
 router = APIRouter(
@@ -32,6 +39,8 @@ router = APIRouter(
     tags=["artex"],
     dependencies=[Depends(require_identity)],
 )
+
+_STARTED_MONO = time.monotonic()
 
 
 def _get_store(container: Container) -> ArtexStore:
@@ -182,6 +191,241 @@ async def artex_overview(
 @router.get("/llm-health")
 async def get_llm_health() -> dict[str, Any]:
     return get_global_nim_breaker_registry().snapshot(known_models=_known_nim_model_ids())
+
+
+@router.get("/diagnostics")
+async def get_artex_diagnostics(
+    container: Container = Depends(get_container),
+) -> dict[str, Any]:
+    """Live runtime diagnostics across NIM resilience, STT pipeline, and tool execution."""
+    nim = getattr(container, "nim_provider", None)
+    breakers = get_global_nim_breaker_registry().snapshot(known_models=_known_nim_model_ids())
+    executor = getattr(container, "tool_executor", None)
+    stats_fn = getattr(executor, "execution_stats", None) if executor is not None else None
+    tool_stats: dict[str, Any] = {}
+    if callable(stats_fn):
+        try:
+            tool_stats = dict(stats_fn())
+        except Exception:
+            tool_stats = {}
+    return {
+        "nim": {
+            "configured": bool(nim and getattr(nim, "has_api_key", False)),
+            "model": getattr(nim, "model", None) if nim is not None else None,
+            "base_url": getattr(nim, "base_url", None) if nim is not None else None,
+            "auto_fallback": _nim_auto_fallback(),
+            "max_retries": _nim_max_retries(),
+            "timeout_s": _nim_timeout(),
+            "connection_retries": 2,
+            "open_breakers": breakers["open_count"],
+            "degraded_breakers": breakers["degraded_count"],
+            "healthy_breakers": breakers["healthy_count"],
+            "total_models": breakers["total_models"],
+        },
+        "stt": detect_stt_backend(),
+        "tools": {
+            "total": tool_stats.get("total", 0),
+            "succeeded": tool_stats.get("succeeded", 0),
+            "failed": tool_stats.get("failed", 0),
+            "success_rate": tool_stats.get("success_rate", 1.0),
+            "avg_duration_ms": tool_stats.get("avg_duration_ms", 0.0),
+        },
+    }
+
+
+@router.get("/pulse")
+async def get_artex_pulse(
+    identity: Identity = Depends(require_identity),
+    container: Container = Depends(get_container),
+) -> dict[str, Any]:
+    """Unified live runtime pulse across uptime, NIM, breakers, STT, tools, history, and costs."""
+    nim = getattr(container, "nim_provider", None)
+    breakers = get_global_nim_breaker_registry().snapshot(known_models=_known_nim_model_ids())
+    executor = getattr(container, "tool_executor", None)
+    stats_fn = getattr(executor, "execution_stats", None) if executor is not None else None
+    tool_stats: dict[str, Any] = {}
+    if callable(stats_fn):
+        try:
+            tool_stats = dict(stats_fn())
+        except Exception:
+            tool_stats = {}
+
+    history_store = getattr(container, "history_store", None)
+    session_count = 0
+    message_count = 0
+    storage_bytes = 0
+    persistent_history = False
+    if history_store is not None:
+        try:
+            sessions = history_store.list_sessions(identity.user_id, identity.tenant_id, limit=200)
+            session_count = len(sessions)
+            message_count = sum(int(s.get("message_count") or 0) for s in sessions)
+        except Exception:
+            pass
+        hist_path = getattr(history_store, "_path", None)
+        if hist_path is not None:
+            persistent_history = True
+            try:
+                if hist_path.exists():
+                    storage_bytes = int(hist_path.stat().st_size)
+            except OSError:
+                storage_bytes = 0
+
+    tracker = getattr(container, "cost_tracker", None)
+    if tracker is not None:
+        try:
+            costs = tracker.summary(identity.tenant_id).as_dict()
+        except Exception:
+            costs = {
+                "tenant_id": identity.tenant_id,
+                "requests": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "cached_tokens": 0,
+                "total_tokens": 0,
+                "cost_usd": 0.0,
+                "by_model": {},
+            }
+    else:
+        costs = {
+            "tenant_id": identity.tenant_id,
+            "requests": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "cached_tokens": 0,
+            "total_tokens": 0,
+            "cost_usd": 0.0,
+            "by_model": {},
+        }
+
+    return {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "uptime_s": round(max(0.0, time.monotonic() - _STARTED_MONO), 1),
+        "python_version": sys.version.split()[0],
+        "nim": {
+            "configured": bool(nim and getattr(nim, "has_api_key", False)),
+            "model": getattr(nim, "model", None) if nim is not None else None,
+            "base_url": getattr(nim, "base_url", None) if nim is not None else None,
+            "auto_fallback": _nim_auto_fallback(),
+            "max_retries": _nim_max_retries(),
+            "timeout_s": _nim_timeout(),
+        },
+        "breakers": {
+            "total_models": breakers["total_models"],
+            "open_count": breakers["open_count"],
+            "degraded_count": breakers["degraded_count"],
+            "healthy_count": breakers["healthy_count"],
+        },
+        "stt": detect_stt_backend(),
+        "tools": {
+            "total": tool_stats.get("total", 0),
+            "succeeded": tool_stats.get("succeeded", 0),
+            "failed": tool_stats.get("failed", 0),
+            "success_rate": tool_stats.get("success_rate", 1.0),
+            "avg_duration_ms": tool_stats.get("avg_duration_ms", 0.0),
+            "top_failing_tools": list(tool_stats.get("top_failing_tools") or [])[:5],
+        },
+        "history": {
+            "session_count": session_count,
+            "message_count": message_count,
+            "storage_bytes": storage_bytes,
+            "persistent": persistent_history,
+        },
+        "costs": costs,
+    }
+
+
+@router.post("/diagnostics/probe")
+async def probe_nim_latency(
+    container: Container = Depends(get_container),
+) -> dict[str, Any]:
+    """Run a live timed connectivity probe against the configured NVIDIA NIM endpoint."""
+    nim = getattr(container, "nim_provider", None)
+    checked_at = datetime.now(timezone.utc).isoformat()
+    if nim is None:
+        return {
+            "connected": False,
+            "status": "unconfigured",
+            "latency_ms": 0.0,
+            "model": None,
+            "base_url": None,
+            "message": "No NVIDIA NIM provider configured.",
+            "checked_at": checked_at,
+        }
+    verify_fn = getattr(nim, "verify_connection", None)
+    if not callable(verify_fn):
+        return {
+            "connected": False,
+            "status": "unsupported",
+            "latency_ms": 0.0,
+            "model": getattr(nim, "model", None),
+            "base_url": getattr(nim, "base_url", None),
+            "message": "Provider does not expose verify_connection().",
+            "checked_at": checked_at,
+        }
+    started = time.perf_counter()
+    try:
+        result = dict(await verify_fn())
+    except Exception as exc:
+        result = {"connected": False, "status": "error", "message": str(exc)}
+    elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+    result["latency_ms"] = elapsed_ms
+    result["checked_at"] = checked_at
+    return result
+
+
+# ── Portable Knowledge Bundle Export / Import ───────────────────────────
+
+
+@router.get("/export")
+async def export_artex_bundle(
+    container: Container = Depends(get_container),
+) -> dict[str, Any]:
+    return _get_store(container).export_bundle()
+
+
+@router.post("/import")
+async def import_artex_bundle(
+    bundle: dict[str, Any],
+    container: Container = Depends(get_container),
+) -> dict[str, Any]:
+    try:
+        return _get_store(container).import_bundle(bundle)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ── Deletes ─────────────────────────────────────────────────────────────
+
+
+@router.delete("/exploration/nodes/{node_id}")
+async def delete_exploration_node(
+    node_id: str,
+    container: Container = Depends(get_container),
+) -> dict[str, Any]:
+    if not _get_store(container).delete_node(node_id):
+        raise HTTPException(status_code=404, detail=f"Unknown node: {node_id}")
+    return {"deleted": True, "id": node_id}
+
+
+@router.delete("/lessons/{lesson_id}")
+async def delete_rsi_lesson(
+    lesson_id: str,
+    container: Container = Depends(get_container),
+) -> dict[str, Any]:
+    if not _get_store(container).delete_lesson(lesson_id):
+        raise HTTPException(status_code=404, detail=f"Unknown lesson: {lesson_id}")
+    return {"deleted": True, "id": lesson_id}
+
+
+@router.delete("/skill-gaps/{gap_id}")
+async def delete_skill_gap(
+    gap_id: str,
+    container: Container = Depends(get_container),
+) -> dict[str, Any]:
+    if not _get_store(container).delete_skill_gap(gap_id):
+        raise HTTPException(status_code=404, detail=f"Unknown skill gap: {gap_id}")
+    return {"deleted": True, "id": gap_id}
 
 
 @router.post("/llm-health/reset-all")

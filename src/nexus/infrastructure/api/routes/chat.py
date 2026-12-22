@@ -169,6 +169,11 @@ class ChatResponse(BaseModel):
     artifacts: list[dict[str, Any]] = Field(default_factory=list)  # interactive deliverables
     usage: list[dict[str, Any]] = Field(default_factory=list)  # real provider token counts
     structured_output: dict[str, Any] | None = None  # set when response_format != text
+    is_error: bool = False  # True when provider errored/rate-limited/degraded (not persisted)
+    error_kind: str | None = (
+        None  # rate_limit | llm_unavailable | empty_llm | degraded_fallback | structured_invalid
+    )
+    ephemeral: bool = False  # True when caller must not save this turn into durable history
 
 
 def _parse_data_uri(data_uri: str) -> tuple[str, bytes]:
@@ -267,6 +272,9 @@ async def chat(
             artifacts=[],
             usage=getattr(structured_result, "usage", []),
             structured_output=structured_result.structured,
+            is_error=bool(getattr(structured_result, "is_error", False)),
+            error_kind=getattr(structured_result, "error_kind", None),
+            ephemeral=bool(getattr(structured_result, "is_error", False)),
         )
 
     _set_tool_execution_context(identity)
@@ -318,6 +326,9 @@ async def chat(
         coding=_result_coding(result),
         artifacts=getattr(result, "artifacts", []),
         usage=getattr(result, "usage", []),
+        is_error=bool(getattr(result, "is_error", False)),
+        error_kind=getattr(result, "error_kind", None),
+        ephemeral=bool(getattr(result, "is_error", False)),
     )
 
 
@@ -431,17 +442,29 @@ async def chat_stream(
             try:
                 result = await task
             except Exception as e:
-                yield f"data: {json.dumps({'type': 'error', 'content': f'{type(e).__name__}: {e}'})}\n\n"
+                yield f"data: {json.dumps({'type': 'error', 'content': f'{type(e).__name__}: {e}', 'ephemeral': True, 'is_error': True})}\n\n"
                 yield f"data: {json.dumps({'type': 'done'})}\n\n"
                 return
 
+            result_is_error = bool(getattr(result, "is_error", False))
+            result_error_kind = getattr(result, "error_kind", None)
             # The use case always returns the final text; if its answer event
             # never reached the queue (completed between the last read and the
             # drain), emit it now instead of closing without an answer.
             if not answer_sent:
                 final_answer = str(getattr(result, "response", "") or "").strip()
                 if final_answer:
-                    yield f"data: {json.dumps({'type': 'answer', 'content': final_answer, 'response_id': getattr(result, 'response_id', None), **model_meta})}\n\n"
+                    fallback_answer_ev: dict[str, Any] = {
+                        "type": "answer",
+                        "content": final_answer,
+                        "response_id": getattr(result, "response_id", None),
+                        **model_meta,
+                    }
+                    if result_is_error:
+                        fallback_answer_ev["is_error"] = True
+                        fallback_answer_ev["error_kind"] = result_error_kind
+                        fallback_answer_ev["ephemeral"] = True
+                    yield f"data: {json.dumps(fallback_answer_ev)}\n\n"
                     answer_sent = True
             yield (
                 "data: "
@@ -458,6 +481,9 @@ async def chat_stream(
                         "coding": _result_coding(result),
                         "artifacts": getattr(result, "artifacts", []),
                         "usage": getattr(result, "usage", []),
+                        "is_error": result_is_error,
+                        "error_kind": result_error_kind,
+                        "ephemeral": result_is_error,
                     }
                 )
                 + "\n\n"
@@ -466,7 +492,7 @@ async def chat_stream(
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            yield f"data: {json.dumps({'type': 'error', 'content': f'{type(e).__name__}: {e}'})}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'content': f'{type(e).__name__}: {e}', 'ephemeral': True, 'is_error': True})}\n\n"
             yield f"data: {json.dumps({'type': 'done'})}\n\n"
         finally:
             if task is not None and not task.done():

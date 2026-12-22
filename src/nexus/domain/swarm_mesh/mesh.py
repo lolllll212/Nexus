@@ -13,6 +13,9 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+from nexus.domain.cognitive_wal.wal import CognitiveWal
+from nexus.domain.subcortex_v3.hlc import HlcTimestamp, HybridLogicalClock
+
 
 class SwarmMeshError(ValueError):
     """Base error for swarm mesh verification and CRDT failures."""
@@ -306,6 +309,7 @@ class MeshEntry:
     author: str
     deleted: bool = False
     ticket_digest: str | None = None
+    hlc: dict[str, Any] | None = None
 
     @property
     def sort_key(self) -> tuple[int, str, str, int]:
@@ -339,10 +343,12 @@ class MeshEntry:
             "author": self.author,
             "deleted": self.deleted,
             "ticket_digest": self.ticket_digest,
+            "hlc": dict(self.hlc) if self.hlc is not None else None,
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> MeshEntry:
+        raw_hlc = data.get("hlc")
         return cls(
             key=str(data["key"]),
             value_json=str(data["value_json"]),
@@ -351,18 +357,36 @@ class MeshEntry:
             author=str(data["author"]),
             deleted=bool(data.get("deleted", False)),
             ticket_digest=str(data["ticket_digest"]) if data.get("ticket_digest") is not None else None,
+            hlc=dict(raw_hlc) if isinstance(raw_hlc, dict) else None,
         )
 
 
 class CrdtBlackboard:
-    """Order-independent LWW-Element-Set blackboard for multi-agent swarm state."""
+    """Order-independent LWW-Element-Set blackboard unified with HLC envelopes and CognitiveWal."""
 
-    def __init__(self, node_id: str) -> None:
+    def __init__(
+        self,
+        node_id: str,
+        *,
+        wal: CognitiveWal | None = None,
+        tenant_id: str = "default",
+    ) -> None:
         if not node_id or not node_id.strip():
             raise ValueError("node_id cannot be empty")
         self.node_id = node_id
+        self._tenant_id = tenant_id
+        self._wal = wal
+        self._hlc = HybridLogicalClock(node_id)
         self._clock = 0
         self._entries: dict[str, MeshEntry] = {}
+
+    @property
+    def hlc(self) -> HybridLogicalClock:
+        return self._hlc
+
+    @property
+    def wal(self) -> CognitiveWal | None:
+        return self._wal
 
     @property
     def clock(self) -> int:
@@ -388,6 +412,7 @@ class CrdtBlackboard:
                 ticket, secret=secret, now=now, required_tool=required_tool, revocations=revocations
             )
         self._clock += 1
+        hlc_ts = self._hlc.tick()
         value_json = _canonical_json(value)
         entry = MeshEntry(
             key=key,
@@ -397,13 +422,16 @@ class CrdtBlackboard:
             author=author or self.node_id,
             deleted=False,
             ticket_digest=ticket.digest if ticket is not None else None,
+            hlc=hlc_ts.as_dict(),
         )
         self._apply(entry)
+        self._record_wal("blackboard.put", entry)
         return entry
 
     def delete(self, key: str, *, author: str | None = None) -> MeshEntry:
         """Write a LWW tombstone for ``key`` so deletions replicate cleanly."""
         self._clock += 1
+        hlc_ts = self._hlc.tick()
         tombstone_json = "null"
         entry = MeshEntry(
             key=key,
@@ -412,16 +440,36 @@ class CrdtBlackboard:
             lamport_clock=self._clock,
             author=author or self.node_id,
             deleted=True,
+            hlc=hlc_ts.as_dict(),
         )
         self._apply(entry)
+        self._record_wal("blackboard.delete", entry)
         return entry
 
-    def _apply(self, incoming: MeshEntry) -> None:
+    def _record_wal(self, kind: str, entry: MeshEntry) -> None:
+        if self._wal is None:
+            return
+        self._wal.append(
+            kind,
+            entry.to_dict(),
+            tenant_id=self._tenant_id,
+            proof_digest=entry.entry_hash,
+            proof_status="verified",
+        )
+
+    def _apply(self, incoming: MeshEntry) -> bool:
         if incoming.lamport_clock > self._clock:
             self._clock = incoming.lamport_clock
+        if incoming.hlc is not None:
+            try:
+                self._hlc.update(HlcTimestamp.from_dict(incoming.hlc))
+            except Exception:
+                pass
         existing = self._entries.get(incoming.key)
         if existing is None or incoming.sort_key > existing.sort_key:
             self._entries[incoming.key] = incoming
+            return True
+        return False
 
     def get(self, key: str, default: Any = None) -> Any:
         entry = self._entries.get(key)
@@ -434,9 +482,29 @@ class CrdtBlackboard:
         return {k: self._entries[k].value for k in sorted(self._entries) if not self._entries[k].deleted}
 
     def merge(self, other: CrdtBlackboard) -> None:
-        """Merge another peer's blackboard deterministically (ACI)."""
+        """Merge another peer's blackboard deterministically (ACI) and log updates to WAL."""
         for entry in other._entries.values():
-            self._apply(entry)
+            if self._apply(entry):
+                self._record_wal("blackboard.merge", entry)
+
+    @classmethod
+    def replay_from_wal(
+        cls,
+        node_id: str,
+        wal: CognitiveWal,
+        *,
+        tenant_id: str | None = None,
+        upto_seq: int | None = None,
+    ) -> CrdtBlackboard:
+        """Reconstruct a blackboard deterministically from CognitiveWal entries."""
+        board = cls(node_id, tenant_id=tenant_id or "default")
+
+        def _reduce(state: CrdtBlackboard, wal_entry: Any) -> CrdtBlackboard:
+            if wal_entry.kind in {"blackboard.put", "blackboard.delete", "blackboard.merge"}:
+                state._apply(MeshEntry.from_dict(wal_entry.payload))
+            return state
+
+        return wal.replay_state(_reduce, initial=board, upto_seq=upto_seq, tenant_id=tenant_id)
 
     def state_digest(self) -> str:
         """Canonical SHA-256 digest over all live entries and tombstones."""

@@ -311,3 +311,131 @@ class ArtexStore:
                 },
                 "dreamer_candidate_count": len(candidates),
             }
+
+    # ── Deletes (cascade edges on node removal) ─────────────────────────
+
+    def delete_node(self, node_id: str) -> bool:
+        with self._lock:
+            before = len(self._state["nodes"])
+            self._state["nodes"] = [n for n in self._state["nodes"] if n.get("id") != node_id]
+            if len(self._state["nodes"]) == before:
+                return False
+            self._state["edges"] = [
+                e for e in self._state["edges"] if e.get("from_id") != node_id and e.get("to_id") != node_id
+            ]
+            self._save()
+            return True
+
+    def delete_lesson(self, lesson_id: str) -> bool:
+        with self._lock:
+            before = len(self._state["lessons"])
+            self._state["lessons"] = [x for x in self._state["lessons"] if x.get("id") != lesson_id]
+            if len(self._state["lessons"]) == before:
+                return False
+            self._save()
+            return True
+
+    def delete_skill_gap(self, gap_id: str) -> bool:
+        with self._lock:
+            before = len(self._state["skill_gaps"])
+            self._state["skill_gaps"] = [x for x in self._state["skill_gaps"] if x.get("id") != gap_id]
+            if len(self._state["skill_gaps"]) == before:
+                return False
+            self._save()
+            return True
+
+    # ── Portable Knowledge Bundle Export / Import ───────────────────────
+
+    def export_bundle(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "schema_version": "1.0",
+                "exported_at": _utc_now(),
+                "nodes": [dict(x) for x in self._state["nodes"]],
+                "edges": [dict(x) for x in self._state["edges"]],
+                "lessons": [dict(x) for x in self._state["lessons"]],
+                "skill_gaps": [dict(x) for x in self._state["skill_gaps"]],
+                "dreamer_candidates": [dict(x) for x in self._state["dreamer_candidates"]],
+            }
+
+    def import_bundle(self, bundle: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(bundle, dict):
+            raise ValueError("Bundle must be a JSON object")
+        imported = {"nodes": 0, "edges": 0, "lessons": 0, "skill_gaps": 0, "dreamer_candidates": 0}
+        skipped = {"nodes": 0, "edges": 0, "lessons": 0, "skill_gaps": 0, "dreamer_candidates": 0}
+
+        with self._lock:
+            node_ids = {str(n.get("id")) for n in self._state["nodes"]}
+            for raw in bundle.get("nodes") or []:
+                try:
+                    node = ExplorationNode.from_dict(raw)
+                except Exception:
+                    skipped["nodes"] += 1
+                    continue
+                if node.id in node_ids:
+                    skipped["nodes"] += 1
+                    continue
+                self._state["nodes"].append(node.to_dict())
+                node_ids.add(node.id)
+                imported["nodes"] += 1
+
+            edge_ids = {str(e.get("id")) for e in self._state["edges"]}
+            for raw in bundle.get("edges") or []:
+                try:
+                    edge = ExplorationEdge.from_dict(raw)
+                except Exception:
+                    skipped["edges"] += 1
+                    continue
+                if edge.id in edge_ids or edge.from_id not in node_ids or edge.to_id not in node_ids:
+                    skipped["edges"] += 1
+                    continue
+                self._state["edges"].append(edge.to_dict())
+                edge_ids.add(edge.id)
+                imported["edges"] += 1
+
+            lesson_ids = {str(x.get("id")) for x in self._state["lessons"]}
+            for raw in bundle.get("lessons") or []:
+                try:
+                    lesson = RsiLesson.from_dict(raw)
+                except Exception:
+                    skipped["lessons"] += 1
+                    continue
+                if lesson.id in lesson_ids:
+                    skipped["lessons"] += 1
+                    continue
+                self._state["lessons"].append(lesson.to_dict())
+                lesson_ids.add(lesson.id)
+                imported["lessons"] += 1
+
+            gap_ids = {str(x.get("id")) for x in self._state["skill_gaps"]}
+            for raw in bundle.get("skill_gaps") or []:
+                try:
+                    gap = SkillGap.from_dict(raw)
+                except Exception:
+                    skipped["skill_gaps"] += 1
+                    continue
+                if gap.id in gap_ids:
+                    skipped["skill_gaps"] += 1
+                    continue
+                self._state["skill_gaps"].append(gap.to_dict())
+                gap_ids.add(gap.id)
+                imported["skill_gaps"] += 1
+
+            cand_ids = {str(x.get("id")) for x in self._state["dreamer_candidates"]}
+            for raw in bundle.get("dreamer_candidates") or []:
+                try:
+                    cand = DreamerCandidate.from_dict(raw)
+                except Exception:
+                    skipped["dreamer_candidates"] += 1
+                    continue
+                if cand.id in cand_ids:
+                    skipped["dreamer_candidates"] += 1
+                    continue
+                self._state["dreamer_candidates"].append(cand.to_dict())
+                cand_ids.add(cand.id)
+                imported["dreamer_candidates"] += 1
+
+            if sum(imported.values()) > 0:
+                self._save()
+
+        return {"imported": imported, "skipped": skipped, "total_imported": sum(imported.values())}
