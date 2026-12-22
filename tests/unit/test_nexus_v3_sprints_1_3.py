@@ -180,7 +180,7 @@ def test_kernel_rest_and_multiplexed_ws():
         client.app.state.container = fake
         status = client.get("/api/kernel/status", headers=AUTH)
         assert status.status_code == 200
-        assert status.json()["kernel_version"] == "3.0.0-alpha"
+        assert status.json()["kernel_version"] == "3.1.0"
 
         plan = client.post(
             "/api/kernel/dag/plan",

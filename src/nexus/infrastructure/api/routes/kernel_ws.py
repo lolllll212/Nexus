@@ -216,7 +216,7 @@ async def kernel_status(container: Container = Depends(get_container)) -> dict[s
     breakers = get_global_nim_breaker_registry().snapshot()
     tools = await container.tool_registry.list_all()
     return {
-        "kernel_version": "3.0.0-alpha",
+        "kernel_version": "3.1.0",
         "uptime_s": round(max(0.0, time.monotonic() - _STARTED_AT), 1),
         "tools_loaded": len(tools),
         "arena": _ARENA.stats(),
@@ -433,7 +433,7 @@ async def websocket_kernel(websocket: WebSocket) -> None:
     await websocket.send_json(
         {
             "type": "welcome",
-            "kernel_version": "3.0.0-alpha",
+            "kernel_version": "3.1.0",
             "channels": ["telemetry", "swarm", "voice", "diffs", "spatial"],
             "ts": time.time(),
         }

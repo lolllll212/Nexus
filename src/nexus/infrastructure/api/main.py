@@ -109,7 +109,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     app = FastAPI(
         title="NEXUS",
         description="A new kind of AI brain - conscious loop, subconscious synthesis, and dreaming.",
-        version="0.1.0",
+        version="3.1.0",
         lifespan=lifespan,
     )
 
@@ -248,7 +248,7 @@ def create_app(config: Config | None = None) -> FastAPI:
             {
                 "name": "NEXUS",
                 "tagline": "a new kind of brain",
-                "version": "0.1.0",
+                "version": "3.1.0",
                 "conscious_loop": "/v1/chat",
                 "subconscious": "/v1/system/dream",
             }
