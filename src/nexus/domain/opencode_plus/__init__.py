@@ -27,6 +27,7 @@ from nexus.domain.opencode_plus.permission_policy import (
     PermissionPolicyEngine,
     PermissionRule,
     build_default_nexus_policy,
+    build_live_gate_policy,
 )
 
 __all__ = [
@@ -43,6 +44,7 @@ __all__ = [
     "analyze_context_usage",
     "analyze_patch",
     "build_default_nexus_policy",
+    "build_live_gate_policy",
     "classify_message_bucket",
     "count_patch",
     "discover_instructions",

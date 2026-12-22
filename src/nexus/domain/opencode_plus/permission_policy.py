@@ -225,8 +225,37 @@ class PermissionPolicyEngine:
         )
 
 
+def build_live_gate_policy() -> PermissionPolicyEngine:
+    """Strict fail-closed policy for live tool approval gates.
+
+    Unlike the demo ``build_default_nexus_policy()``, NO mutating action
+    (``edit``, ``write``, ``delete``, ``shell``) is auto-allowed on workspace
+    paths — every mutation returns ``ask`` and falls through to the existing
+    human-approval queue unless explicitly granted via a bounded session rule.
+    """
+    return PermissionPolicyEngine(
+        override_layers=[
+            (
+                "defaults",
+                [
+                    PermissionRule(action="read", resource="*", effect="allow"),
+                    PermissionRule(action="search", resource="*", effect="allow"),
+                    PermissionRule(action="edit", resource="*", effect="ask"),
+                    PermissionRule(action="write", resource="*", effect="ask"),
+                    PermissionRule(action="delete", resource="*", effect="ask"),
+                    PermissionRule(action="shell", resource="*", effect="ask"),
+                    PermissionRule(action="artifact_publish", resource="*", effect="ask"),
+                    PermissionRule(action="tool_promote", resource="*", effect="ask"),
+                    PermissionRule(action="git_push", resource="*", effect="ask"),
+                    PermissionRule(action="env_write", resource="*", effect="deny"),
+                ],
+            )
+        ]
+    )
+
+
 def build_default_nexus_policy() -> PermissionPolicyEngine:
-    """Sensible default NEXUS policy balancing velocity and fail-closed safety."""
+    """Interactive demo/inspector policy (NOT for live mutation approval gates)."""
     return PermissionPolicyEngine(
         override_layers=[
             (

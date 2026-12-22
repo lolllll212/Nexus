@@ -177,6 +177,25 @@ def get_autonomy_policy() -> Any:
     return _AUTONOMY_POLICY
 
 
+_PERMISSION_POLICY: Any | None = None
+
+
+def get_permission_policy() -> Any:
+    """Return the stateful OpenCode+ PermissionPolicyEngine for live tool gating."""
+    global _PERMISSION_POLICY
+    if _PERMISSION_POLICY is None:
+        from nexus.domain.opencode_plus import build_live_gate_policy
+
+        _PERMISSION_POLICY = build_live_gate_policy()
+    return _PERMISSION_POLICY
+
+
+def set_permission_policy(engine: Any) -> None:
+    """Swap or reset the stateful PermissionPolicyEngine (used by DI and tests)."""
+    global _PERMISSION_POLICY
+    _PERMISSION_POLICY = engine
+
+
 def set_default_sandbox(sandbox: Any) -> None:
     global _DEFAULT_SANDBOX
     _DEFAULT_SANDBOX = sandbox
@@ -381,14 +400,50 @@ _FILE_APPROVAL_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 
+def _normalize_policy_path(resolved: Path) -> str:
+    """Canonical workspace-relative POSIX path for deterministic policy evaluation."""
+    try:
+        root = get_workspace_root().resolve()
+        return resolved.resolve().relative_to(root).as_posix()
+    except Exception:
+        return resolved.as_posix()
+
+
+def _policy_action_for_file_tool(tool_id: str) -> str:
+    low = tool_id.lower()
+    if low in {"read_file", "search_files", "glob", "grep", "directory_tree"}:
+        return "read"
+    if "delete" in low or "remove" in low:
+        return "delete"
+    if "write" in low or "create" in low or "make_directory" in low:
+        return "write"
+    return "edit"
+
+
 async def _require_file_tool_approval(tool_id: str, resolved: Path) -> dict[str, Any] | None:
     """Fail closed unless a mutating file tool is approved for this target.
 
-    Approval can be granted for the whole tool (``tool:<id>``) or for one
-    canonical path (``tool:<id>:<sha256(resolved-path)[:16]>``). Batch and
-    folder tools also accept the equivalent one-file grant listed in
-    ``_FILE_APPROVAL_ALIASES`` so existing workspace approvals keep working.
+    Runs the stateful OpenCode+ PermissionPolicyEngine strictly as a
+    translation layer ahead of ``require_approval``:
+    - ``deny`` blocks immediately with the audit trace.
+    - ``ask`` falls through to the existing ``require_approval`` queue.
+    - ``allow`` only skips the queue for read-only actions or explicit bounded
+      session grants; missing autonomy policy still fails closed for mutations.
     """
+    policy_action = _policy_action_for_file_tool(tool_id)
+    norm_path = _normalize_policy_path(resolved)
+    perm_engine = get_permission_policy()
+    perm_decision = perm_engine.evaluate(policy_action, norm_path, consume=False)
+    if perm_decision.effect == "deny":
+        perm_engine.evaluate(policy_action, norm_path, consume=True)
+        return {
+            "error": perm_decision.reason,
+            "approval_required": False,
+            "denied_by_policy": True,
+            "risk": perm_decision.risk,
+            "audit_trace": list(perm_decision.audit_trace),
+        }
+
     path_hash = hashlib.sha256(str(resolved).encode()).hexdigest()[:16]
     base_action = f"tool:{tool_id}"
     action = f"{base_action}:{path_hash}"
@@ -406,6 +461,12 @@ async def _require_file_tool_approval(tool_id: str, resolved: Path) -> dict[str,
             "approval_required": True,
             "action": action,
         }
+    matched_layer = str((perm_decision.matched_rule or {}).get("layer") or "")
+    if perm_decision.effect == "allow" and (
+        policy_action in {"read", "search"} or matched_layer in {"session", "saved_approval"}
+    ):
+        perm_engine.evaluate(policy_action, norm_path, consume=True)
+        return None
     try:
         approved = False
         for candidate in candidate_actions:
