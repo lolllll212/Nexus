@@ -155,7 +155,7 @@ services:
     restart: always
     ports: ["127.0.0.1:9090:9090"]
     volumes:
-      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_prod_data:/prometheus
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'

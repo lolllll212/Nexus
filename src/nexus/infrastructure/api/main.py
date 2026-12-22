@@ -49,6 +49,7 @@ from nexus.infrastructure.api.routes import (
     graph,
     history,
     integrations,
+    kernel_ws,
     llm,
     mcp,
     memory,
@@ -68,6 +69,7 @@ from nexus.infrastructure.api.routes import (
     trust,
     workflows,
     workspace,
+    workspace_cockpit,
 )
 from nexus.infrastructure.api.routes import dashboard as dashboard_routes
 from nexus.infrastructure.di.container import Config, Container
@@ -177,6 +179,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     app.include_router(graph.router)
     app.include_router(analyze.router)
     app.include_router(artex.router)
+    app.include_router(kernel_ws.router)
     app.include_router(nim.router)
     app.include_router(integrations.router)
     app.include_router(llm.router)
@@ -190,6 +193,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     app.include_router(a2a.router)
     app.include_router(trust.router)
     app.include_router(workspace.router)
+    app.include_router(workspace_cockpit.router)
     app.include_router(rea.router)
     app.include_router(costs.router)
     app.include_router(prompts.router)

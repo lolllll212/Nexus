@@ -43,6 +43,8 @@ PLAN_EDITABLE_ROOTS = (
     "web",
     "frontend",
     "backend",
+    "native",
+    "infra",
     "Dockerfile",
     "docker-compose.yml",
     "docker-compose.prod.yml",

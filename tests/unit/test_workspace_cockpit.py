@@ -22,8 +22,9 @@ from fastapi.testclient import TestClient
 os.environ["NEXUS_WORKSPACE_PACE"] = "0"
 os.environ["NEXUS_WORKSPACE_ENGINE"] = "local"
 
-from backend.main import app  # noqa: E402
-from backend.routers import workspace as cockpit  # noqa: E402
+from nexus.infrastructure.api.main import create_app  # noqa: E402
+from nexus.infrastructure.api.routes import workspace_cockpit as cockpit  # noqa: E402
+from tests.fakes.container import FakeContainer  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -33,7 +34,11 @@ def client():
     cockpit.RUNS.clear()
     cockpit._AUDIO_CACHE.clear()
     cockpit._USAGE.update({"day": "", "runs": 0, "credits_spent": 0, "plan": "studio"})
+    app = create_app()
+    fake = FakeContainer()
+    app.state.container = fake
     with TestClient(app) as test_client:
+        test_client.app.state.container = fake
         yield test_client
 
 
@@ -64,7 +69,7 @@ def start_run(client, prompt="Explain quantum computing in simple terms", route=
 
 class TestBootstrap:
     def test_payload_shape(self, client):
-        payload = client.get("/api/workspace/bootstrap").json()
+        payload = client.get("/api/workspace/cockpit/bootstrap").json()
         assert payload["user"]["name"] == "Nixtio"
         assert payload["user"]["plan_label"] == "Studio"
         assert payload["greeting"]["bubble"] == "Hey there! Need a boost?"
@@ -78,7 +83,7 @@ class TestBootstrap:
         }
 
     def test_feature_matrix_matches_the_three_cards(self, client):
-        features = client.get("/api/workspace/bootstrap").json()["features"]
+        features = client.get("/api/workspace/cockpit/bootstrap").json()["features"]
         assert [feature["id"] for feature in features] == ["fast_start", "collaborate", "planning"]
         for feature in features:
             assert feature["title"] and feature["caption"] and feature["metric"]
@@ -86,7 +91,7 @@ class TestBootstrap:
             assert feature["items"]
 
     def test_route_catalog_is_the_four_chips(self, client):
-        routes = client.get("/api/workspace/bootstrap").json()["routes"]
+        routes = client.get("/api/workspace/cockpit/bootstrap").json()["routes"]
         assert [route["id"] for route in routes] == ["deep_research", "image", "search", "music"]
         assert [route["label"] for route in routes] == [
             "Deep Research",
@@ -99,12 +104,12 @@ class TestBootstrap:
             assert route["hint"] and route["cost"] > 0
 
     def test_knowledge_index_reads_the_repository(self, client):
-        knowledge = client.get("/api/workspace/bootstrap").json()["knowledge"]
+        knowledge = client.get("/api/workspace/cockpit/bootstrap").json()["knowledge"]
         assert knowledge["passages"] > 100
         assert knowledge["documents"] >= 5
 
     def test_usage_envelope(self, client):
-        usage = client.get("/api/workspace/bootstrap").json()["usage"]
+        usage = client.get("/api/workspace/cockpit/bootstrap").json()["usage"]
         assert usage["credits_total"] == 1200
         assert usage["credits_left"] == 1200
         assert usage["plan"] == "studio"
@@ -126,7 +131,7 @@ class TestBootstrap:
         )
         monkeypatch.setenv("NEXUS_TODO_FILE", str(todo_file))
 
-        payload = client.get("/api/workspace/bootstrap").json()
+        payload = client.get("/api/workspace/cockpit/bootstrap").json()
         todos = payload["todos"]
         assert [todo["content"] for todo in todos["todos"]] == [
             "Ship fast caps",
@@ -153,7 +158,7 @@ class TestBootstrap:
     def test_missing_todo_file_surfaces_an_empty_checklist(self, client, monkeypatch, tmp_path):
         monkeypatch.setenv("NEXUS_TODO_FILE", str(tmp_path / "does-not-exist.json"))
 
-        payload = client.get("/api/workspace/bootstrap").json()
+        payload = client.get("/api/workspace/cockpit/bootstrap").json()
         assert payload["todos"]["todos"] == []
         assert payload["todos"]["summary"]["total"] == 0
         assert payload["todos"]["progress"] == 0.0
@@ -165,7 +170,7 @@ class TestBootstrap:
         todo_file.write_text("this is not json", encoding="utf-8")
         monkeypatch.setenv("NEXUS_TODO_FILE", str(todo_file))
 
-        response = client.get("/api/workspace/bootstrap")
+        response = client.get("/api/workspace/cockpit/bootstrap")
         assert response.status_code == 200
         assert response.json()["todos"]["todos"] == []
 
@@ -285,7 +290,7 @@ class TestStreamLifecycle:
         assert meta["note"]
 
     def test_usage_meter_advances_with_runs(self, client):
-        before = client.get("/api/workspace/bootstrap").json()["usage"]
+        before = client.get("/api/workspace/cockpit/bootstrap").json()["usage"]
         frames = run_stream(client, start_run(client, route="search")["run"]["id"])
         usage = next(p for event, p in frames if event == "usage")
         assert usage["runs_today"] == before["runs_today"] + 1

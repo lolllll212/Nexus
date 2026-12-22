@@ -63,7 +63,7 @@ labelled by provenance — `llm`, `local-grounding`, or `local-primer` — so no
 passed off as model output when no model ran.
 
 ```bash
-python backend/main.py                 # → http://127.0.0.1:8099/workspace
+python -m uvicorn nexus.infrastructure.api.main:app --host 127.0.0.1 --port 8000  # → http://127.0.0.1:8000/workspace
 pytest tests/unit/test_workspace_cockpit.py -q     # 33 cockpit API tests
 ```
 
@@ -399,11 +399,8 @@ entries: Workplace OS at `/` and the standalone Chat UI at `/chat.html`:
 VITE_BRIDGE_TOKEN=bridge-test-token npm run dev --prefix web -- --host 0.0.0.0 --port 3000
 ```
 
-Start the HOLO Deck gesture control server:
-
-```bash
-python3 frontend/server.py
-```
+Hand-gesture tracking runs client-side in `web/src/workers/gesture.worker.ts` alongside
+the `SpatialArenaViewport` tab in ARTEX Lab (no standalone Python `:4890` server needed).
 
 ### 5. Access Interfaces & Ports
 
@@ -411,17 +408,25 @@ python3 frontend/server.py
   * **Tactical HUD (FUI)**: Arc Reactor orb, telemetry flanks, and voice cortex
   * **Analytics Dashboard**: `http://localhost:3000/` (select `ANALYTICS` in top bar)
   * **Claude Coding & Research Studio**: press <kbd>C</kbd> inside Workplace OS
+  * **Spatial Arena & Gesture Cockpit**: open **ARTEX Lab → Spatial Arena**
   * **Mobile Cockpit**: Automatically active on mobile viewports (< 768px) with 48px touch targets
 * **Standalone Nexus Chat UI (`Port 3000`)**: `http://localhost:3000/chat.html`
   * Separate Vite entry/controller from Workplace OS; use this for the
     Claude-style chat, model changer, tools/files, repositories, voice, and
     backend history.
-* **Cortex REST API & Documentation (`Port 8000`)**: `http://localhost:8000/docs`
-  * **Built-in Static Second Brain OS**: `http://localhost:8000/`
+* **Unified Cortex Kernel API & Documentation (`Port 8000`)**: `http://localhost:8000/docs`
+  * **Workspace OS Cockpit**: `http://localhost:8000/workspace`
+  * **Multiplexed Kernel WebSocket**: `ws://localhost:8000/ws/kernel`
   * **Prometheus Metrics**: `http://localhost:8000/metrics`
   * **Health & Readiness**: `http://localhost:8000/healthz` and `/readyz`
-* **HOLO Hand-Gesture Deck (`Port 4890`)**: `http://localhost:4890/`
-  * **MediaPipe 3D Spatial Canvas**: Real-time hand-tracking note card manipulation
+
+### v3.0 Cognitive & Embodied Architecture Highlights
+
+* **Unified `:8000` FastAPI Kernel & `/ws/kernel` RPC Bus**: All cockpit, chat, ARTEX, memory, and spatial control planes share one FastAPI ASGI app (`nexus.infrastructure.api.main:app`) with zero split-brain servers, and observability/search configs live under [`infra/`](infra/).
+* **DAG Cortex & Arena Paging (`domain/cortex_v3/`)**: Adaptive `<dag_plan>` parallel wave execution (`asyncio.TaskGroup`), `sha256:` `ArtifactArena` context paging via `<artifact_ref />` + `read_artifact_page`, and the 4-tier VRAM-aware `TieredComputeArbiter`.
+* **Challenger-Gated Self-Evolution (`domain/evolution/`)**: Fail-closed `CapabilityManifest` + AST taint/fuzz `run_challenger_gate()` + `SkillLineageLedger` before registering synthesized tools in `/v1/tools/generate` and `/api/research/apply-upgrade`.
+* **HLC CRDT & Temporal Subcortex (`domain/subcortex_v3/`, `domain/swarm_mesh/`)**: `CrdtBlackboard` unified with `HybridLogicalClock` envelopes and `CognitiveWal` replay, plus `TemporalHypergraph` (`SUPERSEDES`/`CONTRADICTS`/`CORROBORATES` edges) backed by `JsonlTemporalStore` and optional Neo4j.
+* **Zero-Dependency C99 `native/nexus_world` Spatial Engine**: Strict C99 shared library bound via `ctypes` (`NativeSpatialArena` implementing `SpatialArenaPort` with pure-Python `DeterministicSpatialArena` fallback) and rendered live in `SpatialArenaViewport`.
 
 ---
 
@@ -449,11 +454,9 @@ docker compose -f docker-compose.prod.yml up -d --build
 
 ### Workspace OS (`/api/workspace/*`)
 
-Powers the light-mode Primary Workspace Dashboard and its floating Query Cockpit in the
-AI Workshop OS API (`src/nexus`, port 8000). The root knowledge-galaxy backend
-(`backend/main.py`, port 8099) serves a sibling cockpit surface at `/workspace` with its
-own `/api/workspace/*` router — see
-[docs/workspace-cockpit.md](docs/workspace-cockpit.md).
+Powers both the authenticated React Workspace Dashboard and the buildless Screen 1/2
+cockpit served at `/workspace` on the unified `:8000` FastAPI kernel (`src/nexus`, see
+[`docs/workspace-cockpit.md`](docs/workspace-cockpit.md)).
 
 | Endpoint | Method | Description |
 |---|---|---|

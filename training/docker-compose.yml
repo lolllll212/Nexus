@@ -12,8 +12,8 @@ services:
       - "8000:80"
       - "8443:443"
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ../infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ../infra/nginx/conf.d:/etc/nginx/conf.d:ro
       - ./ssl:/etc/nginx/ssl:ro
     networks:
       - nexus-internal
@@ -276,7 +276,7 @@ services:
       - '--storage.tsdb.retention.time=30d'
       - '--web.enable-lifecycle'
     volumes:
-      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - nexus-prometheus-data:/prometheus
     networks:
       - nexus-internal
@@ -305,8 +305,8 @@ services:
       - GF_SECURITY_ADMIN_PASSWORD_FILE=/run/secrets/grafana_password
       - GF_INSTALL_PLUGINS=grafana-piechart-panel
     volumes:
-      - ./grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - ../infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
       - nexus-grafana-data:/var/lib/grafana
     networks:
       - nexus-internal
@@ -333,7 +333,7 @@ services:
       - '--config.file=/etc/alertmanager/alertmanager.yml'
       - '--storage.path=/alertmanager'
     volumes:
-      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ../infra/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
       - nexus-alertmanager-data:/alertmanager
     networks:
       - nexus-internal
@@ -351,7 +351,7 @@ services:
     container_name: nexus-loki
     command: -config.file=/etc/loki/local-config.yaml
     volumes:
-      - ./loki/loki-config.yaml:/etc/loki/local-config.yaml:ro
+      - ../infra/loki/loki-config.yaml:/etc/loki/local-config.yaml:ro
       - nexus-loki-data:/loki
     networks:
       - nexus-internal
@@ -369,7 +369,7 @@ services:
     container_name: nexus-promtail
     command: -config.file=/etc/promtail/config.yml
     volumes:
-      - ./promtail/config.yml:/etc/promtail/config.yml:ro
+      - ../infra/promtail/config.yml:/etc/promtail/config.yml:ro
       - ./training/logs:/logs:ro
       - ./logs:/var/log:ro
     networks:

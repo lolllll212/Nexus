@@ -168,3 +168,16 @@ scripts/native/bin/
 scripts/native/nexus_fast_exec/target/
 scripts/native/nexus_fast_exec/Cargo.lock
 scripts/native/nexus_native_core/target/
+
+# Compiled native spatial engine binaries (sources under native/nexus_world/ stay tracked)
+native/**/*.dll
+native/**/*.so
+native/**/*.dylib
+native/**/*.exp
+native/**/*.lib
+native/**/*.obj
+
+# Local ML model weight checkpoints (never commit large binary weights)
+*.pt
+*.pth
+*.safetensors

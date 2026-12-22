@@ -449,14 +449,21 @@ non-empty targets unless overwrite is explicit; and returns the actual files,
 Git status, and next commands. It can configure an existing GitHub remote but
 never creates or pushes a remote repository by itself.
 
-## API route modules (35)
+## API route modules (37)
 
 `infrastructure/api/routes/`: `chat`, `memory`, `tools`, `coding`, `goals`,
 `swarm`, `graph`, `system`, `telemetry`, `research`, `analyze`, `workflows`,
 `mcp`, `multimodal`, `audio`, `nim`, `integrations`, `coding_assistant`,
-`workspace`, `history`, `dashboard`, `models`, `ai_feedback`, `costs`, `llm`,
+`workspace`, `workspace_cockpit`, `history`, `dashboard`, `models`, `ai_feedback`, `costs`, `llm`,
 `prompts`, `projects`, `rea`, `process_supervisor`, `openai_compat`, `a2a`,
-`trust`, `computer_use`, `developer`, `artex`.
+`trust`, `computer_use`, `developer`, `artex`, `kernel_ws`.
+
+### Kernel v3 Unified Surface
+
+`kernel_ws` provides the multiplexed `/ws/kernel` bidirectional RPC socket and
+`/api/kernel/*` control plane covering parallel DAG planning (`domain/cortex_v3`),
+Artifact Arena paging, 4-tier VRAM-aware compute routing, and Capability Manifest +
+Challenger Gate validation (`domain/evolution`).
 
 ### ARTEX Lab API
 
@@ -469,7 +476,16 @@ breaker health and reset controls, dual-graph exploration lineage
 (`goal`/`intent`/`fact`/`finding`/`hint`), evidence-gated RSI lessons
 (admitted strictly as `candidate` with owner-attributed status transitions),
 skill gaps merged live from `tool_executor.execution_stats()`, verbatim-quote
-Dreamer candidate facts, and the non-interrupting `/api/artex/btw` side lane.
+Dreamer candidate facts, live backend diagnostics (`/api/artex/diagnostics`),
+and the non-interrupting `/api/artex/btw` side lane.
+
+### Audio STT pipeline (`audio`)
+
+`audio` (`/api/audio/status`, `/api/audio/stt`) uses a real multi-tier pipeline
+configured via `NEXUS_STT_BACKEND` (`auto`, `faster_whisper`, `openai_whisper`,
+or `disabled`), `NEXUS_STT_MODEL`, `NEXUS_STT_BASE_URL`, and `NEXUS_STT_API_KEY`
+(falling back to `OPENAI_API_KEY`), returning `503` honestly when no server-side
+engine is installed or configured rather than emitting placeholder transcripts.
 
 ### Developer workbench API
 

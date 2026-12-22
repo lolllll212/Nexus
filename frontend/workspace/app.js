@@ -841,7 +841,7 @@ function shortLabel(route) {
 
 async function bootstrap() {
   try {
-    const response = await fetch('/api/workspace/bootstrap', { cache: 'no-store' });
+    const response = await fetch('/api/workspace/cockpit/bootstrap', { cache: 'no-store' });
     if (!response.ok) throw new Error(String(response.status));
     applyBootstrap(await response.json());
   } catch (error) {

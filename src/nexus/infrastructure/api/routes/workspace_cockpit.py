@@ -45,14 +45,42 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel
 
-from backend.schemas import WorkspaceRunRequest, WorkspaceUpgradeRequest
-from backend.services import llm as llm_service
+
+class WorkspaceRunRequest(BaseModel):
+    prompt: str
+    route: str = "deep_research"
+
+
+class WorkspaceUpgradeRequest(BaseModel):
+    plan: str = ""
+
+
+class _CockpitLlmCompat:
+    """Self-contained LLM state holder replacing legacy backend.services.llm."""
+
+    @property
+    def LLM_CFG(self) -> dict[str, Any]:
+        return {"base_url": os.getenv("NEXUS_LLM_BASE_URL", ""), "model": os.getenv("NEXUS_LLM_MODEL", "")}
+
+    @property
+    def LLM_STATE(self) -> dict[str, Any]:
+        return {"provider": "local", "model": os.getenv("NEXUS_LLM_MODEL", "")}
+
+    async def _check_llm_alive(self) -> bool:
+        return False
+
+    async def _call_llm(self, system: str, messages: list[dict[str, str]]) -> tuple[str, str]:
+        raise RuntimeError("No live LLM bound to cockpit compat layer")
+
+
+llm_service = _CockpitLlmCompat()
 
 router = APIRouter()
 
-ROOT_DIR = Path(__file__).resolve().parent.parent.parent
+ROOT_DIR = Path(__file__).resolve().parents[5]
 DOCS_DIR = ROOT_DIR / "docs"
 NOTES_DIR = ROOT_DIR / "frontend" / "sample-notes"
 README_PATH = ROOT_DIR / "README.md"
@@ -234,11 +262,9 @@ def _trim_runs() -> None:
 
 # ── knowledge base (real repository docs) ────────────────────────────────────
 
-_STOP = frozenset(
-    """a an and are as at be but by for from has have how i if in into is it its of on or
+_STOP = frozenset("""a an and are as at be but by for from has have how i if in into is it its of on or
     that the their then there these this to was were what when where which who why will with
-    you your can could should would do does about explain simply simple""".split()
-)
+    you your can could should would do does about explain simply simple""".split())
 
 
 def _tokenize(text: str) -> list[str]:
@@ -1259,7 +1285,9 @@ def _upgrade_spaces_payload(query: str = "", priority: str = "") -> dict[str, An
     return {
         "ok": True,
         "spaces": filtered,
-        "summary": catalog.get("summary", {"total": len(all_spaces), "landed": 0, "pending": len(all_spaces)}),
+        "summary": catalog.get(
+            "summary", {"total": len(all_spaces), "landed": 0, "pending": len(all_spaces)}
+        ),
         "filtered_count": len(filtered),
         "priorities": priorities,
         "query": query,
@@ -1276,7 +1304,7 @@ def _sse(event: str, payload: dict[str, Any]) -> str:
 # ── schemas are defined in backend.schemas ───────────────────────────────────
 
 
-@router.get("/api/workspace/bootstrap")
+@router.get("/api/workspace/cockpit/bootstrap")
 async def workspace_bootstrap():
     """Everything Screen 1 needs in one round-trip."""
     _roll_usage()
@@ -1593,3 +1621,12 @@ async def preview_state(state: str = "thinking"):
             "since": (datetime.now(UTC) - timedelta(seconds=0)).isoformat(),
         }
     )
+
+
+@router.get("/workspace", include_in_schema=False)
+@router.get("/workspace.html", include_in_schema=False)
+async def workspace_cockpit_page() -> Response:
+    page = ROOT_DIR / "frontend" / "workspace.html"
+    if not page.is_file():
+        return JSONResponse(status_code=404, content={"detail": "workspace.html not found"})
+    return HTMLResponse(content=page.read_text(encoding="utf-8"))

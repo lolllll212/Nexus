@@ -184,7 +184,7 @@ class TestPlanGate:
         # Never begun - the gate refuses: plan-first means begun, not just written.
         allowed, reason = check_file("src/nexus/z.py", b)
         assert allowed is False
-        assert "no in_progress plan covers" in reason
+        assert "has not been begun yet" in reason
 
     def test_outside_editable_roots_refused(self, tmp_path: Path):
         b = PlanningBoard(tmp_path / "plans.json")

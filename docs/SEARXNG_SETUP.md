@@ -4,13 +4,13 @@ NEXUS's `web_search` tool needs a search backend that does not require a paid
 API. This is the self-hosted SearXNG instance that provides it, plus the
 wiring that points the tool at it.
 
-The instance lives in [`searxng/`](../searxng) at the repository root. It is
+The instance lives in [`infra/searxng/`](../infra/searxng) at the repository root. It is
 a deployment asset, not a Python package - it runs in its own container.
 
 ## Quick start (Windows / PowerShell)
 
 ```powershell
-cd C:\Users\ashut\nexus\searxng
+cd C:\Users\ashut\nexus\infra\searxng
 
 # Start the instance (detached) and wait until the search endpoint answers
 .\start.ps1 -Detach
@@ -31,7 +31,7 @@ SEARXNG_URL=http://localhost:8080
 On Linux/macOS the same thing is:
 
 ```bash
-cd searxng
+cd infra/searxng
 docker compose up -d
 export SEARXNG_URL=http://localhost:8080
 ```
@@ -153,7 +153,7 @@ The SearXNG json format has to be enabled explicitly - see below.
 
 ## Configuration notes
 
-`searxng/config/settings.yml` is validated against the schema of the image in
+`infra/searxng/config/settings.yml` is validated against the schema of the image in
 use. The settings that matter:
 
 | Setting | Why |
@@ -215,8 +215,8 @@ testing in.
 
 | Path | Purpose |
 | --- | --- |
-| `searxng/docker-compose.yml` | The container definition. |
-| `searxng/config/settings.yml` | The instance configuration. |
+| `infra/searxng/docker-compose.yml` | The container definition. |
+| `infra/searxng/config/settings.yml` | The instance configuration. |
 | `searxng/start.ps1` | Start/stop/restart helper with real exit-code checks. |
 | `searxng/test_searxng.py` | Integration check against the running instance. |
 | `searxng/README.md` | Short operator quick reference. |
