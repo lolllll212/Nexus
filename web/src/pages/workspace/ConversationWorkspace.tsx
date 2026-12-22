@@ -16,7 +16,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import hljs from 'highlight.js/lib/common';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   AtSign,
@@ -28,10 +30,18 @@ import {
   Copy,
   CornerDownLeft,
   Cpu,
+  Download,
   FileText,
+  Flame,
+  Info,
+  Lightbulb,
   Loader2,
+  Maximize2,
   MessageCircleQuestion,
   MessagesSquare,
+  Mic,
+  MicOff,
+  Minimize2,
   MoreHorizontal,
   Paperclip,
   Pencil,
@@ -40,9 +50,13 @@ import {
   Plus,
   RefreshCw,
   Search,
+  ShieldAlert,
   Sparkles,
   Square,
   Trash2,
+  Volume2,
+  VolumeX,
+  WrapText,
   X,
 } from 'lucide-react';
 import {
@@ -81,6 +95,7 @@ import {
   type ChatStreamEvent,
   type HistoryMessageInput,
   type ModelCatalogResponse,
+  type ModelHealthInfo,
 } from '../../services/api';
 import {
   notifyWorkspaceStorageChange,
@@ -92,10 +107,21 @@ import {
   IconButton,
   Modal,
   copyText,
+  downloadTextFile,
   useDismissable,
   useStoredState,
   useToast,
 } from './ViewPrimitives';
+import {
+  DirectoryTreeCard,
+  extractTreeFromToolOutput,
+  parseDirectoryTree,
+} from './DirectoryTreeCard';
+import {
+  RecorderBadge,
+  WhisperFlowBand,
+  useVoiceInput,
+} from '../../components/workspace/VoiceFlow';
 
 /* ── Local helpers ────────────────────────────────────────────────────────── */
 
@@ -296,7 +322,49 @@ interface LiveWorkspaceApi {
     signal?: AbortSignal,
   ) => Promise<void>;
   sendMessage?: (data: ChatRequest) => Promise<Record<string, unknown>>;
-  getModelCatalog?: () => Promise<ModelCatalogResponse>;
+  getModelCatalog?: (refresh?: boolean) => Promise<ModelCatalogResponse>;
+}
+
+function modelHealthFromCatalog(
+  catalog: ModelCatalogResponse | null | undefined,
+): Record<string, ModelHealthInfo> {
+  const map: Record<string, ModelHealthInfo> = {};
+  if (!catalog || !Array.isArray(catalog.models)) return map;
+  for (const raw of catalog.models) {
+    if (!raw || typeof raw.id !== 'string' || !raw.id) continue;
+    const h = (raw as { health?: Partial<ModelHealthInfo> }).health;
+    if (h && typeof h.status === 'string') {
+      map[raw.id] = {
+        status: h.status as ModelHealthInfo['status'],
+        is_open: Boolean(h.is_open),
+        remaining_cooldown_s: Number(h.remaining_cooldown_s ?? 0),
+        consecutive_failures: Number(h.consecutive_failures ?? 0),
+        last_error: String(h.last_error ?? ''),
+      };
+    }
+  }
+  return map;
+}
+
+interface SlashCommandItem {
+  cmd: string;
+  label: string;
+  hint: string;
+}
+
+const SLASH_COMMANDS: SlashCommandItem[] = [
+  { cmd: '/tree', label: 'Directory tree', hint: 'Insert tree card prompt' },
+  { cmd: '/code', label: 'Code audit', hint: 'Insert code review prompt' },
+  { cmd: '/find', label: 'Find in chat', hint: 'Toggle in-conversation search' },
+  { cmd: '/export', label: 'Export Markdown', hint: 'Download current transcript' },
+  { cmd: '/model', label: 'Switch model', hint: 'Open live model picker' },
+  { cmd: '/side', label: 'Side question', hint: 'Open /btw side lane' },
+  { cmd: '/clear', label: 'Clear draft', hint: 'Empty the composer' },
+];
+
+function formatCompactTokens(tokens: number): string {
+  if (tokens >= 1000) return `${(tokens / 1000).toFixed(tokens >= 10000 ? 0 : 1)}k`;
+  return String(tokens);
 }
 
 function liveWorkspaceApi(): LiveWorkspaceApi {
@@ -374,7 +442,74 @@ function dateDividerLabel(iso: string): string {
   });
 }
 
-/* ── Markdown body (ARTEX code-block headers + copy) ──────────────────────── */
+/* ── Markdown body (high-UI directory tree, hljs code cards, callouts) ────── */
+
+const CODE_LANG_ALIASES: Record<string, string> = {
+  ts: 'typescript',
+  tsx: 'typescript',
+  js: 'javascript',
+  jsx: 'javascript',
+  py: 'python',
+  sh: 'bash',
+  shell: 'bash',
+  zsh: 'bash',
+  yml: 'yaml',
+  md: 'markdown',
+  htm: 'xml',
+  html: 'xml',
+  svg: 'xml',
+  rs: 'rust',
+  h: 'c',
+  hpp: 'cpp',
+};
+
+const CODE_EXT_MAP: Record<string, string> = {
+  python: 'py',
+  typescript: 'ts',
+  javascript: 'js',
+  bash: 'sh',
+  shell: 'sh',
+  json: 'json',
+  yaml: 'yml',
+  markdown: 'md',
+  rust: 'rs',
+  cpp: 'cpp',
+  c: 'c',
+  css: 'css',
+  html: 'html',
+  xml: 'xml',
+  sql: 'sql',
+};
+
+function escapeCodeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (ch) => {
+    switch (ch) {
+      case '&':
+        return '&amp;';
+      case '<':
+        return '&lt;';
+      case '>':
+        return '&gt;';
+      case '"':
+        return '&quot;';
+      default:
+        return '&#39;';
+    }
+  });
+}
+
+function highlightCodeSafe(code: string, language: string): string {
+  const key = language.trim().toLowerCase();
+  const normalized = CODE_LANG_ALIASES[key] || key;
+  try {
+    if (normalized && hljs.getLanguage(normalized)) {
+      return hljs.highlight(code, { language: normalized, ignoreIllegals: true }).value;
+    }
+    return hljs.highlightAuto(code).value;
+  } catch {
+    return escapeCodeHtml(code);
+  }
+}
 
 function extractNodeText(node: React.ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node);
@@ -386,8 +521,25 @@ function extractNodeText(node: React.ReactNode): string {
 }
 
 const CodeBlock: React.FC<{ language: string; code: string }> = ({ language, code }) => {
+  const treeNodes = useMemo(() => parseDirectoryTree(code, language), [code, language]);
   const [copied, setCopied] = useState(false);
+  const [wrap, setWrap] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const timerRef = useRef<number | null>(null);
+  const highlighted = useMemo(
+    () => (treeNodes ? '' : highlightCodeSafe(code, language)),
+    [code, language, treeNodes],
+  );
+  const lineCount = useMemo(() => (code ? code.split('\n').length : 0), [code]);
+
+  useEffect(() => {
+    if (!expanded) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setExpanded(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [expanded]);
 
   useEffect(
     () => () => {
@@ -395,6 +547,10 @@ const CodeBlock: React.FC<{ language: string; code: string }> = ({ language, cod
     },
     [],
   );
+
+  if (treeNodes) {
+    return <DirectoryTreeCard raw={code} nodes={treeNodes} />;
+  }
 
   const handleCopyCode = async () => {
     const ok = await copyText(code);
@@ -404,26 +560,125 @@ const CodeBlock: React.FC<{ language: string; code: string }> = ({ language, cod
     timerRef.current = window.setTimeout(() => setCopied(false), 1800);
   };
 
-  return (
-    <div className="aw-code-block">
+  const handleDownloadCode = () => {
+    const norm = CODE_LANG_ALIASES[language.toLowerCase()] || language.toLowerCase();
+    const ext = CODE_EXT_MAP[norm] || 'txt';
+    downloadTextFile(`snippet.${ext}`, code, 'text/plain;charset=utf-8');
+  };
+
+  const codeEl = (
+    <div className={`aw-code-block${wrap ? ' is-wrap' : ''}`}>
       <div className="aw-code-head">
-        <span className="aw-code-lang">{language || 'text'}</span>
-        <button
-          type="button"
-          className={`aw-code-copy${copied ? ' is-copied' : ''}`}
-          onClick={handleCopyCode}
-          aria-label={`Copy ${language || 'text'} code`}
-        >
-          {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-          <span>{copied ? 'Copied' : 'Copy'}</span>
-        </button>
+        <span className="aw-code-lang-group">
+          <i className="aw-code-dot" aria-hidden="true" />
+          <span className="aw-code-lang">{language || 'text'}</span>
+          {lineCount > 1 ? <span className="aw-code-lines">{lineCount} lines</span> : null}
+        </span>
+        <span className="aw-code-actions">
+          <button
+            type="button"
+            className={`aw-code-action${wrap ? ' is-active' : ''}`}
+            onClick={() => setWrap((prev) => !prev)}
+            aria-label={wrap ? 'Disable word wrap' : 'Enable word wrap'}
+            title={wrap ? 'Disable word wrap' : 'Wrap lines'}
+          >
+            <WrapText size={12} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="aw-code-action"
+            onClick={handleDownloadCode}
+            aria-label={`Download ${language || 'text'} code`}
+            title="Download snippet"
+          >
+            <Download size={12} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className={`aw-code-action${expanded ? ' is-active' : ''}`}
+            onClick={() => setExpanded((prev) => !prev)}
+            aria-label={expanded ? 'Close fullscreen code' : `Expand ${language || 'text'} code`}
+            title={expanded ? 'Close fullscreen (Esc)' : 'Expand fullscreen'}
+          >
+            {expanded ? <Minimize2 size={12} aria-hidden="true" /> : <Maximize2 size={12} aria-hidden="true" />}
+          </button>
+          <button
+            type="button"
+            className={`aw-code-copy${copied ? ' is-copied' : ''}`}
+            onClick={() => void handleCopyCode()}
+            aria-label={`Copy ${language || 'text'} code`}
+          >
+            {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+            <span>{copied ? 'Copied' : 'Copy'}</span>
+          </button>
+        </span>
       </div>
       <pre>
-        <code className={language ? `language-${language}` : undefined}>{code}</code>
+        <code
+          className={`hljs${language ? ` language-${language}` : ''}`}
+          dangerouslySetInnerHTML={{ __html: highlighted }}
+        />
       </pre>
     </div>
   );
+
+  if (expanded && typeof document !== 'undefined') {
+    return createPortal(
+      <div
+        className="aw-scrim"
+        role="presentation"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) setExpanded(false);
+        }}
+      >
+        <div
+          className="aw-expand-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${language || 'text'} code viewer`}
+        >
+          {codeEl}
+        </div>
+      </div>,
+      document.body,
+    );
+  }
+  return codeEl;
 };
+
+type CalloutKind = 'note' | 'tip' | 'important' | 'warning' | 'caution';
+
+const CALLOUT_META: Record<CalloutKind, { label: string; icon: React.FC<{ size?: number }> }> = {
+  note: { label: 'Note', icon: Info },
+  tip: { label: 'Tip', icon: Lightbulb },
+  important: { label: 'Important', icon: Flame },
+  warning: { label: 'Warning', icon: AlertTriangle },
+  caution: { label: 'Caution', icon: ShieldAlert },
+};
+
+function detectCallout(
+  children: React.ReactNode,
+): { kind: CalloutKind; body: React.ReactNode[] } | null {
+  const arr = React.Children.toArray(children).filter(
+    (item) => !(typeof item === 'string' && !item.trim()),
+  );
+  if (arr.length === 0) return null;
+  const first = arr[0];
+  if (!React.isValidElement<{ children?: React.ReactNode }>(first)) return null;
+  const firstText = extractNodeText(first.props.children);
+  const match = firstText.match(/^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*([\s\S]*)$/i);
+  if (!match) return null;
+  const kind = match[1].toLowerCase() as CalloutKind;
+  const remainder = match[2];
+  const restBody: React.ReactNode[] = [];
+  if (remainder && remainder.trim()) {
+    restBody.push(<p key="callout-first">{remainder}</p>);
+  }
+  for (let i = 1; i < arr.length; i += 1) {
+    restBody.push(arr[i]);
+  }
+  return { kind, body: restBody };
+}
 
 interface ParsedTodoItem {
   id: string;
@@ -485,6 +740,134 @@ function extractLatestTodos(messages: ChatMessage[]): ParsedTodoItem[] {
   return [];
 }
 
+function csvCell(value: string): string {
+  const cleaned = value.replace(/\r?\n/g, ' ').trim();
+  if (/[",]/.test(cleaned)) {
+    return `"${cleaned.replace(/"/g, '""')}"`;
+  }
+  return cleaned;
+}
+
+function tableElementToCsv(table: HTMLTableElement): string {
+  const rows = Array.from(table.querySelectorAll('tr'));
+  return rows
+    .map((row) =>
+      Array.from(row.querySelectorAll('th, td'))
+        .map((cell) => csvCell(cell.textContent ?? ''))
+        .join(','),
+    )
+    .join('\n');
+}
+
+const MarkdownTable: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const tableRef = useRef<HTMLTableElement | null>(null);
+  const [copiedCsv, setCopiedCsv] = useState(false);
+
+  const handleCopyCsv = async () => {
+    if (!tableRef.current) return;
+    const csv = tableElementToCsv(tableRef.current);
+    const ok = await copyText(csv);
+    if (!ok) return;
+    setCopiedCsv(true);
+    window.setTimeout(() => setCopiedCsv(false), 1600);
+  };
+
+  const handleDownloadCsv = () => {
+    if (!tableRef.current) return;
+    downloadTextFile('table.csv', tableElementToCsv(tableRef.current), 'text/csv;charset=utf-8');
+  };
+
+  return (
+    <div className="aw-table-wrap">
+      <div className="aw-table-toolbar">
+        <span className="aw-code-lang">table</span>
+        <span className="aw-code-actions">
+          <button
+            type="button"
+            className="aw-code-action"
+            onClick={handleDownloadCsv}
+            aria-label="Download table as CSV"
+            title="Download CSV"
+          >
+            <Download size={12} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className={`aw-code-copy${copiedCsv ? ' is-copied' : ''}`}
+            onClick={() => void handleCopyCsv()}
+            aria-label="Copy table as CSV"
+          >
+            {copiedCsv ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+            <span>{copiedCsv ? 'Copied CSV' : 'Copy CSV'}</span>
+          </button>
+        </span>
+      </div>
+      <div className="aw-md-table">
+        <table ref={tableRef}>{children}</table>
+      </div>
+    </div>
+  );
+};
+
+function stripMarkdownForSpeech(markdown: string): string {
+  return markdown
+    .replace(/```[\s\S]*?```/g, ' code block omitted. ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/^#+\s*/gm, '')
+    .replace(/[*_~>]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const SpeakButton: React.FC<{ content: string }> = ({ content }) => {
+  const [speaking, setSpeaking] = useState(false);
+
+  useEffect(
+    () => () => {
+      if (speaking && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          /* ignore */
+        }
+      }
+    },
+    [speaking],
+  );
+
+  const toggleSpeak = () => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const synth = window.speechSynthesis;
+    if (speaking) {
+      synth.cancel();
+      setSpeaking(false);
+      return;
+    }
+    const clean = stripMarkdownForSpeech(content);
+    if (!clean) return;
+    synth.cancel();
+    const utter = new SpeechSynthesisUtterance(clean);
+    utter.onend = () => setSpeaking(false);
+    utter.onerror = () => setSpeaking(false);
+    setSpeaking(true);
+    synth.speak(utter);
+  };
+
+  return (
+    <button
+      type="button"
+      className={`aw-msg-action aw-tts-btn${speaking ? ' is-speaking' : ''}`}
+      aria-label={speaking ? 'Stop reading aloud' : 'Read response aloud'}
+      title={speaking ? 'Stop read-aloud' : 'Read aloud (TTS)'}
+      onClick={toggleSpeak}
+    >
+      {speaking ? <VolumeX size={12} aria-hidden="true" /> : <Volume2 size={12} aria-hidden="true" />}
+      <span>{speaking ? 'Stop' : 'Speak'}</span>
+    </button>
+  );
+};
+
 const DEFAULT_BOTTOM_THRESHOLD = 60;
 
 const MarkdownBody: React.FC<{ content: string }> = ({ content }) => (
@@ -497,11 +880,34 @@ const MarkdownBody: React.FC<{ content: string }> = ({ content }) => (
             {children}
           </a>
         ),
-        table: ({ children }) => (
-          <div className="aw-md-table">
-            <table>{children}</table>
-          </div>
-        ),
+        table: ({ children }) => <MarkdownTable>{children}</MarkdownTable>,
+        blockquote: ({ children }) => {
+          const callout = detectCallout(children);
+          if (!callout) return <blockquote>{children}</blockquote>;
+          const meta = CALLOUT_META[callout.kind];
+          const Icon = meta.icon;
+          return (
+            <div className={`aw-callout aw-callout-${callout.kind}`} role="note">
+              <div className="aw-callout-head">
+                <Icon size={14} />
+                <span>{meta.label}</span>
+              </div>
+              {callout.body.length > 0 ? <div className="aw-callout-body">{callout.body}</div> : null}
+            </div>
+          );
+        },
+        input: ({ type, checked }) => {
+          if (type !== 'checkbox') return null;
+          return (
+            <input
+              type="checkbox"
+              checked={Boolean(checked)}
+              readOnly
+              className="aw-md-checkbox"
+              aria-label={checked ? 'Completed task' : 'Pending task'}
+            />
+          );
+        },
         pre: ({ children }) => {
           const child = Array.isArray(children) ? children[0] : children;
           if (React.isValidElement<{ className?: string; children?: React.ReactNode }>(child)) {
@@ -745,7 +1151,19 @@ const ToolActivityRow: React.FC<{ run: ToolRun }> = ({ run }) => {
         </div>
         {run.summary ? <p className="aw-activity-summary">{run.summary}</p> : null}
         {run.output ? (
-          <pre className="aw-activity-output">{run.output}</pre>
+          (() => {
+            const treeData = extractTreeFromToolOutput(run.tool, run.output);
+            if (treeData) {
+              return (
+                <DirectoryTreeCard
+                  raw={treeData.raw}
+                  nodes={treeData.nodes}
+                  title={/directory_tree/i.test(run.tool) ? 'Directory tree' : run.tool}
+                />
+              );
+            }
+            return <pre className="aw-activity-output">{run.output}</pre>;
+          })()
         ) : (
           <p className="aw-activity-pending">No output captured yet.</p>
         )}
@@ -816,6 +1234,7 @@ const MessageBubble: React.FC<{
   onRedo?: (messageId: string) => void;
   redoDisabled?: boolean;
   streamPhase?: StreamPhase | null;
+  ephemeralError?: boolean;
 }> = ({
   message,
   defaultAgentId,
@@ -824,6 +1243,7 @@ const MessageBubble: React.FC<{
   onRedo,
   redoDisabled = false,
   streamPhase = null,
+  ephemeralError = false,
 }) => {
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
@@ -942,6 +1362,23 @@ const MessageBubble: React.FC<{
           </div>
         ) : null}
 
+        {hasContent && !message.streaming && ephemeralError ? (
+          <div className="aw-ephemeral-banner" role="note">
+            <span>Not saved to history · transient provider error</span>
+            {onRedo ? (
+              <button
+                type="button"
+                className="aw-ephemeral-retry"
+                disabled={redoDisabled}
+                onClick={() => onRedo(message.id)}
+              >
+                <RefreshCw size={11} aria-hidden="true" />
+                Retry
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
         {hasContent && !message.streaming ? (
           <div className="aw-msg-actions">
             <button
@@ -970,6 +1407,14 @@ const MessageBubble: React.FC<{
                 <span>Redo</span>
               </button>
             ) : null}
+            <SpeakButton content={message.content} />
+            <span className="aw-msg-stats-pill">
+              {(() => {
+                const words = message.content.trim().split(/\s+/).filter(Boolean).length;
+                const fences = Math.floor((message.content.match(/```/g) ?? []).length / 2);
+                return fences > 0 ? `${words}w · ${fences} block${fences === 1 ? '' : 's'}` : `${words}w`;
+              })()}
+            </span>
           </div>
         ) : null}
       </div>
@@ -1437,13 +1882,76 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
 
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<MessageAttachment[]>([]);
+  const [sttLanguage, setSttLanguage] = useStoredState<string>('nexus_aw_stt_lang', 'en-IN');
+  const [sttAutoSend, setSttAutoSend] = useState(false);
+  const [sttInterim, setSttInterim] = useState('');
+  const [sttElapsedSec, setSttElapsedSec] = useState(0);
+  const [sttBackendLabel, setSttBackendLabel] = useState<string | null>(null);
+  const sttAutoSendRef = useRef(false);
+  sttAutoSendRef.current = sttAutoSend;
+  const submitMessageRef = useRef<(override?: string) => void>(() => {});
+  const isStreamingHereRef = useRef(false);
+  const voice = useVoiceInput({
+    language: sttLanguage,
+    onInterim: (partial) => setSttInterim(partial),
+    onFinal: (phrase) => {
+      const cleaned = phrase.trim();
+      setSttInterim('');
+      if (!cleaned) return;
+      if (sttAutoSendRef.current && !isStreamingHereRef.current) {
+        submitMessageRef.current(cleaned);
+        return;
+      }
+      setInput((prev) => {
+        const next = prev.trim() ? `${prev.trim()} ${cleaned}` : cleaned;
+        if (selectedIdRef.current) draftsRef.current[selectedIdRef.current] = next;
+        return next;
+      });
+    },
+  });
+  const isVoiceActive = voice.state === 'listening' || voice.state === 'starting';
+
+  useEffect(() => {
+    let alive = true;
+    const client = api as unknown as {
+      getAudioStatus?: () => Promise<{ stt?: { engine?: string; backend?: string } }>;
+    };
+    if (typeof client.getAudioStatus !== 'function') return undefined;
+    client
+      .getAudioStatus()
+      .then((res) => {
+        if (alive && res?.stt?.engine) setSttBackendLabel(res.stt.engine);
+      })
+      .catch(() => {
+        /* leave unset when offline */
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isVoiceActive) {
+      setSttElapsedSec(0);
+      return undefined;
+    }
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setSttElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [isVoiceActive]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const messagesRef = useRef<HTMLDivElement | null>(null);
   const atBottomRef = useRef(true);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [todoOpen, setTodoOpen] = useState(false);
+  const [chatFindOpen, setChatFindOpen] = useState(false);
+  const [chatFindQuery, setChatFindQuery] = useState('');
+  const [exportOpen, setExportOpen] = useState(false);
   const todoWrapRef = useDismissable<HTMLDivElement>(todoOpen, () => setTodoOpen(false));
+  const exportWrapRef = useDismissable<HTMLDivElement>(exportOpen, () => setExportOpen(false));
   const pendingFocusRef = useRef(false);
 
   const [sideOpen, setSideOpen] = useState(false);
@@ -1457,18 +1965,26 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
 
   const [modelId, setModelId] = useStoredState<string>(STORAGE_KEYS.model, MODEL_OPTIONS[0].id);
   const [liveModels, setLiveModels] = useState<ModelOption[] | null>(null);
+  const [modelHealthById, setModelHealthById] = useState<Record<string, ModelHealthInfo>>({});
+  const [modelHealthFilter, setModelHealthFilter] = useState<'all' | 'healthy'>('all');
+  const [ephemeralErrorIds, setEphemeralErrorIds] = useState<Set<string>>(() => new Set());
+  const [slashIndex, setSlashIndex] = useState(0);
   const [modelsRefreshing, setModelsRefreshing] = useState(false);
   const [modelQuery, setModelQuery] = useState('');
   const modelOptions = liveModels ?? MODEL_OPTIONS;
   const filteredModelOptions = useMemo(() => {
     const q = modelQuery.trim().toLowerCase();
-    if (!q) return modelOptions;
-    return modelOptions.filter((option) =>
-      `${option.name} ${option.id} ${option.provider} ${option.description} ${option.context}`
+    return modelOptions.filter((option) => {
+      if (modelHealthFilter === 'healthy') {
+        const h = modelHealthById[option.id];
+        if (h && (h.is_open || h.status === 'open')) return false;
+      }
+      if (!q) return true;
+      return `${option.name} ${option.id} ${option.provider} ${option.description} ${option.context}`
         .toLowerCase()
-        .includes(q),
-    );
-  }, [modelOptions, modelQuery]);
+        .includes(q);
+    });
+  }, [modelOptions, modelQuery, modelHealthFilter, modelHealthById]);
   const effectiveModelId = useMemo(() => {
     if (!liveModels || liveModels.length === 0) return modelId;
     if (modelId === 'nexus-auto' && liveModels.some((option) => option.id === 'auto')) {
@@ -1560,9 +2076,10 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
     if (typeof live.getModelCatalog !== 'function') return;
     setModelsRefreshing(true);
     try {
-      const catalog = await live.getModelCatalog();
+      const catalog = await live.getModelCatalog(true);
       const options = modelOptionsFromCatalog(catalog);
       if (options.length > 0) setLiveModels(options);
+      setModelHealthById(modelHealthFromCatalog(catalog));
     } catch {
       /* keep current model options */
     } finally {
@@ -1668,6 +2185,7 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
         if (cancelled) return;
         const options = modelOptionsFromCatalog(catalog);
         if (options.length > 0) setLiveModels(options);
+        setModelHealthById(modelHealthFromCatalog(catalog));
       })
       .catch(() => {
         /* keep seeded model options */
@@ -2176,6 +2694,7 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
     let activeThought: ThoughtActivity | null = null;
     let thoughtStart = 0;
     let streamError: string | null = null;
+    let isErrorReply = false;
     let finished = false;
 
     const updateAssistant = (updater: (msg: ChatMessage) => ChatMessage) => {
@@ -2221,8 +2740,12 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
       activeThought = null;
     };
 
-    const persistTurn = async () => {
+    const persistTurn = async (status: 'success' | 'stopped' | 'error') => {
       if (deletedConversationIdsRef.current.has(convId)) return;
+      if (status === 'error' || isErrorReply) return;
+      if (status === 'success' && assistantContent.trim().length === 0 && toolRuns.length === 0) {
+        return;
+      }
       const live = liveWorkspaceApi();
       if (typeof live.appendMessages !== 'function') return;
       const messages: HistoryMessageInput[] = [
@@ -2243,9 +2766,9 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
           ...(toolRuns.length > 0 ? { tools_used: toolRuns.map((run) => run.tool) } : {}),
         });
       }
-      // A stopped or failed turn with no assistant text persists the operator
-      // prompt only; otherwise both browser-id turns are stored so reloads
-      // keep the browser-minted message ids after server-side dedupe.
+      // Failed or ephemeral error replies stay in live UI state only so reloads
+      // never inherit broken turns (matching backend rollback semantics).
+      // Stopped turns with no assistant text still persist the prompt only.
       try {
         await live.appendMessages(convId, messages, autoTitle);
       } catch {
@@ -2256,6 +2779,13 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
     const finish = (status: 'success' | 'stopped' | 'error') => {
       if (finished) return;
       finished = true;
+      if (status === 'error' || isErrorReply) {
+        setEphemeralErrorIds((prev) => {
+          const next = new Set(prev);
+          next.add(msgId);
+          return next;
+        });
+      }
       finalizeThought();
       syncToolRuns();
       const active = streamsRef.current.get(entry.convId);
@@ -2265,7 +2795,7 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
         finalizeStream(entry.convId, msgId, status);
         clearSessionState(entry.convId, msgId);
       }
-      void persistTurn();
+      void persistTurn(status);
     };
 
     const handleEvent = (event: ChatStreamEvent) => {
@@ -2365,6 +2895,9 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
         return;
       }
       if (type === 'answer') {
+        if (event.is_error === true || event.ephemeral === true) {
+          isErrorReply = true;
+        }
         const chunkRaw = event.content ?? event.token ?? event.delta;
         const chunk = typeof chunkRaw === 'string' ? chunkRaw : '';
         if (chunk.length > 0) {
@@ -2384,7 +2917,12 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
         setSessionPhase(entry.convId, msgId, 'writing');
         return;
       }
+      if (type === 'rate_limit') {
+        isErrorReply = true;
+        return;
+      }
       if (type === 'error') {
+        isErrorReply = true;
         const detail = event.content ?? event.error ?? event.message ?? 'Stream failed';
         streamError = typeof detail === 'string' ? detail : JSON.stringify(detail);
         const text = assistantContent
@@ -2395,6 +2933,11 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
         finish('error');
         controller?.abort();
         return;
+      }
+      if (type === 'metadata' || type === 'done') {
+        if (event.is_error === true || event.ephemeral === true) {
+          isErrorReply = true;
+        }
       }
       // `start`, `metadata`, `done`, etc. are reflected by stream completion.
     };
@@ -2409,7 +2952,7 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
       .then(() => live.streamChatEvents!(request, handleEvent, controller?.signal))
       .then(() => {
         if (finished) return;
-        finish(controller?.signal.aborted ? 'stopped' : 'success');
+        finish(controller?.signal.aborted ? 'stopped' : isErrorReply ? 'error' : 'success');
       })
       .catch((error: unknown) => {
         if (finished) return;
@@ -2691,6 +3234,8 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
       autoTitle,
     });
   };
+  submitMessageRef.current = submitMessage;
+  isStreamingHereRef.current = isStreamingHere;
 
   const handleRedoMessage = (messageId: string) => {
     if (!activeConversation) return;
@@ -3120,6 +3665,81 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
             </div>
           </div>
           <div className="aw-chat-head-actions">
+            {activeConversation && messages.length > 0 ? (
+              <>
+                <IconButton
+                  label={chatFindOpen ? 'Close search in conversation' : 'Search in conversation'}
+                  icon={Search}
+                  onClick={() => {
+                    setChatFindOpen((prev) => !prev);
+                    if (chatFindOpen) setChatFindQuery('');
+                  }}
+                />
+                <div className="aw-todo-wrap" ref={exportWrapRef}>
+                  <Button
+                    variant={exportOpen ? 'primary' : 'secondary'}
+                    size="sm"
+                    icon={Download}
+                    onClick={() => setExportOpen((prev) => !prev)}
+                    aria-expanded={exportOpen}
+                  >
+                    Export
+                  </Button>
+                  {exportOpen ? (
+                    <div className="aw-menu aw-export-menu" role="menu" aria-label="Export conversation">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="aw-menu-item"
+                        onClick={() => {
+                          const slug = activeConversation.title
+                            .toLowerCase()
+                            .replace(/[^a-z0-9]+/g, '-')
+                            .replace(/^-|-$/g, '') || 'conversation';
+                          const md = [
+                            `# ${activeConversation.title}`,
+                            '',
+                            ...messages.flatMap((m) => [
+                              `## ${m.role === 'user' ? 'User' : activeAgent.name} (${formatFullDateTime(m.createdAt)})`,
+                              '',
+                              m.content,
+                              '',
+                            ]),
+                          ].join('\n');
+                          downloadTextFile(`${slug}.md`, md, 'text/markdown;charset=utf-8');
+                          setExportOpen(false);
+                          toast('Exported conversation as Markdown', 'success');
+                        }}
+                      >
+                        <FileText size={14} aria-hidden="true" />
+                        <span>Download Markdown (.md)</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="aw-menu-item"
+                        onClick={() => {
+                          const slug = activeConversation.title
+                            .toLowerCase()
+                            .replace(/[^a-z0-9]+/g, '-')
+                            .replace(/^-|-$/g, '') || 'conversation';
+                          downloadTextFile(
+                            `${slug}.json`,
+                            JSON.stringify(activeConversation, null, 2),
+                            'application/json;charset=utf-8',
+                          );
+                          setExportOpen(false);
+                          toast('Exported conversation as JSON', 'success');
+                        }}
+                      >
+                        <Download size={14} aria-hidden="true" />
+                        <span>Download JSON (.json)</span>
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              </>
+            ) : null}
             {latestTodos.length > 0 ? (
               <div className="aw-todo-wrap" ref={todoWrapRef}>
                 <Button
@@ -3173,6 +3793,39 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
 
         <div className={`aw-chat-body${sideOpen ? ' has-side' : ''}`}>
           <section className="aw-chat-main">
+            {chatFindOpen ? (
+              <div className="aw-chat-find-bar" role="search">
+                <Search size={13} aria-hidden="true" />
+                <input
+                  type="text"
+                  value={chatFindQuery}
+                  onChange={(e) => setChatFindQuery(e.target.value)}
+                  placeholder="Filter messages in this conversation…"
+                  aria-label="Filter messages in conversation"
+                  autoFocus
+                />
+                {chatFindQuery.trim() ? (
+                  <span className="aw-msg-stats-pill">
+                    {
+                      messages.filter((m) =>
+                        m.content.toLowerCase().includes(chatFindQuery.trim().toLowerCase()),
+                      ).length
+                    }
+                    /{messages.length}
+                  </span>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChatFindQuery('');
+                    setChatFindOpen(false);
+                  }}
+                  aria-label="Close conversation search"
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              </div>
+            ) : null}
             <div
               className="aw-messages"
               ref={messagesRef}
@@ -3214,8 +3867,13 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
                     </div>
                   </div>
                 ) : (
-                  messages.map((msg, index) => {
-                    const prev = messages[index - 1];
+                  (chatFindQuery.trim()
+                    ? messages.filter((m) =>
+                        m.content.toLowerCase().includes(chatFindQuery.trim().toLowerCase()),
+                      )
+                    : messages
+                  ).map((msg, index, arr) => {
+                    const prev = arr[index - 1];
                     const showDivider =
                       index === 0 ||
                       new Date(msg.createdAt).toDateString() !==
@@ -3234,6 +3892,7 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
                           onCopy={handleCopy}
                           onRedo={handleRedoMessage}
                           redoDisabled={isStreamingHere}
+                          ephemeralError={ephemeralErrorIds.has(msg.id)}
                           streamPhase={
                             streamStates[activeConversation.id]?.msgId === msg.id
                               ? streamStates[activeConversation.id].phase
@@ -3292,6 +3951,60 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
                     </div>
                   ) : null}
 
+                  {input.startsWith('/') && !/\s/.test(input) ? (
+                    (() => {
+                      const q = input.toLowerCase();
+                      const matches = SLASH_COMMANDS.filter((item) => item.cmd.startsWith(q));
+                      if (matches.length === 0) return null;
+                      const safeIdx = Math.min(slashIndex, matches.length - 1);
+                      const runSlash = (cmd: string) => {
+                        setSlashIndex(0);
+                        if (cmd === '/tree') {
+                          setInput('Show the directory tree of this workspace using a ```tree card.');
+                        } else if (cmd === '/code') {
+                          setInput('Audit the key files for bugs, edge cases, and improvements.');
+                        } else if (cmd === '/find') {
+                          setInput('');
+                          setChatFindOpen(true);
+                        } else if (cmd === '/export') {
+                          setInput('');
+                          setExportOpen(true);
+                        } else if (cmd === '/model') {
+                          setInput('');
+                          setModelOpen(true);
+                        } else if (cmd === '/side') {
+                          setInput('');
+                          setSideOpen(true);
+                        } else if (cmd === '/clear') {
+                          setInput('');
+                          if (activeConversationId) draftsRef.current[activeConversationId] = '';
+                        }
+                        composerRef.current?.focus();
+                      };
+                      return (
+                        <div className="aw-slash-menu" role="listbox" aria-label="Slash commands">
+                          {matches.map((item, idx) => (
+                            <button
+                              key={item.cmd}
+                              type="button"
+                              role="option"
+                              aria-selected={idx === safeIdx}
+                              className={`aw-slash-item${idx === safeIdx ? ' is-active' : ''}`}
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                runSlash(item.cmd);
+                              }}
+                            >
+                              <strong>{item.cmd}</strong>
+                              <span>{item.label}</span>
+                              <em>{item.hint}</em>
+                            </button>
+                          ))}
+                        </div>
+                      );
+                    })()
+                  ) : null}
+
                   <textarea
                     ref={composerRef}
                     className="aw-composer-input"
@@ -3302,9 +4015,56 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
                     onChange={(event) => {
                       const next = event.target.value;
                       if (activeConversationId) draftsRef.current[activeConversationId] = next;
+                      setSlashIndex(0);
                       setInput(next);
                     }}
                     onKeyDown={(event) => {
+                      if (input.startsWith('/') && !/\s/.test(input)) {
+                        const q = input.toLowerCase();
+                        const matches = SLASH_COMMANDS.filter((item) => item.cmd.startsWith(q));
+                        if (matches.length > 0) {
+                          if (event.key === 'ArrowDown') {
+                            event.preventDefault();
+                            setSlashIndex((prev) => (prev + 1) % matches.length);
+                            return;
+                          }
+                          if (event.key === 'ArrowUp') {
+                            event.preventDefault();
+                            setSlashIndex((prev) => (prev - 1 + matches.length) % matches.length);
+                            return;
+                          }
+                          if (event.key === 'Escape') {
+                            event.preventDefault();
+                            setInput('');
+                            return;
+                          }
+                          if ((event.key === 'Tab' || event.key === 'Enter') && !event.shiftKey) {
+                            event.preventDefault();
+                            const chosen = matches[Math.min(slashIndex, matches.length - 1)];
+                            if (chosen.cmd === '/tree') {
+                              setInput('Show the directory tree of this workspace using a ```tree card.');
+                            } else if (chosen.cmd === '/code') {
+                              setInput('Audit the key files for bugs, edge cases, and improvements.');
+                            } else if (chosen.cmd === '/find') {
+                              setInput('');
+                              setChatFindOpen(true);
+                            } else if (chosen.cmd === '/export') {
+                              setInput('');
+                              setExportOpen(true);
+                            } else if (chosen.cmd === '/model') {
+                              setInput('');
+                              setModelOpen(true);
+                            } else if (chosen.cmd === '/side') {
+                              setInput('');
+                              setSideOpen(true);
+                            } else {
+                              setInput('');
+                            }
+                            setSlashIndex(0);
+                            return;
+                          }
+                        }
+                      }
                       if (event.key === 'Enter' && !event.shiftKey) {
                         if (event.nativeEvent.isComposing) return;
                         event.preventDefault();
@@ -3322,6 +4082,78 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
                     aria-hidden="true"
                     onChange={handleFileChange}
                   />
+
+                  {isVoiceActive || voice.note ? (
+                    <div className={`aw-stt-bar${isVoiceActive ? ' is-live' : ' is-note'}`} role="status" aria-live="polite">
+                      {isVoiceActive ? (
+                        <div className="aw-stt-wave">
+                          <WhisperFlowBand levelRef={voice.levelRef} active={isVoiceActive} height={42} />
+                        </div>
+                      ) : null}
+                      <div className="aw-stt-meta">
+                        <span className="aw-stt-pill">
+                          <i aria-hidden="true" />
+                          {voice.state === 'starting'
+                            ? 'Starting mic…'
+                            : voice.usingRecorder
+                              ? sttBackendLabel
+                                ? `Recording · ${sttBackendLabel}`
+                                : 'Recording audio'
+                              : 'Listening · Live STT'}
+                        </span>
+                        {isVoiceActive ? (
+                          <span className="aw-stt-timer" aria-label="Recording duration">
+                            {`${String(Math.floor(sttElapsedSec / 60)).padStart(2, '0')}:${String(sttElapsedSec % 60).padStart(2, '0')}`}
+                          </span>
+                        ) : null}
+                        {voice.usingRecorder ? <RecorderBadge /> : null}
+                        {sttInterim ? (
+                          <span className="aw-stt-interim">“{sttInterim}”</span>
+                        ) : voice.note ? (
+                          <span className="aw-stt-note">{voice.note}</span>
+                        ) : (
+                          <span className="aw-stt-hint">Speak naturally — words stream live into the composer</span>
+                        )}
+                      </div>
+                      {isVoiceActive ? (
+                        <div className="aw-stt-controls">
+                          <select
+                            className="aw-stt-lang"
+                            value={sttLanguage}
+                            onChange={(e) => setSttLanguage(e.target.value)}
+                            aria-label="Speech recognition language"
+                          >
+                            <option value="en-IN">en-IN</option>
+                            <option value="en-US">en-US</option>
+                            <option value="en-GB">en-GB</option>
+                            <option value="hi-IN">hi-IN</option>
+                            <option value="es-ES">es-ES</option>
+                            <option value="fr-FR">fr-FR</option>
+                            <option value="de-DE">de-DE</option>
+                            <option value="ja-JP">ja-JP</option>
+                          </select>
+                          <label className="aw-stt-autosend">
+                            <input
+                              type="checkbox"
+                              checked={sttAutoSend}
+                              onChange={(e) => setSttAutoSend(e.target.checked)}
+                            />
+                            <span>Auto-send</span>
+                          </label>
+                          <button
+                            type="button"
+                            className="aw-stt-stop"
+                            onClick={() => {
+                              setSttInterim('');
+                              voice.stop();
+                            }}
+                          >
+                            Stop
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
 
                   <div className="aw-composer-bar">
                     <div className="aw-composer-left">
@@ -3352,6 +4184,10 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
                             });
                           }}
                         >
+                          <span
+                            className={`aw-health-dot is-${modelHealthById[selectedModel.id]?.status ?? 'idle'}`}
+                            aria-hidden="true"
+                          />
                           <Cpu size={14} aria-hidden="true" />
                           <span>{selectedModel.name}</span>
                           <ChevronDown size={13} aria-hidden="true" />
@@ -3376,20 +4212,34 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
                                   <span className="aw-menu-label">
                                     Models ({filteredModelOptions.length}/{modelOptions.length})
                                   </span>
-                                  <button
-                                    type="button"
-                                    className="aw-model-refresh"
-                                    aria-label="Refresh model catalog"
-                                    disabled={modelsRefreshing}
-                                    onClick={() => void refreshModels()}
-                                  >
-                                    <RefreshCw
-                                      size={12}
-                                      className={modelsRefreshing ? 'aw-spin' : undefined}
-                                      aria-hidden="true"
-                                    />
-                                    <span>Refresh</span>
-                                  </button>
+                                  <div className="aw-model-head-actions">
+                                    <button
+                                      type="button"
+                                      className={`aw-model-filter-pill${modelHealthFilter === 'healthy' ? ' is-active' : ''}`}
+                                      aria-pressed={modelHealthFilter === 'healthy'}
+                                      onClick={() =>
+                                        setModelHealthFilter((prev) =>
+                                          prev === 'healthy' ? 'all' : 'healthy',
+                                        )
+                                      }
+                                    >
+                                      Healthy
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="aw-model-refresh"
+                                      aria-label="Refresh model catalog"
+                                      disabled={modelsRefreshing}
+                                      onClick={() => void refreshModels()}
+                                    >
+                                      <RefreshCw
+                                        size={12}
+                                        className={modelsRefreshing ? 'aw-spin' : undefined}
+                                        aria-hidden="true"
+                                      />
+                                      <span>Refresh</span>
+                                    </button>
+                                  </div>
                                 </div>
                                 <div className="aw-model-search">
                                   <Search size={13} aria-hidden="true" />
@@ -3431,7 +4281,22 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
                                         }}
                                       >
                                         <span className="aw-model-option-main">
-                                          <strong>{option.name}</strong>
+                                          <span className="aw-model-option-title">
+                                            <span
+                                              className={`aw-health-dot is-${modelHealthById[option.id]?.status ?? 'idle'}`}
+                                              aria-hidden="true"
+                                            />
+                                            <strong>{option.name}</strong>
+                                            {modelHealthById[option.id]?.is_open ? (
+                                              <span className="aw-model-health-badge is-open">
+                                                open · {Math.round(modelHealthById[option.id].remaining_cooldown_s)}s
+                                              </span>
+                                            ) : modelHealthById[option.id]?.status === 'degraded' ? (
+                                              <span className="aw-model-health-badge is-degraded">
+                                                {modelHealthById[option.id].consecutive_failures} fail
+                                              </span>
+                                            ) : null}
+                                          </span>
                                           <span>
                                             {option.provider} · {option.context}
                                           </span>
@@ -3454,7 +4319,60 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
                     </div>
 
                     <div className="aw-composer-right">
+                      {(() => {
+                        const convChars = messages.reduce(
+                          (acc, item) => acc + (item.content?.length ?? 0),
+                          input.length,
+                        );
+                        const estTokens = Math.ceil(convChars / 4);
+                        const win = selectedModel.contextWindow ?? 0;
+                        if (estTokens === 0 && win <= 0) return null;
+                        const pct = win > 0 ? Math.min(100, Math.round((estTokens / win) * 100)) : 0;
+                        const tone =
+                          win > 0 && pct >= 85 ? ' is-danger' : win > 0 && pct >= 60 ? ' is-warn' : '';
+                        return (
+                          <span
+                            className={`aw-ctx-meter${tone}`}
+                            title={
+                              win > 0
+                                ? `Estimated ~${estTokens} tokens of ${win.toLocaleString()} context`
+                                : `Estimated ~${estTokens} tokens in current conversation`
+                            }
+                          >
+                            {win > 0
+                              ? `~${formatCompactTokens(estTokens)}/${formatCompactTokens(win)} · ${pct}%`
+                              : `~${formatCompactTokens(estTokens)} tok`}
+                          </span>
+                        );
+                      })()}
                       <span className="aw-composer-hint">Enter to send · Shift+Enter new line</span>
+                      <button
+                        type="button"
+                        className={`aw-mic-btn${isVoiceActive ? ' is-listening' : ''}${
+                          voice.state === 'denied' || voice.state === 'unsupported' ? ' is-error' : ''
+                        }`}
+                        aria-label={isVoiceActive ? 'Stop voice dictation' : 'Start voice dictation (STT)'}
+                        aria-pressed={isVoiceActive}
+                        title={
+                          isVoiceActive
+                            ? 'Stop voice dictation'
+                            : 'Voice dictation — live Web Speech STT with waveform'
+                        }
+                        onClick={() => {
+                          if (isVoiceActive) {
+                            setSttInterim('');
+                            voice.stop();
+                          } else {
+                            void voice.start();
+                          }
+                        }}
+                      >
+                        {voice.state === 'denied' || voice.state === 'unsupported' ? (
+                          <MicOff size={15} aria-hidden="true" />
+                        ) : (
+                          <Mic size={15} aria-hidden="true" />
+                        )}
+                      </button>
                       {isStreamingHere ? (
                         <button
                           type="button"

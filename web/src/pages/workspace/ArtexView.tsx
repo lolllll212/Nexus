@@ -4,10 +4,11 @@
  * verbatim-quote candidate facts.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BrainCircuit,
+  Download,
   GitBranch,
   Lightbulb,
   Plus,
@@ -15,18 +16,26 @@ import {
   RotateCcw,
   ShieldAlert,
   Sparkles,
+  Trash2,
+  Upload,
   Wrench,
+  Zap,
 } from 'lucide-react';
 import {
   api,
+  type ArtexDiagnostics,
   type ArtexDreamerCandidate,
   type ArtexEdgeKind,
   type ArtexExplorationGraph,
+  type ArtexKnowledgeBundle,
   type ArtexLlmHealthSnapshot,
+  type ArtexNimProbeResult,
   type ArtexNodeKind,
   type ArtexOverview,
+  type ArtexPulse,
   type ArtexRsiLesson,
   type ArtexSkillGap,
+  type RawCosts,
 } from '../../services/api';
 import {
   Badge,
@@ -34,11 +43,13 @@ import {
   EmptyBlock,
   StatCard,
   ViewHeader,
+  downloadTextFile,
   useToast,
   type BadgeTone,
 } from './ViewPrimitives';
+import { SpatialArenaViewport } from '../../components/SpatialArenaViewport';
 
-type ArtexTab = 'breakers' | 'graph' | 'lessons' | 'gaps' | 'dreamer';
+type ArtexTab = 'breakers' | 'graph' | 'lessons' | 'gaps' | 'dreamer' | 'spatial';
 
 const NODE_COLUMNS: ArtexNodeKind[] = ['goal', 'intent', 'fact', 'finding', 'hint'];
 const NODE_COLOR: Record<ArtexNodeKind, string> = {
@@ -93,6 +104,13 @@ export const ArtexView: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   const [overview, setOverview] = useState<ArtexOverview | null>(null);
+  const [diagnostics, setDiagnostics] = useState<ArtexDiagnostics | null>(null);
+  const [pulse, setPulse] = useState<ArtexPulse | null>(null);
+  const [autoRefresh, setAutoRefresh] = useState(false);
+  const [costs, setCosts] = useState<RawCosts | null>(null);
+  const [probeResult, setProbeResult] = useState<ArtexNimProbeResult | null>(null);
+  const [probing, setProbing] = useState(false);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
   const [llmHealth, setLlmHealth] = useState<ArtexLlmHealthSnapshot | null>(null);
   const [graph, setGraph] = useState<ArtexExplorationGraph>(EMPTY_GRAPH);
   const [lessons, setLessons] = useState<ArtexRsiLesson[]>([]);
@@ -147,6 +165,24 @@ export const ArtexView: React.FC = () => {
       setGaps(gp.skill_gaps);
       setAutoGapCount(gp.auto_surfaced_count);
       setCandidates(dr.candidates);
+      if (typeof api.getArtexDiagnostics === 'function') {
+        api
+          .getArtexDiagnostics()
+          .then((diag) => setDiagnostics(diag))
+          .catch(() => setDiagnostics(null));
+      }
+      if (typeof api.getArtexPulse === 'function') {
+        api
+          .getArtexPulse()
+          .then((snap) => setPulse(snap))
+          .catch(() => setPulse(null));
+      }
+      if (typeof api.getCosts === 'function') {
+        api
+          .getCosts()
+          .then((summary) => setCosts(summary))
+          .catch(() => setCosts(null));
+      }
       if (exp.nodes.length >= 2) {
         setEdgeFrom((prev) => prev || exp.nodes[0].id);
         setEdgeTo((prev) => prev || exp.nodes[1].id);
@@ -161,6 +197,30 @@ export const ArtexView: React.FC = () => {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    if (!autoRefresh) return undefined;
+    const id = window.setInterval(() => {
+      void refresh();
+    }, 15000);
+    return () => window.clearInterval(id);
+  }, [autoRefresh, refresh]);
+
+  const handleExportAllHistory = async () => {
+    if (typeof api.exportHistoryBundle !== 'function') return;
+    try {
+      const bundle = await api.exportHistoryBundle();
+      const stamp = new Date().toISOString().slice(0, 10);
+      downloadTextFile(
+        `nexus-history-bundle-${stamp}.json`,
+        JSON.stringify(bundle, null, 2),
+        'application/json',
+      );
+      toast(`Exported ${bundle.session_count} conversation(s)`, 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'History export failed', 'error');
+    }
+  };
 
   const handleResetBreaker = async (modelId: string) => {
     try {
@@ -286,6 +346,76 @@ export const ArtexView: React.FC = () => {
     }
   };
 
+  const handleProbeNim = async () => {
+    if (typeof api.probeArtexNim !== 'function') return;
+    setProbing(true);
+    try {
+      const res = await api.probeArtexNim();
+      setProbeResult(res);
+      toast(
+        res.connected
+          ? `NIM connected (${Math.round(res.latency_ms)} ms)`
+          : `NIM probe: ${res.status}`,
+        res.connected ? 'success' : 'error',
+      );
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'NIM probe failed', 'error');
+    } finally {
+      setProbing(false);
+    }
+  };
+
+  const handleExportBundle = async () => {
+    if (typeof api.exportArtexBundle !== 'function') return;
+    try {
+      const bundle = await api.exportArtexBundle();
+      downloadTextFile(
+        `artex-knowledge-bundle-${new Date().toISOString().slice(0, 10)}.json`,
+        JSON.stringify(bundle, null, 2),
+        'application/json;charset=utf-8',
+      );
+      toast('ARTEX knowledge bundle exported', 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Export failed', 'error');
+    }
+  };
+
+  const handleImportFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || typeof api.importArtexBundle !== 'function') return;
+    try {
+      const parsed = JSON.parse(await file.text()) as ArtexKnowledgeBundle;
+      const res = await api.importArtexBundle(parsed);
+      toast(`Imported ${res.total_imported} item(s)`, 'success');
+      await refresh();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Invalid bundle JSON', 'error');
+    }
+  };
+
+  const handleDeleteLesson = async (lessonId: string) => {
+    if (typeof api.deleteArtexLesson !== 'function') return;
+    try {
+      await api.deleteArtexLesson(lessonId);
+      toast('Lesson deleted', 'info');
+      await refresh();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not delete lesson', 'error');
+    }
+  };
+
+  const handleDeleteGap = async (gapId: string) => {
+    if (typeof api.deleteArtexSkillGap !== 'function') return;
+    try {
+      await api.deleteArtexSkillGap(gapId);
+      toast('Skill gap deleted', 'info');
+      await refresh();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not delete skill gap', 'error');
+    }
+  };
+
   const handleAddCandidate = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!candFact.trim() || !candQuote.trim()) {
@@ -337,6 +467,51 @@ export const ArtexView: React.FC = () => {
         description="Circuit-breaker LLM rotation pool, dual-graph exploration lineage, evidence-gated RSI lessons, live skill gaps, and verbatim Dreamer facts."
         actions={
           <>
+            <input
+              ref={importInputRef}
+              type="file"
+              accept="application/json"
+              className="aw-visually-hidden"
+              tabIndex={-1}
+              aria-hidden="true"
+              onChange={(e) => void handleImportFile(e)}
+            />
+            {typeof api.probeArtexNim === 'function' ? (
+              <Button variant="secondary" icon={Zap} onClick={() => void handleProbeNim()}>
+                {probing ? 'Probing…' : 'Probe NIM'}
+              </Button>
+            ) : null}
+            {typeof api.exportArtexBundle === 'function' ? (
+              <Button variant="secondary" icon={Download} onClick={() => void handleExportBundle()}>
+                Export bundle
+              </Button>
+            ) : null}
+            {typeof api.importArtexBundle === 'function' ? (
+              <Button
+                variant="secondary"
+                icon={Upload}
+                onClick={() => importInputRef.current?.click()}
+              >
+                Import
+              </Button>
+            ) : null}
+            {typeof api.exportHistoryBundle === 'function' ? (
+              <Button
+                variant="secondary"
+                icon={Download}
+                onClick={() => void handleExportAllHistory()}
+              >
+                Export history
+              </Button>
+            ) : null}
+            <Button
+              variant={autoRefresh ? 'primary' : 'secondary'}
+              icon={Activity}
+              aria-pressed={autoRefresh}
+              onClick={() => setAutoRefresh((prev) => !prev)}
+            >
+              {autoRefresh ? 'Live 15s' : 'Auto-refresh'}
+            </Button>
             <Button variant="secondary" icon={RefreshCw} onClick={() => void refresh()}>
               {loading ? 'Refreshing…' : 'Refresh'}
             </Button>
@@ -389,6 +564,143 @@ export const ArtexView: React.FC = () => {
         />
       </div>
 
+      {diagnostics ? (
+        <div className="aw-diag-grid" aria-label="Live backend diagnostics">
+          <div className="aw-diag-card">
+            <strong>NIM Resilience</strong>
+            <span>{diagnostics.nim.model ?? 'not configured'}</span>
+            <span>
+              fallback={diagnostics.nim.auto_fallback ? 'on' : 'off'} · timeout=
+              {diagnostics.nim.timeout_s}s · retries={diagnostics.nim.max_retries} +{' '}
+              {diagnostics.nim.connection_retries} socket
+            </span>
+          </div>
+          <div className="aw-diag-card">
+            <strong>STT Pipeline</strong>
+            <span>
+              {diagnostics.stt.backend} ({diagnostics.stt.model})
+            </span>
+            <span>
+              {diagnostics.stt.ready ? 'server-side ready' : 'browser Web Speech only'} · max{' '}
+              {diagnostics.stt.max_upload_mb} MB
+            </span>
+          </div>
+          <div className="aw-diag-card">
+            <strong>Tool Execution</strong>
+            <span>
+              {Math.round(diagnostics.tools.success_rate * 100)}% success (
+              {diagnostics.tools.total} calls)
+            </span>
+            <span>
+              avg {Math.round(diagnostics.tools.avg_duration_ms)} ms ·{' '}
+              {diagnostics.tools.failed} failed
+            </span>
+          </div>
+          {probeResult ? (
+            <div className="aw-diag-card">
+              <strong>Live NIM Probe</strong>
+              <span>
+                {probeResult.connected ? 'connected' : probeResult.status} ·{' '}
+                {Math.round(probeResult.latency_ms)} ms
+              </span>
+              <span>{probeResult.message || probeResult.base_url || 'ok'}</span>
+            </div>
+          ) : null}
+          {costs ? (
+            <div className="aw-diag-card">
+              <strong>Token Usage & Cost</strong>
+              <span>
+                {costs.total_tokens.toLocaleString()} tokens ({costs.requests} req)
+              </span>
+              <span>
+                ${costs.cost_usd.toFixed(4)} USD · {costs.unpriced_requests ?? 0} unpriced
+              </span>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {pulse ? (
+        <section className="aw-pulse-panel" aria-label="System pulse">
+          <div className="aw-pulse-head">
+            <strong>System Pulse</strong>
+            <span>
+              uptime{' '}
+              {pulse.uptime_s >= 3600
+                ? `${Math.floor(pulse.uptime_s / 3600)}h ${Math.floor((pulse.uptime_s % 3600) / 60)}m`
+                : pulse.uptime_s >= 60
+                  ? `${Math.floor(pulse.uptime_s / 60)}m ${Math.round(pulse.uptime_s % 60)}s`
+                  : `${Math.round(pulse.uptime_s)}s`}{' '}
+              · Python {pulse.python_version}
+            </span>
+          </div>
+          <div className="aw-pulse-grid">
+            <div className="aw-pulse-metric">
+              <div className="aw-pulse-metric-top">
+                <span>Tool Success Rate</span>
+                <strong>{Math.round(pulse.tools.success_rate * 100)}%</strong>
+              </div>
+              <div className="aw-pulse-bar" role="progressbar" aria-valuenow={Math.round(pulse.tools.success_rate * 100)} aria-valuemin={0} aria-valuemax={100}>
+                <i style={{ width: `${Math.min(100, Math.max(0, Math.round(pulse.tools.success_rate * 100)))}%` }} />
+              </div>
+              <small>
+                {pulse.tools.succeeded} ok · {pulse.tools.failed} failed · avg{' '}
+                {Math.round(pulse.tools.avg_duration_ms)} ms
+              </small>
+            </div>
+            <div className="aw-pulse-metric">
+              <div className="aw-pulse-metric-top">
+                <span>Durable History</span>
+                <strong>
+                  {pulse.history.session_count} chat{pulse.history.session_count === 1 ? '' : 's'}
+                </strong>
+              </div>
+              <small>
+                {pulse.history.message_count} messages ·{' '}
+                {pulse.history.storage_bytes > 0
+                  ? `${Math.max(1, Math.round(pulse.history.storage_bytes / 1024))} KB on disk`
+                  : pulse.history.persistent
+                    ? 'file-backed (empty)'
+                    : 'in-memory'}
+              </small>
+            </div>
+            <div className="aw-pulse-metric">
+              <div className="aw-pulse-metric-top">
+                <span>Breaker Pool</span>
+                <strong>
+                  {pulse.breakers.healthy_count}/{pulse.breakers.total_models} healthy
+                </strong>
+              </div>
+              <small>
+                {pulse.breakers.open_count} open · {pulse.breakers.degraded_count} degraded · STT{' '}
+                {pulse.stt.backend}
+              </small>
+            </div>
+          </div>
+          {Object.keys(pulse.costs.by_model ?? {}).length > 0 ? (
+            <div className="aw-pulse-models" aria-label="Token usage by model">
+              {(() => {
+                const entries = Object.entries(pulse.costs.by_model)
+                  .sort((a, b) => b[1].total_tokens - a[1].total_tokens)
+                  .slice(0, 5);
+                const maxTok = Math.max(1, ...entries.map(([, val]) => val.total_tokens));
+                return entries.map(([model, val]) => (
+                  <div key={model} className="aw-pulse-model-row">
+                    <span className="aw-pulse-model-name">{model}</span>
+                    <div className="aw-pulse-bar is-model">
+                      <i style={{ width: `${Math.max(4, Math.round((val.total_tokens / maxTok) * 100))}%` }} />
+                    </div>
+                    <span className="aw-pulse-model-val">
+                      {val.total_tokens.toLocaleString()} tok
+                    </span>
+                  </div>
+                ));
+              })()}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
       <div className="aw-artex-tabs" role="tablist" aria-label="ARTEX Lab sections">
         {(
           [
@@ -397,6 +709,7 @@ export const ArtexView: React.FC = () => {
             { id: 'lessons', label: 'RSI Lessons', icon: Lightbulb },
             { id: 'gaps', label: 'Skill Gaps', icon: Wrench },
             { id: 'dreamer', label: 'Dreamer Candidates', icon: Activity },
+            { id: 'spatial', label: 'Spatial Arena', icon: Zap },
           ] as Array<{ id: ArtexTab; label: string; icon: React.FC<{ size?: number }> }>
         ).map(({ id, label, icon: Icon }) => (
           <button
@@ -700,24 +1013,36 @@ export const ArtexView: React.FC = () => {
                       <span>Reviewed by {lesson.decided_by}</span>
                     </div>
                   ) : null}
-                  {lesson.status === 'candidate' ? (
-                    <div className="aw-artex-meta">
+                  <div className="aw-artex-meta">
+                    {lesson.status === 'candidate' ? (
+                      <>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          onClick={() => void handleLessonDecision(lesson.id, 'adopted')}
+                        >
+                          Adopt
+                        </Button>
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          onClick={() => void handleLessonDecision(lesson.id, 'rejected')}
+                        >
+                          Reject
+                        </Button>
+                      </>
+                    ) : null}
+                    {typeof api.deleteArtexLesson === 'function' ? (
                       <Button
-                        variant="primary"
+                        variant="ghost"
                         size="sm"
-                        onClick={() => void handleLessonDecision(lesson.id, 'adopted')}
+                        icon={Trash2}
+                        onClick={() => void handleDeleteLesson(lesson.id)}
                       >
-                        Adopt
+                        Delete
                       </Button>
-                      <Button
-                        variant="danger"
-                        size="sm"
-                        onClick={() => void handleLessonDecision(lesson.id, 'rejected')}
-                      >
-                        Reject
-                      </Button>
-                    </div>
-                  ) : null}
+                    ) : null}
+                  </div>
                 </article>
               ))}
             </div>
@@ -802,20 +1127,32 @@ export const ArtexView: React.FC = () => {
                   {gap.evidence ? (
                     <blockquote className="aw-artex-evidence">{gap.evidence}</blockquote>
                   ) : null}
-                  {gap.source !== 'tool_executor' && gap.status !== 'resolved' ? (
+                  {gap.source !== 'tool_executor' ? (
                     <div className="aw-artex-meta">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() =>
-                          void handleGapStatus(
-                            gap.id,
-                            gap.status === 'open' ? 'planned' : 'resolved',
-                          )
-                        }
-                      >
-                        {gap.status === 'open' ? 'Mark planned' : 'Mark resolved'}
-                      </Button>
+                      {gap.status !== 'resolved' ? (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() =>
+                            void handleGapStatus(
+                              gap.id,
+                              gap.status === 'open' ? 'planned' : 'resolved',
+                            )
+                          }
+                        >
+                          {gap.status === 'open' ? 'Mark planned' : 'Mark resolved'}
+                        </Button>
+                      ) : null}
+                      {typeof api.deleteArtexSkillGap === 'function' ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon={Trash2}
+                          onClick={() => void handleDeleteGap(gap.id)}
+                        >
+                          Delete
+                        </Button>
+                      ) : null}
                     </div>
                   ) : null}
                 </article>
@@ -894,6 +1231,14 @@ export const ArtexView: React.FC = () => {
               body="Every candidate requires at least one verbatim quote grounding the fact."
             />
           )}
+        </div>
+      ) : null}
+
+      {tab === 'spatial' ? (
+        <div className="aw-artex-panel" role="tabpanel">
+          <div className="aw-card aw-artex-card">
+            <SpatialArenaViewport width={560} height={360} fpsCap={30} />
+          </div>
         </div>
       ) : null}
     </div>

@@ -19,6 +19,7 @@ import {
   CornerDownLeft,
   FlaskConical,
   HardDrive,
+  Keyboard,
   LayoutDashboard,
   Lightbulb,
   ListChecks,
@@ -141,14 +142,16 @@ export const VIEW_LABELS: Record<ViewId, string> = ALL_NAV_ITEMS.reduce(
 
 interface SearchEntry {
   id: string;
-  kind: 'Views' | 'Conversations' | 'Tasks' | 'Findings' | 'Tools';
+  kind: 'Actions' | 'Views' | 'Conversations' | 'Tasks' | 'Findings' | 'Tools';
   label: string;
   sub: string;
-  view: ViewId;
+  view?: ViewId;
+  onSelect?: () => void;
   icon: LucideIcon;
 }
 
 const SEARCH_KIND_ORDER: SearchEntry['kind'][] = [
+  'Actions',
   'Views',
   'Conversations',
   'Tasks',
@@ -211,22 +214,26 @@ function buildSearchIndex(): SearchEntry[] {
 
 const SEARCH_INDEX = buildSearchIndex();
 
-function useSearchResults(query: string): Array<{ kind: SearchEntry['kind']; items: SearchEntry[] }> {
+function useSearchResults(
+  query: string,
+  actions: SearchEntry[],
+): Array<{ kind: SearchEntry['kind']; items: SearchEntry[] }> {
   return useMemo(() => {
     const q = query.trim().toLowerCase();
+    const combined = [...actions, ...SEARCH_INDEX];
     const matches = q
-      ? SEARCH_INDEX.filter(
+      ? combined.filter(
           (entry) =>
             entry.label.toLowerCase().includes(q) || entry.sub.toLowerCase().includes(q),
         )
-      : SEARCH_INDEX.filter((entry) => entry.kind === 'Views').slice(0, 8);
+      : [...actions.slice(0, 4), ...SEARCH_INDEX.filter((entry) => entry.kind === 'Views').slice(0, 8)];
     const groups: Array<{ kind: SearchEntry['kind']; items: SearchEntry[] }> = [];
     for (const kind of SEARCH_KIND_ORDER) {
-      const items = matches.filter((entry) => entry.kind === kind).slice(0, 5);
+      const items = matches.filter((entry) => entry.kind === kind).slice(0, 6);
       if (items.length > 0) groups.push({ kind, items });
     }
     return groups;
-  }, [query]);
+  }, [query, actions]);
 }
 
 /* ── Component ────────────────────────────────────────────────────────────── */
@@ -282,7 +289,10 @@ export const WorkspaceChrome: React.FC<WorkspaceChromeProps> = ({
   children,
 }) => {
   const [presetOpen, setPresetOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [openBreakers, setOpenBreakers] = useState(0);
   const presetWrapRef = useDismissable<HTMLDivElement>(presetOpen, () => setPresetOpen(false));
+  const shortcutsRef = useDismissable<HTMLDivElement>(shortcutsOpen, () => setShortcutsOpen(false));
   const [mobileOpen, setMobileOpen] = useState(false);
   // On small screens the sidebar is an off-canvas drawer: always show full labels there.
   const navCollapsed = collapsed && !mobileOpen;
@@ -318,7 +328,49 @@ export const WorkspaceChrome: React.FC<WorkspaceChromeProps> = ({
   const isMac =
     typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '');
 
-  const searchGroups = useSearchResults(searchQuery);
+  const quickActions = useMemo<SearchEntry[]>(() => {
+    const items: SearchEntry[] = [
+      {
+        id: 'act:theme',
+        kind: 'Actions',
+        label: `Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`,
+        sub: 'Toggle workspace appearance',
+        icon: theme === 'dark' ? Sun : Moon,
+        onSelect: () => onToggleTheme(),
+      },
+      {
+        id: 'act:sidebar',
+        kind: 'Actions',
+        label: collapsed ? 'Expand sidebar' : 'Collapse sidebar',
+        sub: 'Toggle navigation rail width',
+        icon: collapsed ? PanelLeftOpen : PanelLeftClose,
+        onSelect: () => onToggleCollapsed(),
+      },
+      {
+        id: 'act:shortcuts',
+        kind: 'Actions',
+        label: 'Keyboard shortcuts',
+        sub: 'View quick hotkeys (?)',
+        icon: Keyboard,
+        onSelect: () => setShortcutsOpen(true),
+      },
+    ];
+    if (onChangeThemePreset) {
+      for (const option of THEME_PRESET_OPTIONS) {
+        items.push({
+          id: `act:preset:${option.id}`,
+          kind: 'Actions',
+          label: `Theme preset: ${option.label}`,
+          sub: themePreset === option.id ? 'Active preset' : 'Apply ARTEX palette preset',
+          icon: Palette,
+          onSelect: () => onChangeThemePreset(option.id),
+        });
+      }
+    }
+    return items;
+  }, [theme, onToggleTheme, collapsed, onToggleCollapsed, onChangeThemePreset, themePreset]);
+
+  const searchGroups = useSearchResults(searchQuery, quickActions);
   const flatResults = useMemo(
     () => searchGroups.flatMap((group) => group.items),
     [searchGroups],
@@ -335,10 +387,48 @@ export const WorkspaceChrome: React.FC<WorkspaceChromeProps> = ({
         setSearchOpen(true);
         searchInputRef.current?.focus();
         searchInputRef.current?.select();
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      const inInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (!inInput && !event.metaKey && !event.ctrlKey && !event.altKey && event.key === '?') {
+        event.preventDefault();
+        setShortcutsOpen((prev) => !prev);
       }
     };
     document.addEventListener('keydown', handleKey);
     return () => document.removeEventListener('keydown', handleKey);
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    const client = api as unknown as {
+      getArtexLlmHealth?: () => Promise<{ open_count?: number }>;
+    };
+    if (typeof client.getArtexLlmHealth !== 'function') return undefined;
+    const poll = () => {
+      client
+        .getArtexLlmHealth!()
+        .then((snap) => {
+          if (alive && snap && typeof snap.open_count === 'number') {
+            setOpenBreakers(snap.open_count);
+          }
+        })
+        .catch(() => {
+          /* ignore offline backend */
+        });
+    };
+    poll();
+    const timer = window.setInterval(poll, 30000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
   }, []);
 
   useEffect(() => {
@@ -380,7 +470,13 @@ export const WorkspaceChrome: React.FC<WorkspaceChromeProps> = ({
   const pickResult = (entry: SearchEntry | undefined) => {
     if (!entry) return;
     searchInputRef.current?.blur();
-    go(entry.view);
+    if (entry.onSelect) {
+      entry.onSelect();
+      setSearchOpen(false);
+      setSearchQuery('');
+      return;
+    }
+    if (entry.view) go(entry.view);
   };
 
   const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
@@ -624,6 +720,17 @@ export const WorkspaceChrome: React.FC<WorkspaceChromeProps> = ({
             </div>
 
             <div className="aw-topbar-actions">
+              {openBreakers > 0 ? (
+                <button
+                  type="button"
+                  className="aw-breaker-pill"
+                  onClick={() => go('artex')}
+                  title="Open ARTEX Lab to inspect or reset tripped LLM circuit breakers"
+                >
+                  <ShieldAlert size={13} aria-hidden="true" />
+                  <span>{openBreakers} breaker{openBreakers === 1 ? '' : 's'} open</span>
+                </button>
+              ) : null}
               <span
                 className={`aw-sync-pill is-${syncStatus}`}
                 role="status"
@@ -688,6 +795,15 @@ export const WorkspaceChrome: React.FC<WorkspaceChromeProps> = ({
                 ) : (
                   <Moon size={17} aria-hidden="true" />
                 )}
+              </button>
+              <button
+                type="button"
+                className={`aw-icon-btn aw-topbar-btn${shortcutsOpen ? ' is-active' : ''}`}
+                onClick={() => setShortcutsOpen((prev) => !prev)}
+                aria-label="Keyboard shortcuts"
+                title="Keyboard shortcuts (?)"
+              >
+                <Keyboard size={17} aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -791,6 +907,63 @@ export const WorkspaceChrome: React.FC<WorkspaceChromeProps> = ({
           <div className="aw-content">{children}</div>
         </div>
       </div>
+
+      {shortcutsOpen ? (
+        <div className="aw-scrim" role="presentation">
+          <div
+            ref={shortcutsRef}
+            className="aw-shortcuts-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Keyboard shortcuts"
+          >
+            <div className="aw-shortcuts-head">
+              <div>
+                <span className="aw-overline">Quick reference</span>
+                <h2>Keyboard shortcuts</h2>
+              </div>
+              <button
+                type="button"
+                className="aw-icon-btn"
+                onClick={() => setShortcutsOpen(false)}
+                aria-label="Close shortcuts dialog"
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+            <ul className="aw-shortcuts-list">
+              <li>
+                <span>Open Command Palette</span>
+                <span>
+                  <kbd>{isMac ? '⌘' : 'Ctrl'}</kbd> <kbd>K</kbd>
+                </span>
+              </li>
+              <li>
+                <span>Show / hide shortcuts</span>
+                <kbd>?</kbd>
+              </li>
+              <li>
+                <span>Send message</span>
+                <kbd>Enter</kbd>
+              </li>
+              <li>
+                <span>New line in composer</span>
+                <span>
+                  <kbd>Shift</kbd> <kbd>Enter</kbd>
+                </span>
+              </li>
+              <li>
+                <span>Non-interrupting side question</span>
+                <kbd>/btw &lt;question&gt;</kbd>
+              </li>
+              <li>
+                <span>Close active modal / menu</span>
+                <kbd>Esc</kbd>
+              </li>
+            </ul>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 };

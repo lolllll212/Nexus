@@ -158,13 +158,15 @@ interface RawTool {
   input_schema?: Record<string, unknown>;
 }
 
-interface RawCosts {
+export interface RawCosts {
   tenant_id: string;
   requests: number;
   prompt_tokens: number;
   completion_tokens: number;
   cached_tokens: number;
   total_tokens: number;
+  priced_requests?: number;
+  unpriced_requests?: number;
   cost_usd: number;
   by_model: Record<string, { requests: number; total_tokens: number; cost_usd: number }>;
 }
@@ -558,6 +560,9 @@ export interface ChatStreamEvent {
   tool_id?: string;
   tool_name?: string;
   params?: Record<string, unknown>;
+  is_error?: boolean;
+  error_kind?: string | null;
+  ephemeral?: boolean;
   [key: string]: unknown;
 }
 
@@ -685,6 +690,8 @@ export interface HistoryMessageInput {
   timestamp?: string;
   model?: string;
   tools_used?: string[];
+  is_error?: boolean;
+  ephemeral?: boolean;
 }
 
 export interface ChatRequest {
@@ -1743,8 +1750,11 @@ class ApiService {
 
   // ── Live catalogs (models / MCP / skills) ─────────────────────────────────
 
-  async getModelCatalog(): Promise<ModelCatalogResponse> {
-    return this.request<ModelCatalogResponse>({ method: 'GET', url: '/api/models' });
+  async getModelCatalog(refresh?: boolean): Promise<ModelCatalogResponse> {
+    return this.request<ModelCatalogResponse>({
+      method: 'GET',
+      url: refresh ? '/api/models?refresh=true' : '/api/models',
+    });
   }
 
   async getLlmModels(): Promise<LlmModelsResponse> {
@@ -1947,6 +1957,116 @@ class ApiService {
       timeout: 30000,
     });
   }
+
+  async getArtexDiagnostics(): Promise<ArtexDiagnostics> {
+    return this.request<ArtexDiagnostics>({
+      method: 'GET',
+      url: '/api/artex/diagnostics',
+      timeout: 8000,
+    });
+  }
+
+  async getArtexPulse(): Promise<ArtexPulse> {
+    return this.request<ArtexPulse>({
+      method: 'GET',
+      url: '/api/artex/pulse',
+      timeout: 8000,
+    });
+  }
+
+  async exportHistoryBundle(): Promise<HistoryExportBundle> {
+    return this.request<HistoryExportBundle>({
+      method: 'GET',
+      url: '/api/history/export',
+      timeout: 15000,
+    });
+  }
+
+  async getMemoryStatsLive(): Promise<MemoryStatsResponse> {
+    return this.request<MemoryStatsResponse>({
+      method: 'GET',
+      url: '/v1/memory/stats',
+      timeout: 8000,
+    });
+  }
+
+  async createMemory(payload: {
+    content: string;
+    memory_type?: string;
+    metadata?: Record<string, unknown>;
+  }): Promise<RawMemory> {
+    return this.request<RawMemory>({
+      method: 'POST',
+      url: '/v1/memory',
+      data: payload,
+      timeout: 10000,
+    });
+  }
+
+  async deleteMemory(memoryId: string): Promise<{ deleted: boolean; id: string }> {
+    return this.request<{ deleted: boolean; id: string }>({
+      method: 'DELETE',
+      url: `/v1/memory/${encodeURIComponent(memoryId)}`,
+      timeout: 8000,
+    });
+  }
+
+  async getAudioStatus(): Promise<AudioStatusResponse> {
+    return this.request<AudioStatusResponse>({
+      method: 'GET',
+      url: '/api/audio/status',
+      timeout: 8000,
+    });
+  }
+
+  async probeArtexNim(): Promise<ArtexNimProbeResult> {
+    return this.request<ArtexNimProbeResult>({
+      method: 'POST',
+      url: '/api/artex/diagnostics/probe',
+      timeout: 12000,
+    });
+  }
+
+  async exportArtexBundle(): Promise<ArtexKnowledgeBundle> {
+    return this.request<ArtexKnowledgeBundle>({
+      method: 'GET',
+      url: '/api/artex/export',
+      timeout: 10000,
+    });
+  }
+
+  async importArtexBundle(bundle: ArtexKnowledgeBundle): Promise<ArtexBundleImportResult> {
+    return this.request<ArtexBundleImportResult>({
+      method: 'POST',
+      url: '/api/artex/import',
+      data: bundle,
+      timeout: 12000,
+    });
+  }
+
+  async deleteArtexNode(nodeId: string): Promise<{ deleted: boolean; id: string }> {
+    return this.request<{ deleted: boolean; id: string }>({
+      method: 'DELETE',
+      url: `/api/artex/exploration/nodes/${encodeURIComponent(nodeId)}`,
+      timeout: 8000,
+    });
+  }
+
+  async deleteArtexLesson(lessonId: string): Promise<{ deleted: boolean; id: string }> {
+    return this.request<{ deleted: boolean; id: string }>({
+      method: 'DELETE',
+      url: `/api/artex/lessons/${encodeURIComponent(lessonId)}`,
+      timeout: 8000,
+    });
+  }
+
+  async deleteArtexSkillGap(gapId: string): Promise<{ deleted: boolean; id: string }> {
+    return this.request<{ deleted: boolean; id: string }>({
+      method: 'DELETE',
+      url: `/api/artex/skill-gaps/${encodeURIComponent(gapId)}`,
+      timeout: 8000,
+    });
+  }
 }
 
 export interface ArtexLlmBreakerEntry {
@@ -2075,6 +2195,135 @@ export interface ArtexBtwResponse {
   answer: string;
   model: string;
   ephemeral: boolean;
+}
+
+export interface AudioSttStatus {
+  backend: 'faster_whisper' | 'openai_whisper' | 'web_speech_only';
+  configured_mode: string;
+  model: string;
+  ready: boolean;
+  faster_whisper_installed: boolean;
+  api_key_configured: boolean;
+  max_upload_mb: number;
+  supported_languages: string[];
+  engine?: string;
+  status?: string;
+}
+
+export interface AudioStatusResponse {
+  stt: AudioSttStatus;
+  tts: { engine: string; status: string; voices: string[] };
+}
+
+export interface ArtexDiagnostics {
+  nim: {
+    configured: boolean;
+    model: string | null;
+    base_url: string | null;
+    auto_fallback: boolean;
+    max_retries: number;
+    timeout_s: number;
+    connection_retries: number;
+    open_breakers: number;
+    degraded_breakers: number;
+    healthy_breakers: number;
+    total_models: number;
+  };
+  stt: AudioSttStatus;
+  tools: {
+    total: number;
+    succeeded: number;
+    failed: number;
+    success_rate: number;
+    avg_duration_ms: number;
+  };
+}
+
+export interface ArtexNimProbeResult {
+  connected: boolean;
+  status: string;
+  latency_ms: number;
+  model: string | null;
+  base_url: string | null;
+  message?: string;
+  checked_at: string;
+}
+
+export interface ArtexKnowledgeBundle {
+  schema_version: string;
+  exported_at: string;
+  nodes: ArtexExplorationNode[];
+  edges: ArtexExplorationEdge[];
+  lessons: ArtexRsiLesson[];
+  skill_gaps: ArtexSkillGap[];
+  dreamer_candidates: ArtexDreamerCandidate[];
+}
+
+export interface ArtexBundleImportResult {
+  imported: Record<string, number>;
+  skipped: Record<string, number>;
+  total_imported: number;
+}
+
+export interface ModelHealthInfo {
+  status: 'open' | 'degraded' | 'healthy' | 'idle';
+  is_open: boolean;
+  remaining_cooldown_s: number;
+  consecutive_failures: number;
+  last_error: string;
+}
+
+export interface ArtexPulse {
+  timestamp: string;
+  uptime_s: number;
+  python_version: string;
+  nim: {
+    configured: boolean;
+    model: string | null;
+    base_url: string | null;
+    auto_fallback: boolean;
+    max_retries: number;
+    timeout_s: number;
+  };
+  breakers: {
+    total_models: number;
+    open_count: number;
+    degraded_count: number;
+    healthy_count: number;
+  };
+  stt: AudioSttStatus;
+  tools: {
+    total: number;
+    succeeded: number;
+    failed: number;
+    success_rate: number;
+    avg_duration_ms: number;
+    top_failing_tools: Array<{ tool_id: string; failures: number }>;
+  };
+  history: {
+    session_count: number;
+    message_count: number;
+    storage_bytes: number;
+    persistent: boolean;
+  };
+  costs: RawCosts;
+}
+
+export interface HistoryExportBundle {
+  format: string;
+  version: number;
+  exported_at: string;
+  session_count: number;
+  message_count: number;
+  sessions: RawSession[];
+}
+
+export interface MemoryStatsResponse {
+  total_items: number;
+  by_type: Record<string, number>;
+  total_concepts: number;
+  concept_types: Record<string, number>;
+  total_conversations: number;
 }
 
 export const api = new ApiService();

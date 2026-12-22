@@ -220,7 +220,8 @@ export function useVoiceInput({ onInterim, onFinal, language }: UseVoiceInputOpt
         try {
           const fd = new FormData();
           fd.append('audio_file', blob, 'whisper-flow.webm');
-          const stt = await nexusJson<{ text: string; engine?: string }>('/api/audio/stt', {
+          if (language) fd.append('language', language);
+          const stt = await nexusJson<{ text: string; engine?: string; backend?: string }>('/api/audio/stt', {
             method: 'POST',
             body: fd,
             signal: controller.signal,
@@ -228,7 +229,12 @@ export function useVoiceInput({ onInterim, onFinal, language }: UseVoiceInputOpt
           if (!controller.signal.aborted && stt.text?.trim()) callbacksRef.current.onFinal?.(stt.text.trim());
         } catch (error) {
           if (!controller.signal.aborted && !(error instanceof Error && error.name === 'AbortError')) {
-            setNote('Transcription failed — the audio route did not respond');
+            const msg = error instanceof Error && error.message ? error.message : '';
+            setNote(
+              msg
+                ? `STT error: ${msg.slice(0, 140)}`
+                : 'No server-side STT configured — use Web Speech or set NEXUS_STT_API_KEY',
+            );
           }
         } finally {
           if (transcriptionControllerRef.current === controller) transcriptionControllerRef.current = null;
