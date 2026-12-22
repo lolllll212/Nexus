@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
@@ -18,6 +19,14 @@ from nexus.domain.cortex_v3 import (
     TieredComputeArbiter,
 )
 from nexus.domain.evolution import CapabilityManifest, run_challenger_gate
+from nexus.domain.opencode_plus import (
+    PermissionRule,
+    analyze_context_usage,
+    analyze_patch,
+    build_default_nexus_policy,
+    discover_instructions,
+    generate_unified_diff,
+)
 from nexus.domain.ports.embodiment import ActuatorCommand
 from nexus.domain.subcortex_v3 import CausalCrdtLog, CrdtOp
 from nexus.infrastructure.adapters.llm.llm_pool import get_global_nim_breaker_registry
@@ -38,6 +47,7 @@ _TEMPORAL_GRAPH = build_default_temporal_store()
 _CRDT_LOG = CausalCrdtLog(node_id="kernel-primary")
 _SPATIAL_ARENA = NativeSpatialArena()
 _EMBODIMENT = SafetyWatchdogEmbodiment()
+_REPO_ROOT = Path(__file__).resolve().parents[5]
 
 
 def get_kernel_arena() -> ArtifactArena:
@@ -171,6 +181,31 @@ class EmbodimentCmdIn(BaseModel):
     linear_vel: float = 0.0
     angular_vel: float = 0.0
     source: str = Field(default="cortex", max_length=80)
+
+
+class PermissionEvalIn(BaseModel):
+    action: str = Field(..., min_length=1, max_length=80)
+    resource: str = Field(default="*", max_length=500)
+    extra_rules: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ContextClassifyIn(BaseModel):
+    messages: list[dict[str, Any]] = Field(default_factory=list)
+    context_window: int = Field(default=131_072, ge=1024, le=2_000_000)
+    system_prompt: str = Field(default="", max_length=200_000)
+
+
+class InstructionDiscoverIn(BaseModel):
+    start_dir: str = Field(default=".", max_length=400)
+    max_total_chars: int = Field(default=40_000, ge=500, le=200_000)
+
+
+class PatchAnalyzeIn(BaseModel):
+    patch_text: str = Field(default="", max_length=500_000)
+    file_path: str = Field(default="", max_length=300)
+    before: str | None = None
+    after: str | None = None
+    truncated: bool = False
 
 
 # ── Authenticated REST control plane ────────────────────────────────────
@@ -335,6 +370,57 @@ async def embodiment_command(req: EmbodimentCmdIn) -> dict[str, Any]:
 @router.get("/api/kernel/embodiment/status", dependencies=[Depends(require_identity)])
 async def embodiment_status() -> dict[str, Any]:
     return {"status": _EMBODIMENT.status(), "deadman": _EMBODIMENT.check_deadman().as_dict()}
+
+
+@router.post("/api/kernel/opencode/permission/evaluate", dependencies=[Depends(require_identity)])
+async def opencode_permission_evaluate(req: PermissionEvalIn) -> dict[str, Any]:
+    engine = build_default_nexus_policy()
+    if req.extra_rules:
+        parsed_rules: list[PermissionRule] = []
+        for raw in req.extra_rules:
+            eff = str(raw.get("effect") or "ask")
+            if eff not in {"allow", "ask", "deny"}:
+                raise HTTPException(status_code=422, detail=f"Invalid effect: {eff}")
+            parsed_rules.append(
+                PermissionRule(
+                    action=str(raw.get("action") or "*"),
+                    resource=str(raw.get("resource") or "*"),
+                    effect=eff,  # type: ignore[arg-type]
+                    expires_at=float(raw["expires_at"]) if raw.get("expires_at") is not None else None,
+                    max_uses=int(raw["max_uses"]) if raw.get("max_uses") is not None else None,
+                    note=str(raw.get("note") or ""),
+                )
+            )
+        engine.add_override_layer("session", parsed_rules)
+    return engine.evaluate(req.action, req.resource).as_dict()
+
+
+@router.post("/api/kernel/opencode/context/classify", dependencies=[Depends(require_identity)])
+async def opencode_context_classify(req: ContextClassifyIn) -> dict[str, Any]:
+    return analyze_context_usage(
+        req.messages,
+        context_window=req.context_window,
+        system_prompt=req.system_prompt,
+    ).as_dict()
+
+
+@router.post("/api/kernel/opencode/instructions/discover", dependencies=[Depends(require_identity)])
+async def opencode_instructions_discover(req: InstructionDiscoverIn) -> dict[str, Any]:
+    target = (_REPO_ROOT / req.start_dir).resolve()
+    if target != _REPO_ROOT and _REPO_ROOT not in target.parents:
+        raise HTTPException(status_code=400, detail="start_dir must stay within the repository root")
+    items = discover_instructions(target, _REPO_ROOT, max_total_chars=req.max_total_chars)
+    return {"count": len(items), "instructions": [i.as_dict() for i in items]}
+
+
+@router.post("/api/kernel/opencode/patch/analyze", dependencies=[Depends(require_identity)])
+async def opencode_patch_analyze(req: PatchAnalyzeIn) -> dict[str, Any]:
+    diff_text = req.patch_text
+    if not diff_text.strip() and req.before is not None and req.after is not None:
+        diff_text = generate_unified_diff(req.file_path or "file.txt", req.before, req.after)
+    analysis = analyze_patch(diff_text, truncated=req.truncated).as_dict()
+    analysis["diff"] = diff_text
+    return analysis
 
 
 # ── Multiplexed bidirectional RPC WebSocket ─────────────────────────────

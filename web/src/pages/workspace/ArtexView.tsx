@@ -47,9 +47,10 @@ import {
   useToast,
   type BadgeTone,
 } from './ViewPrimitives';
+import { OpenCodeInspector } from '../../components/OpenCodeInspector';
 import { SpatialArenaViewport } from '../../components/SpatialArenaViewport';
 
-type ArtexTab = 'breakers' | 'graph' | 'lessons' | 'gaps' | 'dreamer' | 'spatial';
+type ArtexTab = 'breakers' | 'graph' | 'lessons' | 'gaps' | 'dreamer' | 'spatial' | 'opencode';
 
 const NODE_COLUMNS: ArtexNodeKind[] = ['goal', 'intent', 'fact', 'finding', 'hint'];
 const NODE_COLOR: Record<ArtexNodeKind, string> = {
@@ -710,6 +711,7 @@ export const ArtexView: React.FC = () => {
             { id: 'gaps', label: 'Skill Gaps', icon: Wrench },
             { id: 'dreamer', label: 'Dreamer Candidates', icon: Activity },
             { id: 'spatial', label: 'Spatial Arena', icon: Zap },
+            { id: 'opencode', label: 'OpenCode+', icon: ShieldAlert },
           ] as Array<{ id: ArtexTab; label: string; icon: React.FC<{ size?: number }> }>
         ).map(({ id, label, icon: Icon }) => (
           <button
@@ -1239,6 +1241,12 @@ export const ArtexView: React.FC = () => {
           <div className="aw-card aw-artex-card">
             <SpatialArenaViewport width={560} height={360} fpsCap={30} />
           </div>
+        </div>
+      ) : null}
+
+      {tab === 'opencode' ? (
+        <div className="aw-artex-panel" role="tabpanel">
+          <OpenCodeInspector />
         </div>
       ) : null}
     </div>
