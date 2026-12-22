@@ -2,7 +2,7 @@
 
 import threading
 
-from lru_cache import ThreadSafeLRUCache
+from nexus.domain.cache.lru_cache import ThreadSafeLRUCache
 
 
 def test_get_existing_key():
