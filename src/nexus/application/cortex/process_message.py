@@ -63,6 +63,7 @@ from nexus.domain.exceptions import (
     LLMUnavailableError,
     QuotaExceededError,
 )
+from nexus.domain.opencode_plus import analyze_context_usage
 from nexus.domain.ports.clarification import ClarificationStore
 from nexus.domain.ports.cognition import ActionPolicyStore
 from nexus.domain.ports.cost_tracker import CostTracker
@@ -4038,6 +4039,25 @@ class ProcessMessageUseCase:
         key = f"{tenant_id}:{session_id}:{response_id}"
         return await self._clarification_store.wait_for_answer(key, timeout=timeout)
 
+    @staticmethod
+    def _messages_for_context_telemetry(context: list[dict]) -> list[dict[str, Any]]:
+        """Annotate raw observation frames with ``tool_name`` for accurate bucket telemetry."""
+        enriched: list[dict[str, Any]] = []
+        for msg in context:
+            content = str(msg.get("content") or "")
+            tool_name = msg.get("tool_name")
+            if not tool_name and "<tool_output" in content:
+                match = re.search(r'<tool_output\s+name="([^"]+)"', content)
+                if match:
+                    tool_name = match.group(1)
+            row: dict[str, Any] = {"role": str(msg.get("role") or "user"), "content": content}
+            if tool_name:
+                row["tool_name"] = str(tool_name)
+            if msg.get("source"):
+                row["source"] = str(msg["source"])
+            enriched.append(row)
+        return enriched
+
     async def _summarize_context(
         self,
         context: list[dict],
@@ -4054,19 +4074,34 @@ class ProcessMessageUseCase:
         kept_conv = conv_msgs[-self.SUMMARIZE_KEEP_MESSAGES :]
         dropped = conv_msgs[: -self.SUMMARIZE_KEEP_MESSAGES]
 
+        active_win = max(
+            self.SUMMARY_TRIGGER_TOKENS,
+            int(getattr(llm or self._llm, "context_window", 0) or 131_072),
+        )
+        before_usage = analyze_context_usage(
+            self._messages_for_context_telemetry(context),
+            context_window=active_win,
+        )
+
         started = time.monotonic()
         started_report = CompactionReport(
             phase="start",
             dropped=len(dropped),
             kept=len(kept_conv),
+            context_buckets=before_usage.buckets,
+            context_urgency=before_usage.urgency,
+            eviction_candidates=before_usage.eviction_candidates,
         )
         await self._compaction.record(started_report)
         await self._emit_compaction(on_event, started_report)
         logger.info(
-            "context compaction started: dropped=%d kept=%d budget_tokens=%d",
+            "context compaction started: dropped=%d kept=%d budget_tokens=%d urgency=%s total_tok=%d top_buckets=%s",
             len(dropped),
             len(kept_conv),
             self.SUMMARY_TRIGGER_TOKENS,
+            before_usage.urgency,
+            before_usage.total_tokens,
+            dict(list(before_usage.buckets.items())[:4]),
         )
 
         observation_text = "\n".join(
@@ -4101,6 +4136,12 @@ class ProcessMessageUseCase:
                 "Recent context preserved verbatim.]"
             )
 
+        compacted = system_msgs + [{"role": "system", "content": summary}] + kept_conv
+        after_usage = analyze_context_usage(
+            self._messages_for_context_telemetry(compacted),
+            context_window=active_win,
+        )
+
         finished_report = CompactionReport(
             phase="done",
             dropped=len(dropped),
@@ -4108,19 +4149,24 @@ class ProcessMessageUseCase:
             summary_chars=len(summary),
             used_llm=used_llm,
             elapsed_ms=max(0, int((time.monotonic() - started) * 1000)),
+            context_buckets=after_usage.buckets,
+            context_urgency=after_usage.urgency,
+            eviction_candidates=after_usage.eviction_candidates,
         )
         await self._compaction.record(finished_report)
         await self._emit_compaction(on_event, finished_report)
         logger.info(
-            "context compaction done: dropped=%d kept=%d summary_chars=%d used_llm=%s elapsed_ms=%d",
+            "context compaction done: dropped=%d kept=%d summary_chars=%d used_llm=%s elapsed_ms=%d urgency=%s total_tok=%d",
             len(dropped),
             len(kept_conv),
             len(summary),
             used_llm,
             finished_report.elapsed_ms,
+            after_usage.urgency,
+            after_usage.total_tokens,
         )
 
-        return system_msgs + [{"role": "system", "content": summary}] + kept_conv
+        return compacted
 
     @staticmethod
     async def _emit_compaction(

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
+from typing import Any
 
 PHASES = ("start", "done")
 
@@ -28,6 +29,9 @@ class CompactionReport:
     used_llm: bool = False
     elapsed_ms: int = 0
     occurred_at: float = field(default_factory=time.time)
+    context_buckets: dict[str, int] | None = None
+    context_urgency: str | None = None
+    eviction_candidates: tuple[dict[str, Any], ...] = ()
 
     def __post_init__(self) -> None:
         if self.phase not in PHASES:
@@ -45,7 +49,7 @@ class CompactionReport:
 
     def as_event(self) -> dict:
         """The SSE frame payload (``type`` is added by the emitter)."""
-        return {
+        payload: dict[str, Any] = {
             "type": "compaction",
             "phase": self.phase,
             "dropped": self.dropped,
@@ -57,6 +61,13 @@ class CompactionReport:
             "elapsed_ms": self.elapsed_ms,
             "ts": int(self.occurred_at * 1000),
         }
+        if self.context_buckets:
+            payload["context_buckets"] = dict(self.context_buckets)
+        if self.context_urgency:
+            payload["context_urgency"] = self.context_urgency
+        if self.eviction_candidates:
+            payload["eviction_candidates"] = list(self.eviction_candidates)
+        return payload
 
     def as_dict(self) -> dict:
         payload = self.as_event()
