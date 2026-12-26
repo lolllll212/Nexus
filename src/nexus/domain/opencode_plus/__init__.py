@@ -28,6 +28,7 @@ from nexus.domain.opencode_plus.permission_policy import (
     PermissionRule,
     build_default_nexus_policy,
     build_live_gate_policy,
+    find_shell_sensitive_target,
 )
 
 __all__ = [
@@ -48,6 +49,7 @@ __all__ = [
     "classify_message_bucket",
     "count_patch",
     "discover_instructions",
+    "find_shell_sensitive_target",
     "estimate_tokens",
     "generate_unified_diff",
     "scan_instruction_warnings",

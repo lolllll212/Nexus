@@ -405,7 +405,7 @@ def _normalize_policy_path(resolved: Path) -> str:
     try:
         root = get_workspace_root().resolve()
         return resolved.resolve().relative_to(root).as_posix()
-    except Exception:
+    except (ValueError, OSError):
         return resolved.as_posix()
 
 
@@ -473,6 +473,8 @@ async def _require_file_tool_approval(tool_id: str, resolved: Path) -> dict[str,
             if await policy.require_approval(candidate, actor, tenant_id=tenant_id):
                 approved = True
                 break
+    except (NameError, TypeError, AttributeError):
+        raise
     except Exception:
         approved = False
     if not approved:
@@ -5679,14 +5681,34 @@ async def _run_nexus_script(params: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-async def _run_shell(params: dict[str, Any]) -> dict[str, Any]:
-    command = params.get("command", "").strip()
-    if not command:
-        return {"stdout": "", "stderr": "No command provided", "returncode": -1}
+async def _require_shell_tool_approval(
+    command: str, action: str, base_action: str
+) -> dict[str, Any] | None:
+    """Fail closed unless a shell command passes PermissionPolicyEngine and autonomy approval.
 
-    cmd_hash = hashlib.sha256(command.encode("utf-8")).hexdigest()[:16]
-    action = f"tool:run_shell:{cmd_hash}"
-    base_action = "tool:run_shell"
+    Uses the same translation semantics as ``_require_file_tool_approval()``:
+    - Evaluates with ``consume=False`` first so fail-closed ``no policy`` rejections
+      never burn bounded ``max_uses`` session grants.
+    - ``deny`` (including sensitive-path/out-of-workspace hard floor) blocks immediately
+      with ``denied_by_policy: True`` and ``audit_trace``.
+    - ``allow`` bypasses ``require_approval`` only for explicit ``session`` or
+      ``saved_approval`` grants after an autonomy policy is confirmed active.
+    - ``ask`` (and any ``defaults`` allow) falls through to ``require_approval``.
+    """
+    ws_root = str(get_workspace_root().resolve())
+    perm_engine = get_permission_policy()
+    perm_decision = perm_engine.evaluate("shell", command, workspace_root=ws_root, consume=False)
+    if perm_decision.effect == "deny":
+        perm_engine.evaluate("shell", command, workspace_root=ws_root, consume=True)
+        return {
+            "stdout": "",
+            "stderr": f"Denied by policy: {perm_decision.reason}",
+            "returncode": -1,
+            "approval_required": False,
+            "denied_by_policy": True,
+            "risk": perm_decision.risk,
+            "audit_trace": list(perm_decision.audit_trace),
+        }
 
     # Context-derived tenant and actor - ignore model params
     ctx = get_execution_context()
@@ -5702,9 +5724,20 @@ async def _run_shell(params: dict[str, Any]) -> dict[str, Any]:
             "approval_required": True,
         }
 
-    is_approved = await policy.require_approval(
-        action, actor=actor, tenant_id=tenant_id
-    ) or await policy.require_approval(base_action, actor=actor, tenant_id=tenant_id)
+    matched_layer = str((perm_decision.matched_rule or {}).get("layer") or "")
+    if perm_decision.effect == "allow" and matched_layer in {"session", "saved_approval"}:
+        perm_engine.evaluate("shell", command, workspace_root=ws_root, consume=True)
+        return None
+
+    try:
+        is_approved = await policy.require_approval(
+            action, actor=actor, tenant_id=tenant_id
+        ) or await policy.require_approval(base_action, actor=actor, tenant_id=tenant_id)
+    except (NameError, TypeError, AttributeError):
+        raise
+    except Exception:
+        is_approved = False
+
     if not is_approved:
         return {
             "stdout": "",
@@ -5712,6 +5745,21 @@ async def _run_shell(params: dict[str, Any]) -> dict[str, Any]:
             "returncode": -1,
             "approval_required": True,
         }
+    return None
+
+
+async def _run_shell(params: dict[str, Any]) -> dict[str, Any]:
+    command = params.get("command", "").strip()
+    if not command:
+        return {"stdout": "", "stderr": "No command provided", "returncode": -1}
+
+    cmd_hash = hashlib.sha256(command.encode("utf-8")).hexdigest()[:16]
+    action = f"tool:run_shell:{cmd_hash}"
+    base_action = "tool:run_shell"
+
+    blocked = await _require_shell_tool_approval(command, action, base_action)
+    if blocked is not None:
+        return blocked
 
     timeout = _clamp_int(params.get("timeout"), 30, 1, 300)
     max_chars = _clamp_int(params.get("max_chars"), 20_000, 1_000, 100_000)

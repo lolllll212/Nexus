@@ -10,6 +10,7 @@ Upgrades over opencode-dev:
 from __future__ import annotations
 
 import fnmatch
+import posixpath
 import re
 import time
 from dataclasses import dataclass, field
@@ -19,9 +20,28 @@ Effect = Literal["allow", "ask", "deny"]
 RiskTier = Literal["low", "medium", "high", "critical"]
 
 PATH_ACTIONS = frozenset({"external_directory", "read", "edit", "delete", "write"})
+SHELL_ACTIONS = frozenset({"shell", "bash", "execute"})
 EXPLICIT_ACTIONS = frozenset({"artifact_publish", "tool_promote", "git_push", "env_write"})
 _WINDOWS_PATH_RE = re.compile(r"^(?:[A-Za-z]:[\\/]|//|\\\\)")
 _SENSITIVE_PATH_TOKENS = (".env", "id_rsa", ".pem", ".key", "secrets/")
+_SHELL_ENV_RE = re.compile(r"(?:^|[\s\"'=/\\:;|<>(&])\.env(?:\.[a-z0-9_-]+)?(?=$|[\s\"'/\\:;|<>&)])")
+_SHELL_CRED_RE = re.compile(
+    r"(?:^|[\s\"'=/\\:;|<>(&])"
+    r"(?:(?:\.ssh|secrets)/"
+    r"|(?:id_rsa|id_ed25519|id_ecdsa|id_dsa|\.npmrc|\.pypirc|credentials\.json"
+    r"|\.aws/credentials|[^\s\"'/\\:;|<>&)]+\.(?:pem|key|pfx|p12|kdbx))"
+    r"(?=$|[\s\"'/\\:;|<>&)]))"
+)
+_SHELL_TRAVERSAL_RE = re.compile(r"(?:^|[\s\"'=/\\:;|<>(&])\.\.(?=/|$|[\s\"'/\\:;|<>&)])")
+_SHELL_HOME_RE = re.compile(
+    r"(?:^|[\s\"'=<>])~(?:/|$|\s)|\$home(?:/|\b)|%(?:userprofile|appdata|localappdata)%"
+)
+_SHELL_WIN_ABS_RE = re.compile(r"(?:^|[\s\"'=<>])([A-Za-z]:/[^\s\"'|;&<>]*)")
+_SHELL_POSIX_ABS_RE = re.compile(
+    r"(?:^|[\s\"'=<>])"
+    r"(/(?:etc|root|home|users|var|proc|sys|boot|dev|tmp|opt|mnt|media)(?:/[^\s\"'|;&<>]*)?)"
+    r"(?=$|[\s\"'|;&<>])"
+)
 
 
 def _is_universal(pattern: str) -> bool:
@@ -56,11 +76,54 @@ def _is_sensitive_path(resource: str) -> bool:
     return any(tok in norm for tok in _SENSITIVE_PATH_TOKENS)
 
 
-def _risk_for(action: str, resource: str) -> RiskTier:
+def _is_under_root(candidate: str, root: str) -> bool:
+    cand = candidate.replace("\\", "/")
+    base = root.replace("\\", "/")
+    if _WINDOWS_PATH_RE.match(cand) or _WINDOWS_PATH_RE.match(base):
+        cand = cand.lower()
+        base = base.lower()
+    cand_norm = posixpath.normpath(cand)
+    base_norm = posixpath.normpath(base)
+    if base_norm != "/":
+        base_norm = base_norm.rstrip("/")
+    return cand_norm == base_norm or cand_norm.startswith(base_norm + "/")
+
+
+def find_shell_sensitive_target(command: str, *, workspace_root: str | None = None) -> str | None:
+    """Return a short violation reason if a shell command targets sensitive paths or escapes root."""
+    norm = command.replace("\\", "/")
+    low = norm.lower()
+    if _SHELL_ENV_RE.search(low):
+        return "command references sensitive .env file"
+    if _SHELL_CRED_RE.search(low):
+        return "command references sensitive credential/key material"
+    if _SHELL_TRAVERSAL_RE.search(low):
+        return "command traverses outside workspace root via '..'"
+    if _SHELL_HOME_RE.search(low):
+        return "command references user home directory outside workspace root"
+
+    for match in _SHELL_WIN_ABS_RE.finditer(norm):
+        cand = match.group(1).rstrip(").,;")
+        if workspace_root is None or not _is_under_root(cand, workspace_root):
+            return f"command targets path outside workspace root ('{cand}')"
+
+    for match in _SHELL_POSIX_ABS_RE.finditer(low):
+        cand = match.group(1).rstrip(").,;")
+        if cand == "/dev/null":
+            continue
+        if workspace_root is None or not _is_under_root(cand, workspace_root):
+            return f"command targets path outside workspace root ('{cand}')"
+
+    return None
+
+
+def _risk_for(action: str, resource: str, *, workspace_root: str | None = None) -> RiskTier:
     low = action.lower()
+    if low in SHELL_ACTIONS and find_shell_sensitive_target(resource, workspace_root=workspace_root):
+        return "critical"
     if _is_sensitive_path(resource) or low in {"git_push", "env_write"}:
         return "critical"
-    if low in EXPLICIT_ACTIONS or low in {"shell", "bash", "delete", "execute"}:
+    if low in EXPLICIT_ACTIONS or low in SHELL_ACTIONS:
         return "high"
     if low in {"edit", "write", "external_directory"}:
         return "medium"
@@ -159,9 +222,10 @@ class PermissionPolicyEngine:
         now: float | None = None,
         case_insensitive: bool | None = None,
         consume: bool = True,
+        workspace_root: str | None = None,
     ) -> PermissionDecision:
         ts = time.time() if now is None else now
-        risk = _risk_for(action, resource)
+        risk = _risk_for(action, resource, workspace_root=workspace_root)
         trace: list[str] = []
 
         # Ordered last-match-wins across override layers.
@@ -174,6 +238,22 @@ class PermissionPolicyEngine:
                 if rule.matches(action, resource, case_insensitive=case_insensitive):
                     winner = rule
                     trace.append(f"match {layer_name}:{rule.action}({rule.resource})->{rule.effect}")
+
+        # Shell sensitive-target hard floor: blocks .env, credentials, traversal,
+        # and out-of-workspace absolute paths even under ask or blanket allow.
+        if action.lower() in SHELL_ACTIONS:
+            shell_violation = find_shell_sensitive_target(resource, workspace_root=workspace_root)
+            if shell_violation is not None:
+                trace.append(f"hard_floor blocked shell sensitive target ({shell_violation})")
+                return PermissionDecision(
+                    effect="deny",
+                    action=action,
+                    resource=resource,
+                    risk="critical",
+                    matched_rule=winner.as_dict() if winner is not None else None,
+                    reason=f"Shell command denied: {shell_violation}",
+                    audit_trace=tuple(trace),
+                )
 
         # Sensitive-path hard floor: blanket allow never grants .env/keys/traversal.
         if (
